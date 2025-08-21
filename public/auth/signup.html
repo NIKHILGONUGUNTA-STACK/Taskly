@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Signup - Taskly</title>
+  <link rel="stylesheet" href="../styles/auth.css" />
+</head>
+<body>
+  <div class="auth-container">
+    <div class="auth-card">
+      <h2>Create an Account 🚀</h2>
+      <p>Join Taskly and boost your productivity</p>
+      <form>
+        <input type="text" id="signupName" placeholder="Full Name" required />
+        <input type="email" id="signupEmail"  placeholder="Email" required />
+        <input type="password" id="signupPassword" placeholder="Password" required />
+        <button type="submit" id="signupBtn">Sign Up</button>
+      </form>
+
+      <p class="switch">Already have an account? <a href="login.html">Login</a></p>
+        <div class="divider"><span>-- or Signup with --</span></div>  
+        
+        <div class="social-login">
+          <button id="googleLoginBtn" class="social-btn"  aria-label="Continue with Google">
+      <span class="icon">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="24" height="24">
+          <path fill="#4285F4" d="M24 9.5c3.14 0 5.97 1.16 8.18 3.07l6.1-6.1C34.14 3.24 29.34 1 24 1 14.73 1 6.73 6.73 3.47 15.02l7.11 5.51C12.27 13.02 17.67 9.5 24 9.5z"/>
+          <path fill="#34A853" d="M24 44c5.64 0 10.37-1.87 13.82-5.09l-6.1-6.1c-2.03 1.36-4.6 2.19-7.72 2.19-5.97 0-11.05-4.03-12.86-9.53l-7.11 5.51C6.73 41.27 14.73 44 24 44z"/>
+          <path fill="#FBBC05" d="M43.6 24.5c0-1.64-.16-3.22-.46-4.75H24v9.01h11.1c-.48 2.6-1.88 4.79-3.97 6.27l6.1 6.1C41.86 37.14 43.6 31.14 43.6 24.5z"/>
+          <path fill="#EA4335" d="M11.14 28.57c-.48-1.36-.76-2.81-.76-4.32s.28-2.96.76-4.32l-7.11-5.51C3.24 14.86 1 19.66 1 24s2.24 9.14 6.03 12.58l7.11-5.51z"/>
+        </svg>
+      </span>  
+    </button>
+             <button class="social-btn linkedin" aria-label="Continue with LinkedIn">
+      <span class="icon">
+           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" width="24" height="24">
+          <path fill="#0077B5" d="M100.28 448H7.4V148.9h92.88zM53.79 108.1C24.09 108.1 0 83.61 0 53.3 0 23 24.09-.01 53.79-.01s53.79 23 53.79 53.31c0 30.31-24.08 54.8-53.79 54.8zM447.9 448h-92.68V302.4c0-34.72-12.46-58.4-43.62-58.4-23.8 0-38 16-44.28 31.44-2.27 5.52-2.84 13.2-2.84 20.96V448h-92.66s1.24-241.2 0-266.1h92.66v37.72c-.19.3-.46.6-.64.9h.64v-.9c12.3-19 34.36-46.06 83.52-46.06 60.92 0 106.62 39.78 106.62 125.16V448z"/>
+        </svg>
+      </span>
+    </button>
+    </div>
+  </div>
+   
+<!-- signup.html -->
+<script type="module">
+  import { signUpUser } from "../scripts/auth.js";
+
+  document.querySelector("form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = document.getElementById("signupName").value.trim();
+    const email = document.getElementById("signupEmail").value.trim();
+    const password = document.getElementById("signupPassword").value;
+    try {
+      await signUpUser(name, email, password);
+      location.href = "../dashboard.html";
+    } catch (err) {
+      alert("Signup failed: " + err.message);
+    }
+  });
+
+  document.getElementById("googleLoginBtn")?.addEventListener("click", async () => {
+    try {
+      await signInWithGoogle();
+      location.href = "/dashboard.html";
+    } catch (err) {
+      alert("Google sign-in failed: " + err.message);
+    }
+  });
+</script>
+
+
+</body>
+</html>

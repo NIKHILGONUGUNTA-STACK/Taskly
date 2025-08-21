@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">    
+    <head>
+        <meta charset="UTF-8"/>
+        <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+        <meta http-equiv="X-UA-Compatible" content="IE=edge"/>
+
+        <title>Taskly - Organize your Life</title>
+     
+        <link rel="stylesheet" href="./styles/styles.css"/>
+
+        <link rel="icon" href="assets/icons/favicon.ico" />  
+        <link href="/styles/tailwind-output.css" rel="stylesheet">
+
+           <!-- Firebase App (core SDK) -->
+          <script>// public/scripts/firebase-config.js
+              import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+              import { getAuth } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+              import { getFirestore } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+            const firebaseConfig = {
+                  apiKey: "AIzaSyCMZaLb_DY1ifTYjcxqQkIeXBuODmBuL-Q",
+                  authDomain: "taskly-76ce8.firebaseapp.com",
+                  projectId: "taskly-76ce8",
+                   storageBucket: "taskly-76ce8.appspot.com",
+                  messagingSenderId: "978844805314",
+                 appId: "1:978844805314:web:846605e9506a013f02f35b",
+                  measurementId: "G-LS1TPKMF3X",
+             };
+
+                // Initialize Firebase
+             const app = initializeApp(firebaseConfig);
+
+          // Export services
+          export const auth = getAuth(app);
+          export const db = getFirestore(app);
+
+        </script>
+  
+    </head>
+    <body>
+        <div her0-wrapper>
+        <header class="hero-header">
+            <div class="navbar">
+               <div class="logo">
+                  <img src="assets/images/logo.png" alt="Taskly Logo" />
+               </div>
+                <nav class="nav-links">
+                    <ul>
+                        <li><a href="dashboard.html">Dashboard</a></li>
+                        <li><a href="#pricing">Pricing</a></li>
+                        <li><a href="#testimonials">Testimonials</a></li>
+                        <li><a href="#contact">Contact</a></li>
+                        <li><a href="./auth/login.html" class="login-btn">Login</a></li>
+                        <li><a href="./auth/signup.html" class="signup-btn">Sign Up</a></li>
+                    </ul>
+                </nav>
+              </div>
+        </header>
+              
+                <section class="hero">
+                   <div class="container hero-content">
+                      <div class="hero-text">
+                     <h1>Stay Organized with Taskly</h1>
+                    <p>Plan your day, track your tasks, and boost your productivity with our intuitive task manager.</p>
+                  <div class="cta-buttons">
+                    <a href="auth/signup.html" class="btn btn-primary">Get Started</a>
+                     </div>
+                 </div>
+                  <div class="hero-image">
+                 <img src="assets/images/hero-banner.png" alt="Taskly Illustration" />
+              </div>
+                </div>
+             </section>
+          </div>
+
+        <section class="features" id="features">
+            <div class="container">
+                <h2 class="section-title">Powerful features to Boost productivity</h2>
+                <div class="features-grid">
+                    <div class="feature-card">
+                        <div class="feature-badge">New</div>
+                        <div class="icon-wrapper">
+                           <svg xmlns="http://www.w3.org/2000/svg" width="29" height="29" viewBox="0 0 24 24" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
+                               <path stroke-linecap="round" stroke-linejoin="round"
+                               d="M11.35 3.836c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75 
+                               2.25 2.25 0 0 0-.1-.664m-5.8 0A2.251 2.251 0 0 1 13.5 2.25H15c1.012 0 
+                               1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 
+                                8.25 6.108V8.25m8.9-4.414c.376.023.75.05 1.124.08 1.131.094 
+                               1.976 1.057 1.976 2.192V16.5A2.25 2.25 0 0 1 18 
+                               18.75h-2.25m-7.5-10.5H4.875c-.621 0-1.125.504-1.125 
+                               1.125v11.25c0 .621.504 1.125 1.125 
+                                1.125h9.75c.621 0 1.125-.504 
+                               1.125-1.125V18.75m-7.5-10.5h6.375c.621 0 1.125.504 
+                                1.125 1.125v9.375m-8.25-3 1.5 1.5 3-3.75" />
+                        </svg>
+                        </div>
+                       <h3>Task Management</h3>
+                        <p>Create, organize, and prioritize taks with intuitive to do lists that adapt to your workflow.</p>
+                    </div>
+                    <div class="feature-card">
+                        <div class="feature-badge">New</div>
+                           <div class="icon-wrapper">
+                            <svg xmlns="http://www.w3.org/2000/svg" width="29" height="29" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6">
+                                  <path stroke-linecap="round" stroke-linejoin="round" d="M6.75 3v2.25M17.25 3v2.25M3 18.75V7.5a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 7.5v11.25m-18 0A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75m-18 0v-7.5A2.25 2.25 0 0 1 5.25 9h13.5A2.25 2.25 0 0 1 21 11.25v7.5m-9-6h.008v.008H12v-.008ZM12 15h.008v.008H12V15Zm0 2.25h.008v.008H12v-.008ZM9.75 15h.008v.008H9.75V15Zm0 2.25h.008v.008H9.75v-.008ZM7.5 15h.008v.008H7.5V15Zm0 2.25h.008v.008H7.5v-.008Zm6.75-4.5h.008v.008h-.008v-.008Zm0 2.25h.008v.008h-.008V15Zm0 2.25h.008v.008h-.008v-.008Zm2.25-4.5h.008v.008H16.5v-.008Zm0 2.25h.008v.008H16.5V15Z" />
+                                 </svg>
+                        </div>
+                       <h3>Daily Scheduling</h3>
+                       <p>Plan your entire day with a visual timeline and automatic reminders for better focus.</p>
+                    </div>
+                    <div class="feature-card">
+                        <div class="feature-badge">New</div>
+                        <div class="icon-wrapper">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="29" height="29" viewBox="0 0 24 24" fill="none" stroke="currentColor"  stroke-width="1.5"
+                                        stroke-linecap="round" stroke-linejoin="round"
+                                       class="icon icon-tabler icons-tabler-outline icon-tabler-chart-bar">
+                                         <path stroke="none" d="M0 0h24v24H0z" fill="none"/>
+                                         <path d="M3 13a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z" />
+                                        <path d="M15 9a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z" />
+                                         <path d="M9 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1z" />
+                                         <path d="M4 20h14" />
+                               </svg>
+                        </div>
+                       <h3>Productivity Insights</h3>
+                       <p>Track your progress and view powerful analytics to stay motivated and consistent.</p>
+                    </div>
+                      <div class="feature-card">
+                          <div class="feature-badge">New</div>
+                          <div class="icon-wrapper">
+                                    <img src="assets/icons/team-collaboration.svg" alt="Collaboration Icon" width="31" height="31" />
+                            </div>
+                      <h3>Team Collaboration</h3>
+                    <p>Assign tasks, share with teammates, and collaborate in real time.</p>
+                    </div>  
+                       <div class="feature-card">
+                        <div class="feature-badge">New</div>
+                      <div class="icon-wrapper">
+                          <img src="assets/icons/Attachments.svg" alt="Attachments Icon" width="29" height="29" />
+                     </div>
+                       <h3>File Attachments</h3>
+                       <p>Attach files and documents to tasks for better clarity and context.</p>
+                         </div>
+               <div class="feature-card">
+                     <div class="feature-badge">New</div>
+                    <div class="icon-wrapper">
+                           <h3>Projects & Labels</h3>
+                          <p>Group tasks into projects and add tags to filter and manage work efficiently.</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+     <section class="taskly-glance alt">
+             <div class="content-container">
+            <div class="media">
+          <img src="assets/images/Nerd-pana.png" alt="How Taskly Works" />
+        </div>
+         <div class="text-content">
+             <h2 class="section-heading">Taskly at a Glance</h2>
+               <p class="section-description">
+               See how Taskly helps you start productive mornings, focus through the day, and reflect every evening — all from one powerful interface.
+           </p>
+               <ul class="workflow-list">
+                <li><i class="bi bi-sunrise-fill"></i> Begin with a calm morning planner</li>
+                 <li><i class="bi bi-pencil-square"></i> Add tasks with priorities, deadlines, and tags</li>
+                <li><i class="bi bi-bell-fill"></i> Stay notified — never miss a task</li>
+                 <li><i class="bi bi-bar-chart-line-fill"></i> End your day with visual productivity insights</li>
+         </ul>
+            <p class="attribution">
+               <a href="https://storyset.com/work" target="_blank" rel="noopener noreferrer">
+                   Work illustrations by Storyset
+               </a>
+            </p>
+            </div>
+         </div>
+      </section>
+
+
+
+   
+        <section class="mockup-showcase">
+           <div class="container">
+              <h2 class="mockup-heading">Take a Closer Look at Taskly</h2>
+          <div class="mockup-tabs">
+                <button class="tab-btn active" data-target="dashboard">Dashboard</button>
+                <button class="tab-btn" data-target="inbox">Inbox</button>
+            </div>
+
+              <div class="mockup-frame">
+                     <div class="mockup-content active" id="dashboard">
+                  <img src="assets/images/apple-macbookpro16-mockup/dashboard-front.png" alt="Dashboard View">
+                 </div>
+                  <div class="mockup-content" id="inbox">
+                  <img src="assets/images/apple-macbookpro16-mockup/inbox-front.png" alt="Inbox View">
+                   </div>
+               </div>
+           </div>
+        </section>
+
+   <section class="pricing-nah" id="pricing">
+      <div class="container">
+        <h2 class="big-heading">Pricing? <span class="free-text">Nah!</span></h2>
+       <p class="pricing-subtext">
+      Taskly gives you the tools to stay on top of everything — no premium tiers, no surprises.
+    </p>
+
+    <ul class="pricing-features">
+      <li><i class="bi bi-check2-circle"></i> Unlimited Tasks, Boards & Lists</li>
+      <li><i class="bi bi-check2-circle"></i> Smart Reminders & Recurring Tasks</li>
+      <li><i class="bi bi-check2-circle"></i> Real-Time Collaboration with Teams</li>
+      <li><i class="bi bi-check2-circle"></i> Attachments, Comments & Activity Log</li>
+      <li><i class="bi bi-check2-circle"></i> Calendar & Timeline Views</li>
+      <li><i class="bi bi-check2-circle"></i> Full Analytics Dashboard</li>
+    </ul>
+
+        <p class="final-note">All yours. Forever free. No credit card required.</p>
+     </div>
+     </section>
+
+        <section class="testimonials">
+         <h2 class="section-title">What our users say</h2>
+        <p class="testimonial-subtext">Real stories from people using Taskly every day to stay productive and organized.</p>
+
+        <div class="testimonial-carousel">
+         <div class="fade fade-left"></div>
+          <div class="fade fade-right"></div>
+
+         <div class="testimonial-track" id="testimonialTrack">
+       </div>
+       </div>
+     </section>
+
+        <script src="scripts/main.js"></script>
+
+        <footer class="site-folder">
+          <div class="container footer-container">
+             <div class="footer-branding">
+               <img src="assets/images/logo.png" alt="Taskly logo" class="footer-logo"/>
+               <p class="footer-description">Taskly helps you organize, Prioritize, and conquer your day - one task at a time.</p>
+             </div>
+        <div class="footer-links">
+             <div>
+              <h4>Company</h4>
+          <ul>
+             <li><a href="#">About</a></li>
+             <li><a href="#pricing">Pricing</a></li>
+             <li><a href="#testimonials">Testimonials</a></li>
+           </ul>
+        </div>
+           <div>
+          <h4>Support</h4>
+            <ul>
+                <li><a href="#contact">Contact</a></li>
+                <li><a href="#">Help Center</a></li>
+                 <li><a href="#">Report a Bug</a></li>
+               </ul>
+           </div>
+                   <div>
+                     <h4>Legal</h4>
+                   <ul>
+                       <li><a href="#">Privacy Policy</a></li>
+                       <li><a href="#">Terms of Service</a></li>
+                   </ul>
+                  </div>
+                 </div>
+                </div>
+
+                  <div class="footer-bottom">
+                 <p>&copy; 2025 Taskly. All rights reserved.</p>
+               </div>
+          </footer>
+
+
+     <script src="./scripts/main.js"></script>
+
+    </body>
+</html> 
