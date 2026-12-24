@@ -1,0 +1,333 @@
+/* ============================================================
+   Taskly Auth — Fluid Silk Blue Animated Panel + Clean Form
+   ============================================================ */
+
+.taskly-auth-shell {
+  height: 100vh;
+  height: 100dvh;
+  width: 100%;
+  background-color: #f3f4f6;
+  padding: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+@media (min-width: 768px) {
+  .taskly-auth-shell {
+    padding: 14px;
+  }
+}
+
+.taskly-auth-frame {
+  width: 100%;
+  max-width: 1400px;
+  height: 100%;
+  max-height: 100%;
+  background: #ffffff;
+  border-radius: 24px;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0;
+  box-shadow: 0 20px 60px -24px rgba(15, 23, 42, 0.12), 0 0 0 1px rgba(15, 23, 42, 0.04);
+  overflow: hidden;
+}
+
+@media (min-width: 1024px) {
+  .taskly-auth-frame {
+    grid-template-columns: 49% 51%;
+    padding: 12px;
+  }
+}
+
+/* ---------- Left Animated Silk Blue Panel ---------- */
+.taskly-auth-visual {
+  position: relative;
+  border-radius: 18px;
+  overflow: hidden;
+  background: linear-gradient(155deg, #161f9d 0%, #2430c9 42%, #1d40e0 76%, #1430c4 100%);
+  color: #ffffff;
+  display: none;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 36px 38px 28px;
+  height: 100%;
+  min-height: 0;
+  isolation: isolate;
+}
+
+@media (min-width: 1024px) {
+  .taskly-auth-visual {
+    display: flex;
+    padding: clamp(28px, 4.5vh, 46px) clamp(28px, 3.2vw, 44px) clamp(20px, 3.2vh, 34px);
+  }
+}
+
+/* Flowing silk-fold glowing ribbons */
+.taskly-silk-layer {
+  position: absolute;
+  inset: -30%;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.taskly-silk-a {
+  background:
+    radial-gradient(45% 65% at 22% 48%, rgba(88, 152, 255, 0.75) 0%, rgba(45, 76, 235, 0) 68%),
+    radial-gradient(38% 58% at 68% 24%, rgba(16, 22, 138, 0.88) 0%, rgba(16, 22, 138, 0) 70%);
+  filter: blur(42px);
+  transform-origin: center;
+  animation: taskly-silk-drift-a 14s ease-in-out infinite alternate;
+}
+
+.taskly-silk-b {
+  background:
+    radial-gradient(34% 72% at 54% 72%, rgba(92, 178, 255, 0.85) 0%, rgba(46, 98, 245, 0) 65%),
+    radial-gradient(42% 60% at 86% 62%, rgba(28, 108, 255, 0.65) 0%, rgba(28, 108, 255, 0) 72%);
+  filter: blur(36px);
+  mix-blend-mode: screen;
+  animation: taskly-silk-drift-b 18s ease-in-out infinite alternate;
+}
+
+.taskly-silk-c {
+  background: linear-gradient(
+    118deg,
+    transparent 18%,
+    rgba(255, 255, 255, 0.04) 34%,
+    rgba(130, 190, 255, 0.24) 47%,
+    rgba(16, 24, 140, 0.45) 56%,
+    rgba(96, 172, 255, 0.22) 68%,
+    transparent 82%
+  );
+  filter: blur(22px);
+  animation: taskly-silk-wave 16s ease-in-out infinite alternate;
+}
+
+/* Soft bottom glow vignette for crisp partner strip contrast */
+.taskly-visual-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(180deg, rgba(16, 24, 118, 0.26) 0%, transparent 32%, transparent 66%, rgba(18, 42, 180, 0.42) 100%);
+  pointer-events: none;
+}
+
+@keyframes taskly-silk-drift-a {
+  0% {
+    transform: translate(-4%, -2%) scale(1.02) rotate(-3deg);
+  }
+  50% {
+    transform: translate(5%, 4%) scale(1.09) rotate(4deg);
+  }
+  100% {
+    transform: translate(-2%, 6%) scale(1.04) rotate(1deg);
+  }
+}
+
+@keyframes taskly-silk-drift-b {
+  0% {
+    transform: translate(4%, 3%) scale(1.05) rotate(2deg);
+  }
+  50% {
+    transform: translate(-6%, -3%) scale(1.12) rotate(-4deg);
+  }
+  100% {
+    transform: translate(2%, -5%) scale(1.03) rotate(3deg);
+  }
+}
+
+@keyframes taskly-silk-wave {
+  0% {
+    transform: translateX(-6%) rotate(-2deg) scaleY(1.02);
+  }
+  100% {
+    transform: translateX(6%) rotate(3deg) scaleY(1.08);
+  }
+}
+
+/* Partner marquee with soft edge fades */
+.taskly-partners-mask {
+  overflow: hidden;
+  width: 100%;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 16%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 16%, #000 84%, transparent 100%);
+}
+
+.taskly-partners-track {
+  display: flex;
+  align-items: center;
+  gap: 36px;
+  width: max-content;
+  animation: taskly-marquee 26s linear infinite;
+}
+
+.taskly-partners-mask:hover .taskly-partners-track {
+  animation-play-state: paused;
+}
+
+@keyframes taskly-marquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+/* ---------- Right Clean Form Panel ---------- */
+.taskly-auth-panel {
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  padding: clamp(16px, 3vh, 36px) clamp(20px, 3vw, 40px);
+}
+
+.taskly-auth-form-wrap {
+  width: 100%;
+  max-width: 388px;
+}
+
+.taskly-auth-input {
+  width: 100%;
+  height: clamp(38px, 5.2vh, 44px);
+  border-radius: 10px;
+  border: 1px solid #e2e5ea;
+  background: #ffffff;
+  padding: 0 14px;
+  font-size: 13.5px;
+  color: #111827;
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.taskly-auth-input::placeholder {
+  color: #a3aab5;
+}
+
+.taskly-auth-input:hover {
+  border-color: #cbd2dc;
+}
+
+.taskly-auth-input:focus {
+  border-color: #3a45e0;
+  box-shadow: 0 0 0 3px rgba(58, 69, 224, 0.12);
+}
+
+.taskly-auth-submit {
+  width: 100%;
+  height: clamp(40px, 5.4vh, 44px);
+  border-radius: 10px;
+  border: none;
+  background: #3844e1;
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: background-color 0.18s ease, transform 0.14s ease, box-shadow 0.18s ease;
+  box-shadow: 0 6px 18px -6px rgba(56, 68, 225, 0.55);
+}
+
+.taskly-auth-submit:hover:not(:disabled) {
+  background: #2c37c9;
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px -6px rgba(56, 68, 225, 0.6);
+}
+
+.taskly-auth-submit:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.taskly-auth-submit:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.taskly-social-btn {
+  height: clamp(38px, 5vh, 42px);
+  border-radius: 10px;
+  border: 1px solid #e2e5ea;
+  background: #ffffff;
+  color: #1f2937;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease, transform 0.14s ease;
+}
+
+.taskly-social-btn:hover {
+  border-color: #cbd2dc;
+  background: #f9fafb;
+  transform: translateY(-1px);
+}
+
+/* Crisp staggered entrance animations */
+@keyframes taskly-auth-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes taskly-visual-in {
+  from {
+    opacity: 0.85;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.taskly-anim-visual {
+  animation: taskly-visual-in 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.taskly-anim-stagger-1 {
+  animation: taskly-auth-fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.04s both;
+}
+.taskly-anim-stagger-2 {
+  animation: taskly-auth-fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both;
+}
+.taskly-anim-stagger-3 {
+  animation: taskly-auth-fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.16s both;
+}
+.taskly-anim-stagger-4 {
+  animation: taskly-auth-fade-up 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.22s both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .taskly-silk-a,
+  .taskly-silk-b,
+  .taskly-silk-c,
+  .taskly-partners-track,
+  .taskly-anim-visual,
+  .taskly-anim-stagger-1,
+  .taskly-anim-stagger-2,
+  .taskly-anim-stagger-3,
+  .taskly-anim-stagger-4 {
+    animation: none !important;
+  }
+}
