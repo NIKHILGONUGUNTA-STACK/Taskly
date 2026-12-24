@@ -1,0 +1,32 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: taskly-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-taskly}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-taskly_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-taskly}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - taskly_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-taskly} -d ${POSTGRES_DB:-taskly}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: taskly-redis
+    profiles: ["scale"]
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - taskly_redisdata:/data
+
+volumes:
+  taskly_pgdata:
+  taskly_redisdata:
