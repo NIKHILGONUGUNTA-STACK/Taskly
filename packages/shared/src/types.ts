@@ -1,0 +1,368 @@
+import type {
+  ChannelType,
+  InboxItemType,
+  IntegrationProvider,
+  MeetingStatus,
+  ProjectStatus,
+  TaskPriority,
+  TaskStatus,
+  UpdateMood,
+  WebhookEvent,
+  WorkspaceRole,
+  WorkspaceType,
+} from "./enums.js";
+
+export interface UserSummary {
+  id: string;
+  name: string;
+  email: string;
+  jobTitle: string | null;
+  bio?: string | null;
+  avatarColor: string;
+  timezone?: string;
+}
+
+export interface WorkspaceMembership {
+  workspaceId: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  type: WorkspaceType;
+  role: WorkspaceRole;
+  memberCount: number;
+  projectCount: number;
+}
+
+export interface WorkspaceMemberDTO {
+  id: string;
+  userId: string;
+  role: WorkspaceRole;
+  joinedAt: string;
+  user: UserSummary;
+}
+
+export interface TeamDTO {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string | null;
+  color: string;
+  leadId: string | null;
+  lead: UserSummary | null;
+  members: UserSummary[];
+  projectCount: number;
+}
+
+export interface FolderDTO {
+  id: string;
+  workspaceId: string;
+  name: string;
+  color: string;
+  parentId: string | null;
+  projectCount: number;
+}
+
+export interface SectionDTO {
+  id: string;
+  projectId: string;
+  name: string;
+  color: string | null;
+  position: number;
+}
+
+export interface ProjectDTO {
+  id: string;
+  workspaceId: string;
+  folderId: string | null;
+  teamId: string | null;
+  leadId: string | null;
+  name: string;
+  key: string;
+  description: string | null;
+  color: string;
+  status: ProjectStatus;
+  startDate: string | null;
+  dueDate: string | null;
+  progress: number;
+  taskCount: number;
+  completedCount: number;
+  overdueCount: number;
+  lead: UserSummary | null;
+  team: { id: string; name: string; color: string } | null;
+  folder: { id: string; name: string; color: string } | null;
+  sections: SectionDTO[];
+  linkedChannelId: string | null;
+}
+
+export interface SubtaskDTO {
+  id: string;
+  taskId: string;
+  title: string;
+  isCompleted: boolean;
+  position: number;
+}
+
+export interface AttachmentDTO {
+  id: string;
+  taskId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedBy: UserSummary;
+  createdAt: string;
+}
+
+export interface CommentDTO {
+  id: string;
+  taskId: string;
+  body: string;
+  author: UserSummary;
+  createdAt: string;
+}
+
+export interface ActivityLogDTO {
+  id: string;
+  action: string;
+  summary: string;
+  metadata: Record<string, unknown> | null;
+  actor: UserSummary | null;
+  createdAt: string;
+}
+
+export interface TaskDTO {
+  id: string;
+  code: string;
+  workspaceId: string;
+  projectId: string;
+  sectionId: string | null;
+  title: string;
+  description: string | null;
+  status: TaskStatus;
+  priority: TaskPriority;
+  position: number;
+  startDate: string | null;
+  dueDate: string | null;
+  dueTime: string | null;
+  estimateHours: number | null;
+  tags: string[];
+  reviewNote: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  project: { id: string; name: string; key: string; color: string };
+  assignee: UserSummary | null;
+  assignedBy: UserSummary | null;
+  reviewer: UserSummary | null;
+  subtaskCount: number;
+  subtaskDoneCount: number;
+  commentCount: number;
+  attachmentCount: number;
+}
+
+export interface TaskDetailDTO extends TaskDTO {
+  subtasks: SubtaskDTO[];
+  comments: CommentDTO[];
+  attachments: AttachmentDTO[];
+  activities: ActivityLogDTO[];
+}
+
+export interface DailyUpdateDTO {
+  id: string;
+  workspaceId: string;
+  author: UserSummary;
+  date: string;
+  yesterday: string;
+  today: string;
+  blockers: string | null;
+  mood: UpdateMood;
+  linkedTaskIds: string[];
+  linkedTasks: { id: string; code: string; title: string; status: TaskStatus }[];
+  createdAt: string;
+}
+
+export interface InboxItemDTO {
+  id: string;
+  type: InboxItemType;
+  title: string;
+  subtitle: string | null;
+  body: string | null;
+  isRead: boolean;
+  isArchived: boolean;
+  taskId: string | null;
+  meetingId: string | null;
+  channelId: string | null;
+  actor: UserSummary | null;
+  createdAt: string;
+}
+
+export interface ChannelDTO {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string | null;
+  type: ChannelType;
+  projectId: string | null;
+  teamId: string | null;
+  messageCount: number;
+  lastMessageAt: string | null;
+  lastMessagePreview: string | null;
+}
+
+export interface MessageDTO {
+  id: string;
+  channelId: string;
+  body: string;
+  parentId: string | null;
+  linkedTaskId: string | null;
+  linkedTask: { id: string; code: string; title: string; status: TaskStatus } | null;
+  isSystem: boolean;
+  reactions: Record<string, string[]>;
+  author: UserSummary;
+  createdAt: string;
+  replyCount: number;
+}
+
+export interface MeetingActionItemDTO {
+  id: string;
+  title: string;
+  assigneeId: string | null;
+  assignee: UserSummary | null;
+  dueDate: string | null;
+  taskId: string | null;
+  taskCode: string | null;
+  isDone: boolean;
+}
+
+export interface MeetingDTO {
+  id: string;
+  workspaceId: string;
+  roomCode: string;
+  title: string;
+  description: string | null;
+  agenda: string | null;
+  notes: string | null;
+  status: MeetingStatus;
+  startTime: string;
+  endTime: string;
+  meetingLink: string | null;
+  project: { id: string; name: string; key: string; color: string } | null;
+  team: { id: string; name: string; color: string } | null;
+  channelId: string | null;
+  organizer: UserSummary;
+  participants: { user: UserSummary; rsvp: string }[];
+  actionItems: MeetingActionItemDTO[];
+}
+
+export interface CalendarEventDTO {
+  id: string;
+  kind: "TASK" | "MEETING" | "MILESTONE";
+  title: string;
+  start: string;
+  end: string | null;
+  color: string;
+  status: string;
+  priority?: TaskPriority;
+  entityId: string;
+  meta?: string;
+}
+
+export interface DashboardAnalyticsDTO {
+  totals: {
+    tasks: number;
+    completed: number;
+    inProgress: number;
+    inReview: number;
+    overdue: number;
+    projects: number;
+    members: number;
+    meetingsToday: number;
+    updatesToday: number;
+    unreadInbox: number;
+  };
+  completionRate: number;
+  inProgressRate: number;
+  weeklyDeltaPercent: number;
+  weeklyProgress: { label: string; completed: number; total: number; percent: number }[];
+  featuredProject: ProjectDTO | null;
+  todaysTasks: TaskDTO[];
+  summaryTasks: TaskDTO[];
+  recentUpdates: DailyUpdateDTO[];
+  upcomingMeetings: MeetingDTO[];
+}
+
+export interface DetailedAnalyticsDTO {
+  statusBreakdown: { status: TaskStatus; count: number }[];
+  priorityBreakdown: { priority: TaskPriority; count: number }[];
+  workloadByMember: {
+    user: UserSummary;
+    assigned: number;
+    completed: number;
+    inReview: number;
+    overdue: number;
+  }[];
+  projectHealth: {
+    id: string;
+    name: string;
+    key: string;
+    color: string;
+    progress: number;
+    total: number;
+    completed: number;
+    overdue: number;
+    leadName: string | null;
+  }[];
+  standupRate7d: { date: string; count: number; totalMembers: number }[];
+  onTimeRate: number;
+}
+
+export interface IntegrationDTO {
+  id: string;
+  provider: IntegrationProvider;
+  enabled: boolean;
+  status: "CONNECTED" | "AVAILABLE" | "ERROR";
+  config: Record<string, unknown>;
+  lastSyncAt: string | null;
+}
+
+export interface WebhookDTO {
+  id: string;
+  name: string;
+  url: string;
+  events: WebhookEvent[];
+  active: boolean;
+  secretPreview: string;
+  createdAt: string;
+  deliveries: {
+    id: string;
+    event: string;
+    statusCode: number | null;
+    success: boolean;
+    durationMs: number | null;
+    createdAt: string;
+  }[];
+}
+
+export interface ApiKeyDTO {
+  id: string;
+  name: string;
+  prefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+}
+
+export interface SearchResultDTO {
+  tasks: { id: string; code: string; title: string; status: TaskStatus; projectId: string; projectName: string }[];
+  projects: { id: string; key: string; name: string; color: string; status: ProjectStatus }[];
+  members: UserSummary[];
+  meetings: { id: string; title: string; startTime: string; status: MeetingStatus }[];
+  messages: { id: string; channelId: string; channelName: string; body: string; authorName: string }[];
+}
+
+export interface ApiErrorResponse {
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+  };
+}

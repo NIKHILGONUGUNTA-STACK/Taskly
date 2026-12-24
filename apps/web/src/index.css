@@ -1,0 +1,88 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --canvas: 220 45% 97.5%;
+    --background: 0 0% 100%;
+    --foreground: 218 68% 13%;
+    --card: 0 0% 100%;
+    --card-foreground: 218 68% 13%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 218 68% 13%;
+    --primary: 220 85% 52%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 218 85% 96%;
+    --secondary-foreground: 220 80% 42%;
+    --muted: 217 33% 95%;
+    --muted-foreground: 215 16% 45%;
+    --accent: 218 85% 95%;
+    --accent-foreground: 220 80% 42%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 216 33% 91%;
+    --input: 216 33% 88%;
+    --ring: 220 85% 52%;
+    --radius: 0.875rem;
+  }
+
+  .dark {
+    --canvas: 222 47% 7%;
+    --background: 222 47% 9%;
+    --foreground: 210 40% 96%;
+    --card: 222 44% 11%;
+    --card-foreground: 210 40% 96%;
+    --popover: 222 44% 11%;
+    --popover-foreground: 210 40% 96%;
+    --primary: 217 91% 60%;
+    --primary-foreground: 222 47% 9%;
+    --secondary: 217 33% 18%;
+    --secondary-foreground: 210 40% 96%;
+    --muted: 217 33% 16%;
+    --muted-foreground: 215 20% 65%;
+    --accent: 217 33% 18%;
+    --accent-foreground: 210 40% 96%;
+    --destructive: 0 72% 52%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 217 32% 19%;
+    --input: 217 32% 22%;
+    --ring: 217 91% 60%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-canvas text-foreground font-sans;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--border));
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.45);
+}
+
+/* Diagonal hatch bar fill matching Taskly dashboard mockup */
+.bg-taskly-stripe {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(29, 99, 237, 0.14),
+    rgba(29, 99, 237, 0.14) 5px,
+    rgba(29, 99, 237, 0.05) 5px,
+    rgba(29, 99, 237, 0.05) 10px
+  );
+}

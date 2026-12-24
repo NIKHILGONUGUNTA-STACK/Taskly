@@ -1,0 +1,707 @@
+import path from "path";
+import { Router } from "express";
+import multer from "multer";
+import {
+  createCommentSchema,
+  createSubtaskSchema,
+  createTaskSchema,
+  hasPermission,
+  moveTaskSchema,
+  reviewTaskSchema,
+  submitReviewSchema,
+  updateSubtaskSchema,
+  updateTaskSchema,
+} from "@taskly/shared";
+import { env } from "../../config/env.js";
+import { prisma } from "../../config/prisma.js";
+import { asyncHandler } from "../../core/async-handler.js";
+import { AppError } from "../../core/errors.js";
+import { parseOptionalDate } from "../../core/jwt.js";
+import {
+  serializeTask,
+  taskInclude,
+  userSummarySelect,
+} from "../../core/serializers.js";
+import { storageProvider } from "../../core/storage.js";
+import { dispatchWebhookEvent } from "../../core/webhooks.js";
+import {
+  authenticate,
+  requirePermission,
+  requireWorkspaceMember,
+  validateBody,
+} from "../../middleware/index.js";
+import { emitToUser, emitToWorkspace } from "../../realtime/socket.js";
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: env.MAX_UPLOAD_MB * 1024 * 1024 },
+});
+
+export const taskRouter = Router();
+taskRouter.use(authenticate);
+
+// List tasks in workspace with rich filters
+taskRouter.get(
+  "/:wid/tasks",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const { projectId, assigneeId, status, priority, search, scope } = req.query;
+    const where: Record<string, unknown> = { workspaceId: req.workspaceId! };
+    if (typeof projectId === "string" && projectId) where.projectId = projectId;
+    if (typeof assigneeId === "string" && assigneeId) where.assigneeId = assigneeId;
+    if (typeof status === "string" && status) where.status = status;
+    if (typeof priority === "string" && priority) where.priority = priority;
+    if (scope === "mine") where.assigneeId = req.user!.id;
+    if (scope === "today") {
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      const end = new Date();
+      end.setHours(23, 59, 59, 999);
+      where.dueDate = { gte: start, lte: end };
+    }
+    if (scope === "overdue") {
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      where.dueDate = { lt: start };
+      where.status = { not: "DONE" };
+    }
+    if (typeof search === "string" && search.trim()) {
+      where.OR = [
+        { title: { contains: search.trim(), mode: "insensitive" } },
+        { code: { contains: search.trim(), mode: "insensitive" } },
+        { description: { contains: search.trim(), mode: "insensitive" } },
+      ];
+    }
+
+    const tasks = await prisma.task.findMany({
+      where,
+      include: taskInclude,
+      orderBy: [{ position: "asc" }, { createdAt: "desc" }],
+    });
+    res.json(tasks.map(serializeTask));
+  })
+);
+
+// Create task (enforces RBAC: only TL/Admin/Owner can assign to other users)
+taskRouter.post(
+  "/:wid/tasks",
+  requireWorkspaceMember,
+  requirePermission("tasks:create"),
+  validateBody(createTaskSchema),
+  asyncHandler(async (req, res) => {
+    const data = req.body;
+    const canAssignAny = hasPermission(req.workspaceRole!, "tasks:assign_any");
+    const targetAssignee = data.assigneeId ?? req.user!.id;
+
+    if (targetAssignee !== req.user!.id && !canAssignAny) {
+      throw AppError.forbidden("Only Team Leads, Admins, or Owners can assign tasks to other members");
+    }
+
+    const project = await prisma.$transaction(async (tx) => {
+      const p = await tx.project.findFirst({
+        where: { id: data.projectId, workspaceId: req.workspaceId! },
+      });
+      if (!p) throw AppError.notFound("Project not found in this workspace");
+      return tx.project.update({
+        where: { id: p.id },
+        data: { taskSeq: { increment: 1 } },
+      });
+    });
+
+    const code = `${project.key}-${project.taskSeq}`;
+    const task = await prisma.task.create({
+      data: {
+        workspaceId: req.workspaceId!,
+        projectId: project.id,
+        sectionId: data.sectionId ?? null,
+        code,
+        title: data.title,
+        description: data.description ?? null,
+        status: data.status,
+        priority: data.priority,
+        assigneeId: targetAssignee,
+        assignedById: req.user!.id,
+        reviewerId: data.reviewerId ?? project.leadId ?? null,
+        startDate: parseOptionalDate(data.startDate),
+        dueDate: parseOptionalDate(data.dueDate),
+        dueTime: data.dueTime ?? null,
+        estimateHours: data.estimateHours ?? null,
+        tags: data.tags ?? [],
+        completedAt: data.status === "DONE" ? new Date() : null,
+      },
+      include: taskInclude,
+    });
+
+    await prisma.activityLog.create({
+      data: {
+        workspaceId: req.workspaceId!,
+        taskId: task.id,
+        actorId: req.user!.id,
+        action: targetAssignee !== req.user!.id ? "task.assigned" : "task.created",
+        summary:
+          targetAssignee !== req.user!.id && task.assignee
+            ? `${req.user!.name} assigned ${code} to ${task.assignee.name}`
+            : `${req.user!.name} created ${code}`,
+      },
+    });
+
+    if (targetAssignee && targetAssignee !== req.user!.id) {
+      const item = await prisma.inboxItem.create({
+        data: {
+          workspaceId: req.workspaceId!,
+          recipientId: targetAssignee,
+          actorId: req.user!.id,
+          type: "ASSIGNMENT",
+          title: `${req.user!.name} assigned ${code} to you`,
+          subtitle: project.name,
+          body: task.title,
+          taskId: task.id,
+        },
+        include: { actor: { select: userSummarySelect } },
+      });
+      emitToUser(targetAssignee, "inbox:new", item);
+    }
+
+    const dto = serializeTask(task);
+    emitToWorkspace(req.workspaceId!, "task:created", dto);
+    void dispatchWebhookEvent(
+      req.workspaceId!,
+      targetAssignee !== req.user!.id ? "task.assigned" : "task.created",
+      dto as unknown as Record<string, unknown>
+    );
+
+    res.status(201).json(dto);
+  })
+);
+
+// Task detail with subtasks, comments, attachments, activity logs
+taskRouter.get(
+  "/:wid/tasks/:tid",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const task = await prisma.task.findFirst({
+      where: { id: req.params.tid, workspaceId: req.workspaceId! },
+      include: {
+        ...taskInclude,
+        subtasks: { orderBy: { position: "asc" } },
+        comments: {
+          include: { author: { select: userSummarySelect } },
+          orderBy: { createdAt: "asc" },
+        },
+        attachments: {
+          include: { uploadedBy: { select: userSummarySelect } },
+          orderBy: { createdAt: "desc" },
+        },
+        activities: {
+          include: { actor: { select: userSummarySelect } },
+          orderBy: { createdAt: "desc" },
+          take: 40,
+        },
+      },
+    });
+    if (!task) throw AppError.notFound("Task not found");
+
+    const base = serializeTask(task);
+    res.json({
+      ...base,
+      subtasks: task.subtasks.map((s) => ({
+        id: s.id,
+        taskId: s.taskId,
+        title: s.title,
+        isCompleted: s.isCompleted,
+        position: s.position,
+      })),
+      comments: task.comments.map((c) => ({
+        id: c.id,
+        taskId: c.taskId,
+        body: c.body,
+        author: c.author,
+        createdAt: c.createdAt.toISOString(),
+      })),
+      attachments: task.attachments.map((a) => ({
+        id: a.id,
+        taskId: a.taskId,
+        fileName: a.fileName,
+        mimeType: a.mimeType,
+        sizeBytes: a.sizeBytes,
+        uploadedBy: a.uploadedBy,
+        createdAt: a.createdAt.toISOString(),
+      })),
+      activities: task.activities.map((a) => ({
+        id: a.id,
+        action: a.action,
+        summary: a.summary,
+        metadata: (a.metadata as Record<string, unknown> | null) ?? null,
+        actor: a.actor,
+        createdAt: a.createdAt.toISOString(),
+      })),
+    });
+  })
+);
+
+// Update task
+taskRouter.patch(
+  "/:wid/tasks/:tid",
+  requireWorkspaceMember,
+  validateBody(updateTaskSchema),
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.task.findFirst({
+      where: { id: req.params.tid, workspaceId: req.workspaceId! },
+    });
+    if (!existing) throw AppError.notFound("Task not found");
+
+    const canAssignAny = hasPermission(req.workspaceRole!, "tasks:assign_any");
+    const isOwnTask =
+      existing.assigneeId === req.user!.id || existing.assignedById === req.user!.id;
+    if (!canAssignAny && !(hasPermission(req.workspaceRole!, "tasks:edit_own") && isOwnTask)) {
+      throw AppError.forbidden("You can only edit tasks assigned to you");
+    }
+
+    if (
+      req.body.assigneeId !== undefined &&
+      req.body.assigneeId !== existing.assigneeId &&
+      !canAssignAny
+    ) {
+      throw AppError.forbidden("Only Team Leads, Admins, or Owners can reassign tasks");
+    }
+
+    const updated = await prisma.task.update({
+      where: { id: existing.id },
+      data: {
+        ...req.body,
+        startDate:
+          req.body.startDate !== undefined
+            ? parseOptionalDate(req.body.startDate)
+            : undefined,
+        dueDate:
+          req.body.dueDate !== undefined
+            ? parseOptionalDate(req.body.dueDate)
+            : undefined,
+        completedAt:
+          req.body.status === "DONE"
+            ? existing.completedAt ?? new Date()
+            : req.body.status
+            ? null
+            : undefined,
+        assignedById:
+          req.body.assigneeId && req.body.assigneeId !== existing.assigneeId
+            ? req.user!.id
+            : undefined,
+      },
+      include: taskInclude,
+    });
+
+    if (req.body.status && req.body.status !== existing.status) {
+      await prisma.activityLog.create({
+        data: {
+          workspaceId: req.workspaceId!,
+          taskId: updated.id,
+          actorId: req.user!.id,
+          action: "task.status_changed",
+          summary: `${req.user!.name} moved ${updated.code} from ${existing.status} to ${req.body.status}`,
+        },
+      });
+      void dispatchWebhookEvent(req.workspaceId!, "task.status_changed", {
+        taskId: updated.id,
+        code: updated.code,
+        from: existing.status,
+        to: req.body.status,
+      });
+    }
+
+    if (
+      req.body.assigneeId &&
+      req.body.assigneeId !== existing.assigneeId &&
+      req.body.assigneeId !== req.user!.id
+    ) {
+      const item = await prisma.inboxItem.create({
+        data: {
+          workspaceId: req.workspaceId!,
+          recipientId: req.body.assigneeId,
+          actorId: req.user!.id,
+          type: "ASSIGNMENT",
+          title: `${req.user!.name} assigned ${updated.code} to you`,
+          subtitle: updated.project.name,
+          body: updated.title,
+          taskId: updated.id,
+        },
+        include: { actor: { select: userSummarySelect } },
+      });
+      emitToUser(req.body.assigneeId, "inbox:new", item);
+      void dispatchWebhookEvent(req.workspaceId!, "task.assigned", {
+        taskId: updated.id,
+        code: updated.code,
+        assigneeId: req.body.assigneeId,
+      });
+    }
+
+    const dto = serializeTask(updated);
+    emitToWorkspace(req.workspaceId!, "task:updated", dto);
+    res.json(dto);
+  })
+);
+
+// Move task (Kanban drag-and-drop)
+taskRouter.post(
+  "/:wid/tasks/:tid/move",
+  requireWorkspaceMember,
+  requirePermission("tasks:edit_own"),
+  validateBody(moveTaskSchema),
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.task.findFirst({
+      where: { id: req.params.tid, workspaceId: req.workspaceId! },
+    });
+    if (!existing) throw AppError.notFound("Task not found");
+
+    const nextStatus = req.body.status ?? existing.status;
+    const updated = await prisma.task.update({
+      where: { id: existing.id },
+      data: {
+        status: nextStatus,
+        sectionId: req.body.sectionId !== undefined ? req.body.sectionId : existing.sectionId,
+        position: req.body.position,
+        completedAt:
+          nextStatus === "DONE" ? existing.completedAt ?? new Date() : null,
+      },
+      include: taskInclude,
+    });
+
+    const dto = serializeTask(updated);
+    emitToWorkspace(req.workspaceId!, "task:updated", dto);
+    res.json(dto);
+  })
+);
+
+// Member submits task for TL review
+taskRouter.post(
+  "/:wid/tasks/:tid/submit-review",
+  requireWorkspaceMember,
+  requirePermission("tasks:edit_own"),
+  validateBody(submitReviewSchema),
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.task.findFirst({
+      where: { id: req.params.tid, workspaceId: req.workspaceId! },
+      include: { project: true },
+    });
+    if (!existing) throw AppError.notFound("Task not found");
+
+    // Pick reviewer: explicit -> task reviewer -> project lead -> any TEAM_LEAD/OWNER
+    let reviewerId = req.body.reviewerId ?? existing.reviewerId ?? existing.project.leadId;
+    if (!reviewerId || reviewerId === req.user!.id) {
+      const lead = await prisma.workspaceMember.findFirst({
+        where: {
+          workspaceId: req.workspaceId!,
+          role: { in: ["TEAM_LEAD", "ADMIN", "OWNER"] },
+          userId: { not: req.user!.id },
+        },
+      });
+      reviewerId = lead?.userId ?? req.user!.id;
+    }
+
+    const updated = await prisma.task.update({
+      where: { id: existing.id },
+      data: {
+        status: "IN_REVIEW",
+        reviewerId,
+        reviewNote: req.body.note ?? null,
+      },
+      include: taskInclude,
+    });
+
+    await prisma.activityLog.create({
+      data: {
+        workspaceId: req.workspaceId!,
+        taskId: updated.id,
+        actorId: req.user!.id,
+        action: "task.review_requested",
+        summary: `${req.user!.name} submitted ${updated.code} for Team Lead review`,
+      },
+    });
+
+    if (reviewerId && reviewerId !== req.user!.id) {
+      const item = await prisma.inboxItem.create({
+        data: {
+          workspaceId: req.workspaceId!,
+          recipientId: reviewerId,
+          actorId: req.user!.id,
+          type: "REVIEW",
+          title: `${updated.code} ready for review`,
+          subtitle: existing.project.name,
+          body: req.body.note || updated.title,
+          taskId: updated.id,
+        },
+        include: { actor: { select: userSummarySelect } },
+      });
+      emitToUser(reviewerId, "inbox:new", item);
+    }
+
+    const dto = serializeTask(updated);
+    emitToWorkspace(req.workspaceId!, "task:updated", dto);
+    void dispatchWebhookEvent(req.workspaceId!, "task.review_requested", {
+      taskId: updated.id,
+      code: updated.code,
+      reviewerId,
+    });
+    res.json(dto);
+  })
+);
+
+// TL approves or requests changes
+taskRouter.post(
+  "/:wid/tasks/:tid/review",
+  requireWorkspaceMember,
+  requirePermission("tasks:review"),
+  validateBody(reviewTaskSchema),
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.task.findFirst({
+      where: { id: req.params.tid, workspaceId: req.workspaceId! },
+      include: { project: true },
+    });
+    if (!existing) throw AppError.notFound("Task not found");
+
+    const approved = req.body.decision === "APPROVE";
+    const updated = await prisma.task.update({
+      where: { id: existing.id },
+      data: {
+        status: approved ? "DONE" : "IN_PROGRESS",
+        completedAt: approved ? new Date() : null,
+        reviewNote: req.body.comment ?? (approved ? "Approved by Team Lead" : "Changes requested"),
+      },
+      include: taskInclude,
+    });
+
+    if (req.body.comment) {
+      await prisma.comment.create({
+        data: {
+          taskId: updated.id,
+          authorId: req.user!.id,
+          body: approved
+            ? `✅ Approved: ${req.body.comment}`
+            : `🔁 Changes requested: ${req.body.comment}`,
+        },
+      });
+    }
+
+    await prisma.activityLog.create({
+      data: {
+        workspaceId: req.workspaceId!,
+        taskId: updated.id,
+        actorId: req.user!.id,
+        action: approved ? "task.approved" : "task.changes_requested",
+        summary: approved
+          ? `${req.user!.name} approved ${updated.code}`
+          : `${req.user!.name} requested changes on ${updated.code}`,
+      },
+    });
+
+    if (existing.assigneeId && existing.assigneeId !== req.user!.id) {
+      const item = await prisma.inboxItem.create({
+        data: {
+          workspaceId: req.workspaceId!,
+          recipientId: existing.assigneeId,
+          actorId: req.user!.id,
+          type: "REVIEW",
+          title: approved
+            ? `${req.user!.name} approved ${updated.code}`
+            : `${req.user!.name} requested changes on ${updated.code}`,
+          subtitle: existing.project.name,
+          body: req.body.comment || updated.title,
+          taskId: updated.id,
+        },
+        include: { actor: { select: userSummarySelect } },
+      });
+      emitToUser(existing.assigneeId, "inbox:new", item);
+    }
+
+    const dto = serializeTask(updated);
+    emitToWorkspace(req.workspaceId!, "task:updated", dto);
+    if (approved) {
+      void dispatchWebhookEvent(req.workspaceId!, "task.approved", {
+        taskId: updated.id,
+        code: updated.code,
+      });
+    }
+    res.json(dto);
+  })
+);
+
+taskRouter.delete(
+  "/:wid/tasks/:tid",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.task.findFirst({
+      where: { id: req.params.tid, workspaceId: req.workspaceId! },
+    });
+    if (!existing) throw AppError.notFound("Task not found");
+    const canDeleteAny = hasPermission(req.workspaceRole!, "tasks:delete_any");
+    if (!canDeleteAny && existing.assignedById !== req.user!.id) {
+      throw AppError.forbidden("Only task creator or Team Lead/Admin/Owner can delete");
+    }
+    await prisma.task.delete({ where: { id: existing.id } });
+    emitToWorkspace(req.workspaceId!, "task:deleted", { id: existing.id });
+    void dispatchWebhookEvent(req.workspaceId!, "task.deleted", {
+      id: existing.id,
+      code: existing.code,
+    });
+    res.json({ ok: true });
+  })
+);
+
+// ---- Subtasks ----
+taskRouter.post(
+  "/:wid/tasks/:tid/subtasks",
+  requireWorkspaceMember,
+  requirePermission("tasks:edit_own"),
+  validateBody(createSubtaskSchema),
+  asyncHandler(async (req, res) => {
+    const count = await prisma.subtask.count({ where: { taskId: req.params.tid } });
+    const sub = await prisma.subtask.create({
+      data: {
+        taskId: req.params.tid,
+        title: req.body.title,
+        position: count,
+      },
+    });
+    res.status(201).json(sub);
+  })
+);
+
+taskRouter.patch(
+  "/:wid/tasks/:tid/subtasks/:sid",
+  requireWorkspaceMember,
+  requirePermission("tasks:edit_own"),
+  validateBody(updateSubtaskSchema),
+  asyncHandler(async (req, res) => {
+    const sub = await prisma.subtask.update({
+      where: { id: req.params.sid },
+      data: req.body,
+    });
+    res.json(sub);
+  })
+);
+
+taskRouter.delete(
+  "/:wid/tasks/:tid/subtasks/:sid",
+  requireWorkspaceMember,
+  requirePermission("tasks:edit_own"),
+  asyncHandler(async (req, res) => {
+    await prisma.subtask.delete({ where: { id: req.params.sid } });
+    res.json({ ok: true });
+  })
+);
+
+// ---- Comments ----
+taskRouter.post(
+  "/:wid/tasks/:tid/comments",
+  requireWorkspaceMember,
+  requirePermission("chat:send"),
+  validateBody(createCommentSchema),
+  asyncHandler(async (req, res) => {
+    const task = await prisma.task.findFirst({
+      where: { id: req.params.tid, workspaceId: req.workspaceId! },
+      include: { project: true },
+    });
+    if (!task) throw AppError.notFound("Task not found");
+
+    const comment = await prisma.comment.create({
+      data: {
+        taskId: task.id,
+        authorId: req.user!.id,
+        body: req.body.body,
+      },
+      include: { author: { select: userSummarySelect } },
+    });
+
+    await prisma.activityLog.create({
+      data: {
+        workspaceId: req.workspaceId!,
+        taskId: task.id,
+        actorId: req.user!.id,
+        action: "task.commented",
+        summary: `${req.user!.name} commented on ${task.code}`,
+      },
+    });
+
+    const recipient = task.assigneeId && task.assigneeId !== req.user!.id
+      ? task.assigneeId
+      : task.assignedById && task.assignedById !== req.user!.id
+      ? task.assignedById
+      : null;
+
+    if (recipient) {
+      const item = await prisma.inboxItem.create({
+        data: {
+          workspaceId: req.workspaceId!,
+          recipientId: recipient,
+          actorId: req.user!.id,
+          type: "COMMENT",
+          title: `${req.user!.name} commented on ${task.code}`,
+          subtitle: task.project.name,
+          body: req.body.body.slice(0, 200),
+          taskId: task.id,
+        },
+        include: { actor: { select: userSummarySelect } },
+      });
+      emitToUser(recipient, "inbox:new", item);
+    }
+
+    res.status(201).json({
+      id: comment.id,
+      taskId: comment.taskId,
+      body: comment.body,
+      author: comment.author,
+      createdAt: comment.createdAt.toISOString(),
+    });
+  })
+);
+
+// ---- File Attachments ----
+taskRouter.post(
+  "/:wid/tasks/:tid/attachments",
+  requireWorkspaceMember,
+  requirePermission("tasks:edit_own"),
+  upload.single("file"),
+  asyncHandler(async (req, res) => {
+    const file = req.file;
+    if (!file) throw AppError.badRequest("No file provided");
+    const task = await prisma.task.findFirst({
+      where: { id: req.params.tid, workspaceId: req.workspaceId! },
+    });
+    if (!task) throw AppError.notFound("Task not found");
+
+    const storageKey = await storageProvider.save(file.buffer, file.originalname);
+    const att = await prisma.attachment.create({
+      data: {
+        taskId: task.id,
+        uploadedById: req.user!.id,
+        fileName: path.basename(file.originalname),
+        storageKey,
+        mimeType: file.mimetype,
+        sizeBytes: file.size,
+      },
+      include: { uploadedBy: { select: userSummarySelect } },
+    });
+
+    res.status(201).json({
+      id: att.id,
+      taskId: att.taskId,
+      fileName: att.fileName,
+      mimeType: att.mimeType,
+      sizeBytes: att.sizeBytes,
+      uploadedBy: att.uploadedBy,
+      createdAt: att.createdAt.toISOString(),
+    });
+  })
+);
+
+taskRouter.get(
+  "/:wid/attachments/:aid/download",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const att = await prisma.attachment.findFirst({
+      where: { id: req.params.aid, task: { workspaceId: req.workspaceId! } },
+    });
+    if (!att) throw AppError.notFound("Attachment not found");
+    res.download(storageProvider.getPath(att.storageKey), att.fileName);
+  })
+);
