@@ -41,6 +41,19 @@ export const changePasswordSchema = z.object({
   newPassword: z.string().min(8).max(128),
 });
 
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().email("Enter a valid email").toLowerCase(),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(16, "Invalid reset token"),
+  newPassword: z.string().min(8, "Password must be at least 8 characters").max(128),
+});
+
+export const verifyEmailSchema = z.object({
+  token: z.string().min(16, "Invalid verification token"),
+});
+
 // ---------- Workspace / Members / Teams ----------
 export const createWorkspaceSchema = z.object({
   name: z.string().trim().min(2).max(80),

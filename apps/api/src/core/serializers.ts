@@ -8,6 +8,8 @@ export const userSummarySelect = {
   bio: true,
   avatarColor: true,
   timezone: true,
+  emailVerifiedAt: true,
+  authProvider: true,
 } satisfies Prisma.UserSelect;
 
 export const taskInclude = {

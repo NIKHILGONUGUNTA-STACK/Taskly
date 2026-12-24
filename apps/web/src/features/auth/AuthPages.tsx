@@ -1,10 +1,17 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { FcGoogle } from "react-icons/fc";
 import { FaApple, FaDiscord, FaGithub, FaJira, FaSlack } from "react-icons/fa6";
 import { SiLinear } from "react-icons/si";
-import { HiOutlineCheck, HiOutlineEye, HiOutlineEyeSlash } from "react-icons/hi2";
+import {
+  HiOutlineCheck,
+  HiOutlineCheckCircle,
+  HiOutlineExclamationCircle,
+  HiOutlineEye,
+  HiOutlineEyeSlash,
+} from "react-icons/hi2";
+import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
   Dialog,
@@ -118,13 +125,16 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [agreed, setAgreed] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [forgotOpen, setForgotOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
+  const [forgotBusy, setForgotBusy] = useState(false);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setFormError(null);
     if (!agreed) {
-      toast.error("Please accept the Terms & Privacy to continue.");
+      setFormError("Please accept the Terms & Privacy to continue.");
       return;
     }
     setBusy(true);
@@ -133,7 +143,9 @@ export function LoginPage() {
       toast.success("Welcome back!");
       navigate("/app");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Invalid email or password");
+      const msg = err instanceof Error ? err.message : "Invalid email or password";
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
@@ -224,6 +236,12 @@ export function LoginPage() {
                 <TermsCheckbox checked={agreed} onChange={setAgreed} />
               </div>
 
+              {formError && (
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-700">
+                  {formError}
+                </p>
+              )}
+
               <div className="taskly-anim-stagger-3 pt-1">
                 <button type="submit" className="taskly-auth-submit" disabled={busy}>
                   {busy ? "Signing in..." : "Log in"}
@@ -278,17 +296,26 @@ export function LoginPage() {
           <DialogHeader>
             <DialogTitle>Reset your password</DialogTitle>
             <DialogDescription>
-              Enter your account email and we will send you password reset instructions once email
-              delivery is configured.
+              Enter your account email and we will generate a single-use password reset link valid
+              for 1 hour.
             </DialogDescription>
           </DialogHeader>
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              toast.info(
-                "Password reset email delivery is not configured yet. Please contact your workspace administrator."
-              );
-              setForgotOpen(false);
+              setForgotBusy(true);
+              try {
+                const res = await api.post<{ ok: boolean; message: string }>(
+                  "/auth/forgot-password",
+                  { email: resetEmail.trim() }
+                );
+                toast.success(res.message);
+                setForgotOpen(false);
+              } catch (err) {
+                toast.error(err instanceof Error ? err.message : "Could not send reset link");
+              } finally {
+                setForgotBusy(false);
+              }
             }}
             className="space-y-4"
           >
@@ -310,8 +337,8 @@ export function LoginPage() {
               />
             </div>
             <DialogFooter>
-              <button type="submit" className="taskly-auth-submit">
-                Send reset link
+              <button type="submit" className="taskly-auth-submit" disabled={forgotBusy}>
+                {forgotBusy ? "Sending..." : "Send reset link"}
               </button>
             </DialogFooter>
           </form>
@@ -331,20 +358,24 @@ export function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setFormError(null);
     if (!agreed) {
-      toast.error("Please accept the Terms & Privacy to create your account.");
+      setFormError("Please accept the Terms & Privacy to create your account.");
       return;
     }
     setBusy(true);
     try {
       await register(name.trim(), email.trim(), password);
-      toast.success("Workspace ready! Welcome to Taskly.");
+      toast.success("Account created! Welcome to Taskly.");
       navigate("/app");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Registration failed");
+      const msg = err instanceof Error ? err.message : "Registration failed";
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setBusy(false);
     }
@@ -443,6 +474,12 @@ export function RegisterPage() {
                 <TermsCheckbox checked={agreed} onChange={setAgreed} />
               </div>
 
+              {formError && (
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-700">
+                  {formError}
+                </p>
+              )}
+
               <div className="taskly-anim-stagger-3 pt-1">
                 <button type="submit" className="taskly-auth-submit" disabled={busy}>
                   {busy ? "Creating account..." : "Sign up"}
@@ -486,6 +523,187 @@ export function RegisterPage() {
                   <span>Login with Apple</span>
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ResetPasswordPage() {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const token = params.get("token") || "";
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!token) {
+      setError("Missing reset token. Request a new link from the login page.");
+      return;
+    }
+    if (password !== confirm) {
+      setError("Passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.post("/auth/reset-password", { token, newPassword: password });
+      toast.success("Password reset successfully! Please log in.");
+      navigate("/login");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Reset failed";
+      setError(msg);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="taskly-auth-shell">
+      <div className="taskly-auth-frame">
+        <AuthVisualPanel />
+        <div className="taskly-auth-panel">
+          <div className="taskly-auth-form-wrap">
+            <div className="taskly-anim-stagger-1 text-center">
+              <h1 className="text-[28px] font-semibold tracking-[-0.025em] text-[#0f172a]">
+                Reset Password
+              </h1>
+              <p className="mt-1 text-[13px] text-[#94a3b8]">
+                Choose a strong new password for your Taskly account.
+              </p>
+            </div>
+
+            <form onSubmit={onSubmit} className="mt-6 space-y-3.5">
+              <div>
+                <label className="mb-1.5 block text-[12.5px] font-medium text-[#111827]">
+                  New password
+                </label>
+                <div className="relative">
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    className="taskly-auth-input pr-10"
+                    placeholder="Min. 8 characters"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    minLength={8}
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9ca3af]"
+                  >
+                    {showPassword ? (
+                      <HiOutlineEyeSlash className="h-[18px] w-[18px]" />
+                    ) : (
+                      <HiOutlineEye className="h-[18px] w-[18px]" />
+                    )}
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1.5 block text-[12.5px] font-medium text-[#111827]">
+                  Confirm password
+                </label>
+                <input
+                  type={showPassword ? "text" : "password"}
+                  className="taskly-auth-input"
+                  placeholder="Re-enter password"
+                  value={confirm}
+                  onChange={(e) => setConfirm(e.target.value)}
+                  minLength={8}
+                  required
+                />
+              </div>
+              {error && (
+                <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[12px] text-rose-700">
+                  {error}
+                </p>
+              )}
+              <button type="submit" className="taskly-auth-submit" disabled={busy}>
+                {busy ? "Updating..." : "Update password"}
+              </button>
+            </form>
+
+            <p className="mt-5 text-center text-[12.5px] text-[#374151]">
+              <Link to="/login" className="font-semibold text-[#3b45e3] hover:underline">
+                Back to log in
+              </Link>
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function VerifyEmailPage() {
+  const [params] = useSearchParams();
+  const { refreshSession } = useAuth();
+  const token = params.get("token") || "";
+  const [status, setStatus] = useState<"loading" | "ok" | "error">("loading");
+  const [message, setMessage] = useState("Verifying your email address...");
+
+  useEffect(() => {
+    if (!token) {
+      setStatus("error");
+      setMessage("Missing verification token.");
+      return;
+    }
+    let mounted = true;
+    (async () => {
+      try {
+        await api.post("/auth/verify-email", { token });
+        if (!mounted) return;
+        setStatus("ok");
+        setMessage("Your email address is now verified.");
+        await refreshSession();
+      } catch (err) {
+        if (!mounted) return;
+        setStatus("error");
+        setMessage(err instanceof Error ? err.message : "Verification link is invalid or expired.");
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [token, refreshSession]);
+
+  return (
+    <div className="taskly-auth-shell">
+      <div className="taskly-auth-frame">
+        <AuthVisualPanel />
+        <div className="taskly-auth-panel">
+          <div className="taskly-auth-form-wrap text-center space-y-4">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#eef2ff]">
+              {status === "ok" ? (
+                <HiOutlineCheckCircle className="h-8 w-8 text-emerald-600" />
+              ) : status === "error" ? (
+                <HiOutlineExclamationCircle className="h-8 w-8 text-rose-500" />
+              ) : (
+                <span className="h-6 w-6 animate-spin rounded-full border-2 border-[#3844e1] border-t-transparent" />
+              )}
+            </div>
+            <h1 className="text-[26px] font-semibold tracking-[-0.025em] text-[#0f172a]">
+              {status === "ok"
+                ? "Email Verified"
+                : status === "error"
+                ? "Verification Failed"
+                : "Verifying..."}
+            </h1>
+            <p className="text-[13px] text-[#64748b]">{message}</p>
+            <div className="pt-2">
+              <Link to="/app" className="taskly-auth-submit">
+                Continue to Taskly
+              </Link>
             </div>
           </div>
         </div>

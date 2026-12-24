@@ -20,6 +20,17 @@ export interface UserSummary {
   bio?: string | null;
   avatarColor: string;
   timezone?: string;
+  emailVerifiedAt?: string | null;
+  authProvider?: string;
+}
+
+export interface SessionDTO {
+  familyId: string;
+  userAgent: string | null;
+  ipAddress: string | null;
+  createdAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
 }
 
 export interface WorkspaceMembership {
