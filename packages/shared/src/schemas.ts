@@ -105,9 +105,10 @@ export const createProjectSchema = z.object({
     .trim()
     .toUpperCase()
     .regex(/^[A-Z0-9]{2,6}$/, "Key must be 2–6 uppercase letters/digits"),
-  description: z.string().trim().max(600).optional(),
+  description: z.string().trim().max(240, "Description must be 240 characters or fewer").optional(),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#2563EB"),
   status: z.enum(PROJECT_STATUSES).default("ACTIVE"),
+  isPinned: z.boolean().optional(),
   folderId: z.string().cuid().nullable().optional(),
   teamId: z.string().cuid().nullable().optional(),
   leadId: z.string().cuid().nullable().optional(),

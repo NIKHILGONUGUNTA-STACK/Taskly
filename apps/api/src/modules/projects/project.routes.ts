@@ -110,7 +110,7 @@ projectRouter.get(
         tasks: { select: { status: true, dueDate: true } },
         channels: { select: { id: true }, take: 1 },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
     });
 
     res.json(
@@ -129,6 +129,7 @@ projectRouter.get(
           description: p.description,
           color: p.color,
           status: p.status,
+          isPinned: p.isPinned,
           startDate: p.startDate?.toISOString() ?? null,
           dueDate: p.dueDate?.toISOString() ?? null,
           progress: taskCount ? Math.round((completedCount / taskCount) * 100) : 0,
@@ -161,6 +162,7 @@ projectRouter.post(
         description: data.description ?? null,
         color: data.color,
         status: data.status,
+        isPinned: data.isPinned ?? false,
         folderId: data.folderId ?? null,
         teamId: data.teamId ?? null,
         leadId: data.leadId ?? req.user!.id,
@@ -256,6 +258,25 @@ projectRouter.patch(
             : undefined,
       },
     });
+    if (req.body.status === "ARCHIVED" && existing.status !== "ARCHIVED") {
+      await prisma.activityLog.create({
+        data: {
+          workspaceId: req.workspaceId!,
+          actorId: req.user!.id,
+          action: "project.archived",
+          summary: `${req.user!.name} archived project ${updated.name}`,
+        },
+      });
+    } else if (req.body.status === "ACTIVE" && existing.status === "ARCHIVED") {
+      await prisma.activityLog.create({
+        data: {
+          workspaceId: req.workspaceId!,
+          actorId: req.user!.id,
+          action: "project.restored",
+          summary: `${req.user!.name} restored project ${updated.name}`,
+        },
+      });
+    }
     res.json(updated);
   })
 );
@@ -270,6 +291,14 @@ projectRouter.delete(
     });
     if (!existing) throw AppError.notFound("Project not found");
     await prisma.project.delete({ where: { id: existing.id } });
+    await prisma.activityLog.create({
+      data: {
+        workspaceId: req.workspaceId!,
+        actorId: req.user!.id,
+        action: "project.deleted",
+        summary: `${req.user!.name} deleted project ${existing.name}`,
+      },
+    });
     res.json({ ok: true });
   })
 );

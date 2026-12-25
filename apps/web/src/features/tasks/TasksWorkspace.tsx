@@ -27,13 +27,17 @@ import {
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
   Activity01Icon,
+  AddCircleIcon,
   AlertCircleIcon,
   ArrowDown01Icon,
   ArrowUp01Icon,
+  Calendar01Icon,
   Calendar03Icon,
   Cancel01Icon,
+  CheckListIcon,
   CheckmarkCircle02Icon,
   Clock01Icon,
+  Comment01Icon,
   Copy01Icon,
   Delete01Icon,
   Download01Icon,
@@ -41,6 +45,7 @@ import {
   GridViewIcon,
   InformationCircleIcon,
   LeftToRightListBulletIcon,
+  Link01Icon,
   MoreHorizontalCircle01Icon,
   PencilEdit01Icon,
   PlusSignIcon,
@@ -86,6 +91,7 @@ import {
   SelectValue,
 } from "@/components/ui/primitives";
 import { UserAvatar } from "@/components/shared";
+import { BoardTaskModal } from "@/components/tasks/BoardTaskModal";
 
 interface ActivityEntry {
   id: string;
@@ -184,98 +190,277 @@ function HIcon({
   return <HugeiconsIcon icon={icon} size={size} strokeWidth={1.7} className={className} />;
 }
 
-function BoardCard({ task, onOpen }: { task: TaskDTO; onOpen: () => void }) {
+const BOARD_COLUMNS: {
+  status: TaskStatus;
+  label: string;
+  countClass: string;
+}[] = [
+  {
+    status: "TODO",
+    label: "To Do",
+    countClass: "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]",
+  },
+  {
+    status: "IN_PROGRESS",
+    label: "In Progress",
+    countClass: "bg-[#facc15] text-[#111827]",
+  },
+  {
+    status: "IN_REVIEW",
+    label: "Review",
+    countClass: "bg-[#6366f1] text-white",
+  },
+  {
+    status: "DONE",
+    label: "Completed",
+    countClass: "bg-[#16a34a] text-white",
+  },
+];
+
+function formatSlashDate(iso?: string | null): string {
+  if (!iso) return "No date";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "No date";
+  return format(d, "dd/MM/yyyy");
+}
+
+function BoardCard({
+  task,
+  isTeam,
+  onOpen,
+  onMove,
+  onDelete,
+}: {
+  task: TaskDTO;
+  isTeam: boolean;
+  onOpen: () => void;
+  onMove: (status: TaskStatus) => void;
+  onDelete: () => void;
+}) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: task.id,
   });
-  const p = PRIORITY_UI[task.priority];
+
+  const total = task.subtaskCount;
+  const done = task.subtaskDoneCount;
+  const pct =
+    task.status === "DONE"
+      ? 100
+      : total > 0
+      ? Math.round((done / total) * 100)
+      : 0;
+
+  const progressLabel =
+    task.status === "DONE" || (total > 0 && done === total)
+      ? "Completed"
+      : done > 0 || task.status === "IN_PROGRESS"
+      ? "Progress"
+      : "Not Started";
+
   return (
     <div
       ref={setNodeRef}
-      style={transform ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` } : undefined}
+      style={
+        transform
+          ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
+          : undefined
+      }
       {...listeners}
       {...attributes}
       onClick={onOpen}
       className={cn(
-        "cursor-grab rounded-[10px] border border-[#e5e7eb] bg-white p-3 transition hover:border-[#cbd2dc] active:cursor-grabbing dark:border-[#25252b] dark:bg-[#141418]",
+        "min-w-0 cursor-grab rounded-[14px] border border-[#e6e7eb] bg-white p-3.5 transition-colors hover:border-[#cbd2dc] active:cursor-grabbing dark:border-[#24242a] dark:bg-[#131317] dark:hover:border-[#3f3f46]",
         isDragging && "z-50 opacity-85 border-[#a1a1aa]"
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-[10.5px] font-medium text-[#8b8f98]">{task.code}</span>
-        <span className={cn("inline-flex items-center gap-1 text-[11px] font-medium", p.color)}>
-          <HIcon icon={Flag02Icon} size={12} />
-          {p.label}
-        </span>
+      {/* Title + 3-dot popup menu */}
+      <div className="flex items-start justify-between gap-2">
+        <h3 className="min-w-0 text-[13.5px] font-semibold leading-snug tracking-[-0.01em] text-[#0f172a] dark:text-white">
+          {task.title}
+        </h3>
+        <div onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="Card options"
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#1e1e24]"
+              >
+                <HIcon icon={MoreHorizontalCircle01Icon} size={15} />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44 border-[#e5e7eb] shadow-none">
+              <DropdownMenuItem onClick={onOpen}>Open Details</DropdownMenuItem>
+              {BOARD_COLUMNS.filter((c) => c.status !== task.status).map((c) => (
+                <DropdownMenuItem key={c.status} onClick={() => onMove(c.status)}>
+                  Move to {c.label}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuItem
+                onClick={onDelete}
+                className="text-rose-600 focus:text-rose-600"
+              >
+                <HIcon icon={Delete01Icon} size={13} /> Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
-      <p className="mt-1.5 text-[13px] font-medium leading-snug text-[#0f172a] dark:text-white">
-        {task.title}
-      </p>
-      {task.tags.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1">
-          {task.tags.slice(0, 2).map((t) => (
-            <span
-              key={t}
-              className={cn("rounded-[5px] px-1.5 py-0.5 text-[10px] font-medium", tagClass(t))}
-            >
-              {t}
-            </span>
-          ))}
+
+      {/* Description */}
+      {task.description && (
+        <p className="mt-1.5 line-clamp-2 text-[12px] leading-[1.45] text-[#6b7280] dark:text-[#9ca3af]">
+          {task.description}
+        </p>
+      )}
+
+      {/* Checklist Progress Bar */}
+      <div className="mt-4 space-y-1.5">
+        <div className="flex items-center justify-between text-[11.5px]">
+          <span className="inline-flex items-center gap-1.5 text-[#52525b] dark:text-[#a1a1aa]">
+            <HIcon icon={CheckListIcon} size={13} />
+            {progressLabel}
+          </span>
+          <span className="font-medium tabular-nums text-[#374151] dark:text-[#d4d4d8]">
+            {done}/{total}
+          </span>
+        </div>
+        <div className="h-[4px] w-full overflow-hidden rounded-full bg-[#eceef2] dark:bg-[#24242b]">
+          <div
+            className="h-full rounded-full bg-[#0b6ef6] transition-all duration-300"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+      </div>
+
+      {/* Assigned for (Team workspaces only) */}
+      {isTeam && (
+        <div className="mt-3.5 flex items-center justify-between text-[11.5px]">
+          <span className="text-[#71717a] dark:text-[#8e8e96]">Assigned for</span>
+          {task.assignee ? (
+            <UserAvatar user={task.assignee} size="xs" />
+          ) : (
+            <span className="text-[11px] text-[#9ca3af]">Unassigned</span>
+          )}
         </div>
       )}
-      <div className="mt-3 flex items-center justify-between border-t border-[#f1f3f5] pt-2 dark:border-[#222227]">
-        <span className="text-[11px] text-[#71717a]">{formatDueDay(task.dueDate)}</span>
-        {task.assignee && <UserAvatar user={task.assignee} size="xs" />}
+
+      {/* Bottom Footer: Date + Checklist / Links-Attachments / Comments */}
+      <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#f1f3f5] pt-2.5 text-[10.5px] text-[#6b7280] dark:border-[#202026] dark:text-[#9ca3af]">
+        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums">
+          <HIcon icon={Calendar01Icon} size={12} />
+          {formatSlashDate(task.dueDate)}
+        </span>
+        <div className="flex shrink-0 items-center gap-2 tabular-nums">
+          <span className="inline-flex items-center gap-0.5" title="Checklist items">
+            <HIcon icon={CheckListIcon} size={11.5} />
+            {task.subtaskCount}
+          </span>
+          <span className="inline-flex items-center gap-0.5" title="Attachments & links">
+            <HIcon icon={Link01Icon} size={11.5} />
+            {task.attachmentCount}
+          </span>
+          <span className="inline-flex items-center gap-0.5" title="Comments">
+            <HIcon icon={Comment01Icon} size={11.5} />
+            {task.commentCount}
+          </span>
+        </div>
       </div>
     </div>
   );
 }
 
 function BoardColumn({
-  group,
+  column,
   tasks,
+  isTeam,
+  canCreate,
   onOpenTask,
   onAdd,
+  onMove,
+  onDelete,
 }: {
-  group: (typeof STATUS_GROUPS)[number];
+  column: (typeof BOARD_COLUMNS)[number];
   tasks: TaskDTO[];
+  isTeam: boolean;
+  canCreate: boolean;
   onOpenTask: (id: string) => void;
   onAdd: () => void;
+  onMove: (taskId: string, status: TaskStatus) => void;
+  onDelete: (taskId: string) => void;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: group.status });
+  const { setNodeRef, isOver } = useDroppable({ id: column.status });
+
   return (
     <div
       ref={setNodeRef}
       className={cn(
-        "flex min-h-[420px] w-[272px] shrink-0 flex-col rounded-[12px] border p-2.5 transition-colors",
-        isOver
-          ? "border-[#a1a1aa] bg-[#f5f6f8] dark:border-[#52525b] dark:bg-[#19191f]"
-          : "border-[#e5e7eb] bg-[#fafafa] dark:border-[#232327] dark:bg-[#111114]"
+        "flex min-h-[340px] min-w-0 flex-col gap-3 rounded-[14px] p-1 transition-colors",
+        isOver && "bg-[#f5f6f8] ring-1 ring-inset ring-[#d4d4d8] dark:bg-[#16161b] dark:ring-[#3f3f46]"
       )}
     >
-      <div className="mb-2.5 flex items-center justify-between px-1">
-        <div className="flex items-center gap-2">
-          <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium", group.pillClass)}>
-            <HIcon icon={group.icon} size={12} />
-            {group.label}
+      {/* Column Header: Title + Solid Colored Count Pill + 3-dot Menu */}
+      <div className="flex items-center justify-between gap-2 px-0.5 pt-0.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate whitespace-nowrap text-[13px] font-medium text-[#0f172a] dark:text-white">
+            {column.label}
           </span>
-          <span className="rounded-[5px] bg-[#e5e7eb]/70 px-1.5 py-0.5 text-[10.5px] font-medium tabular-nums text-[#52525b] dark:bg-[#232329] dark:text-[#a1a1aa]">
+          <span
+            className={cn(
+              "inline-flex h-[20px] min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10.5px] font-semibold tabular-nums leading-none",
+              column.countClass
+            )}
+          >
             {tasks.length}
           </span>
         </div>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={`${column.label} menu`}
+              className="flex h-6 w-6 items-center justify-center rounded-md text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#1e1e24]"
+            >
+              <HIcon icon={MoreHorizontalCircle01Icon} size={15} />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-40 border-[#e5e7eb] shadow-none">
+            {canCreate && (
+              <DropdownMenuItem onClick={onAdd}>
+                <HIcon icon={AddCircleIcon} size={13} /> Add New
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onClick={() => toast.info(`${tasks.length} task(s) in ${column.label}`)}>
+              Count: {tasks.length}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      {/* Cards (strictly real PostgreSQL tasks — zero mock cards!) */}
+      {tasks.map((t) => (
+        <BoardCard
+          key={t.id}
+          task={t}
+          isTeam={isTeam}
+          onOpen={() => onOpenTask(t.id)}
+          onMove={(status) => onMove(t.id, status)}
+          onDelete={() => onDelete(t.id)}
+        />
+      ))}
+
+      {/* Clean Dotted Add New Button matching screenshot */}
+      {canCreate && (
         <button
           type="button"
           onClick={onAdd}
-          className="flex h-6 w-6 items-center justify-center rounded-md text-[#71717a] hover:bg-[#e5e7eb]/70 dark:hover:bg-[#232329]"
+          className="flex h-10 w-full items-center justify-center gap-1.5 rounded-[10px] border border-dashed border-[#d1d5db] bg-white text-[12.5px] font-medium text-[#374151] transition hover:border-[#9ca3af] hover:bg-[#fafafa] dark:border-[#2e2e36] dark:bg-transparent dark:text-[#d4d4d8] dark:hover:border-[#52525b] dark:hover:bg-[#16161b]"
         >
-          <HIcon icon={PlusSignIcon} size={13} />
+          <HIcon icon={AddCircleIcon} size={15} />
+          Add New
         </button>
-      </div>
-      <div className="flex flex-1 flex-col gap-2">
-        {tasks.map((t) => (
-          <BoardCard key={t.id} task={t} onOpen={() => onOpenTask(t.id)} />
-        ))}
-      </div>
+      )}
     </div>
   );
 }
@@ -289,7 +474,9 @@ export function TasksWorkspace() {
   const wid = activeWorkspace?.workspaceId;
   const projectId = params.get("project") || "";
 
-  const [view, setView] = useState<ViewMode>("list");
+  const [view, setView] = useState<ViewMode>("board");
+  const [boardModalOpen, setBoardModalOpen] = useState(false);
+  const [boardModalStatus, setBoardModalStatus] = useState<TaskStatus>("TODO");
   const [expanded, setExpanded] = useState<Record<TaskStatus, boolean>>({
     DONE: true,
     IN_REVIEW: true,
@@ -411,10 +598,21 @@ export function TasksWorkspace() {
     onError: (err: Error) => toast.error(err.message),
   });
 
+  const deleteTaskMutation = useMutation({
+    mutationFn: (id: string) => api.delete(`/workspaces/${wid}/tasks/${id}`),
+    onSuccess: () => {
+      toast.success("Task deleted");
+      qc.invalidateQueries({ queryKey: ["tasks", wid] });
+      qc.invalidateQueries({ queryKey: ["projects", wid] });
+      qc.invalidateQueries({ queryKey: ["activities", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
   const onDragEnd = (e: DragEndEvent) => {
     const id = String(e.active.id);
     const next = e.over?.id as TaskStatus | undefined;
-    if (!next || !STATUS_GROUPS.some((g) => g.status === next)) return;
+    if (!next || !BOARD_COLUMNS.some((g) => g.status === next)) return;
     const t = tasks.find((x) => x.id === id);
     if (!t || t.status === next) return;
     moveMutation.mutate({ id, status: next });
@@ -462,11 +660,14 @@ export function TasksWorkspace() {
 
   return (
     <div className="space-y-5">
-      {/* Header Row matching exact Oripio layout */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+      {/* Header Row matching exact Oripio layout — actions locked top-right */}
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#0f172a] dark:text-white">
+            <h1
+              title={`${activeWorkspace?.name} - ${activeProject ? activeProject.name : "All Tasks"}`}
+              className="truncate text-[22px] font-semibold tracking-[-0.02em] text-[#0f172a] dark:text-white"
+            >
               {activeWorkspace?.name} - {activeProject ? activeProject.name : "All Tasks"}
             </h1>
             <span
@@ -475,18 +676,18 @@ export function TasksWorkspace() {
                 activeWorkspace?.description ||
                 "Connected live workspace tasks"
               }
-              className="text-[#9ca3af]"
+              className="shrink-0 text-[#9ca3af]"
             >
               <HIcon icon={InformationCircleIcon} size={15} />
             </span>
           </div>
-          <p className="mt-1 text-[13px] text-[#71717a] dark:text-[#a1a1aa]">
+          <p className="mt-1 line-clamp-2 max-w-[680px] text-[13px] leading-[1.45] text-[#71717a] dark:text-[#a1a1aa]">
             {activeProject?.description ||
               "Manage projects by assigning owners, setting timelines, and tracking progress."}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={() => setActivityOpen(true)}
@@ -496,17 +697,19 @@ export function TasksWorkspace() {
             Activity
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setGeneratedCode(null);
-              setMemberOpen(true);
-            }}
-            className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[#e5e7eb] bg-white px-3 text-[12.5px] font-medium text-[#374151] transition hover:bg-[#f5f6f8] dark:border-[#27272c] dark:bg-[#141418] dark:text-[#e4e4e7]"
-          >
-            <HIcon icon={UserGroupIcon} size={14} />
-            Member
-          </button>
+          {activeWorkspace?.type === "TEAM" && (
+            <button
+              type="button"
+              onClick={() => {
+                setGeneratedCode(null);
+                setMemberOpen(true);
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[#e5e7eb] bg-white px-3 text-[12.5px] font-medium text-[#374151] transition hover:bg-[#f5f6f8] dark:border-[#27272c] dark:bg-[#141418] dark:text-[#e4e4e7]"
+            >
+              <HIcon icon={UserGroupIcon} size={14} />
+              Member
+            </button>
+          )}
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -901,20 +1104,27 @@ export function TasksWorkspace() {
           })}
         </div>
       ) : view === "board" ? (
-        /* ---------- BOARD VIEW (Real @dnd-kit Kanban) ---------- */
+        /* ---------- BOARD VIEW (exact 4-column Oripio layout, side by side) ---------- */
         <DndContext sensors={sensors} onDragEnd={onDragEnd}>
-          <div className="flex gap-3.5 overflow-x-auto pb-4">
-            {STATUS_GROUPS.slice(0, 5).map((g) => (
-              <BoardColumn
-                key={g.status}
-                group={g}
-                tasks={filteredTasks.filter((t) => t.status === g.status)}
-                onOpenTask={openTask}
-                onAdd={() =>
-                  openQuickTask(activeProject ? { projectId: activeProject.id } : undefined)
-                }
-              />
-            ))}
+          <div className="w-full overflow-x-auto pb-2">
+            <div className="grid min-w-[760px] grid-cols-4 gap-3">
+              {BOARD_COLUMNS.map((col) => (
+                <BoardColumn
+                  key={col.status}
+                  column={col}
+                  tasks={filteredTasks.filter((t) => t.status === col.status)}
+                  isTeam={activeWorkspace?.type === "TEAM"}
+                  canCreate={can("tasks:create")}
+                  onOpenTask={openTask}
+                  onAdd={() => {
+                    setBoardModalStatus(col.status);
+                    setBoardModalOpen(true);
+                  }}
+                  onMove={(taskId, status) => moveMutation.mutate({ id: taskId, status })}
+                  onDelete={(taskId) => deleteTaskMutation.mutate(taskId)}
+                />
+              ))}
+            </div>
           </div>
         </DndContext>
       ) : view === "calendar" ? (
@@ -1181,6 +1391,14 @@ export function TasksWorkspace() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Clean Zero-Scroll Board Task Create Modal */}
+      <BoardTaskModal
+        open={boardModalOpen}
+        onOpenChange={setBoardModalOpen}
+        defaultStatus={boardModalStatus}
+        defaultProjectId={activeProject?.id}
+      />
     </div>
   );
 }

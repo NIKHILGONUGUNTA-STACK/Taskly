@@ -92,6 +92,7 @@ export interface ProjectDTO {
   description: string | null;
   color: string;
   status: ProjectStatus;
+  isPinned: boolean;
   startDate: string | null;
   dueDate: string | null;
   progress: number;

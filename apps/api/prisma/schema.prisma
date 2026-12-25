@@ -302,6 +302,7 @@ model Project {
   description String?
   color       String        @default("#2563EB")
   status      ProjectStatus @default(ACTIVE)
+  isPinned    Boolean       @default(false)
   startDate   DateTime?
   dueDate     DateTime?
   taskSeq     Int           @default(0)

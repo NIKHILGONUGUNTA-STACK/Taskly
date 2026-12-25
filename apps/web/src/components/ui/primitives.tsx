@@ -23,7 +23,7 @@ export const DropdownMenuContent = React.forwardRef<
       ref={ref}
       sideOffset={sideOffset}
       className={cn(
-        "z-50 min-w-[11rem] overflow-hidden rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-lg",
+        "z-50 min-w-[11rem] overflow-hidden rounded-xl border border-[#e5e7eb] bg-popover p-1.5 text-popover-foreground shadow-none dark:border-[#27272c]",
         className
       )}
       {...props}
@@ -104,7 +104,7 @@ export const SelectContent = React.forwardRef<
       ref={ref}
       position={position}
       className={cn(
-        "relative z-50 max-h-72 min-w-[8rem] overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-lg",
+        "relative z-50 max-h-72 min-w-[8rem] overflow-hidden rounded-xl border border-[#e5e7eb] bg-popover text-popover-foreground shadow-none dark:border-[#27272c]",
         position === "popper" && "translate-y-1",
         className
       )}
@@ -130,7 +130,7 @@ export const SelectItem = React.forwardRef<
   >
     <span className="absolute left-2.5 flex h-3.5 w-3.5 items-center justify-center">
       <SelectPrimitive.ItemIndicator>
-        <HiCheck className="h-4 w-4 text-primary" />
+        <HiCheck className="h-4 w-4 text-foreground" />
       </SelectPrimitive.ItemIndicator>
     </span>
     <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>

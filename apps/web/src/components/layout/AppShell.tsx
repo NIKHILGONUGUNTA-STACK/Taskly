@@ -4,8 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
   Analytics01Icon,
+  Archive02Icon,
+  ArchiveRestoreIcon,
   Calendar03Icon,
   Cancel01Icon,
+  CopyLinkIcon,
+  Delete01Icon,
   HashtagIcon,
   Home01Icon,
   InboxDownloadIcon,
@@ -15,12 +19,14 @@ import {
   Moon01Icon,
   MoreHorizontalCircle01Icon,
   Notification02Icon,
+  PencilEdit01Icon,
+  PinIcon,
+  PinOffIcon,
   PlusSignIcon,
   PuzzleIcon,
   Search01Icon,
   Settings01Icon,
   SidebarLeftIcon,
-  SparklesIcon,
   Sun01Icon,
   Task01Icon,
   UnfoldMoreIcon,
@@ -153,6 +159,14 @@ export function AppShell() {
   const [pTeam, setPTeam] = useState("");
   const [pColor, setPColor] = useState("#0b6ef6");
 
+  const [editProj, setEditProj] = useState<ProjectDTO | null>(null);
+  const [epName, setEpName] = useState("");
+  const [epKey, setEpKey] = useState("");
+  const [epDesc, setEpDesc] = useState("");
+  const [epTeam, setEpTeam] = useState("");
+  const [epColor, setEpColor] = useState("#0b6ef6");
+  const [showArchived, setShowArchived] = useState(false);
+
   const [chOpen, setChOpen] = useState(false);
   const [chName, setChName] = useState("");
   const [chDesc, setChDesc] = useState("");
@@ -213,6 +227,8 @@ export function AppShell() {
 
   const publicChannels = channels.filter((c) => c.type !== "DM");
   const dmMembers = members.filter((m) => m.userId !== user?.id);
+  const activeProjects = projects.filter((p) => p.status !== "ARCHIVED");
+  const archivedProjects = projects.filter((p) => p.status === "ARCHIVED");
 
   // Ctrl+K shortcut for global search
   useEffect(() => {
@@ -284,6 +300,63 @@ export function AppShell() {
     onError: (err: Error) => toast.error(err.message),
   });
 
+  const updateProjectMutation = useMutation({
+    mutationFn: ({
+      id,
+      body,
+    }: {
+      id: string;
+      body: Partial<{
+        name: string;
+        key: string;
+        description: string;
+        color: string;
+        teamId: string | null;
+        isPinned: boolean;
+        status: ProjectDTO["status"];
+      }>;
+      successMessage?: string;
+      navigateAway?: boolean;
+    }) => api.patch<ProjectDTO>(`/workspaces/${wid}/projects/${id}`, body),
+    onSuccess: (_res, vars) => {
+      if (vars.successMessage) toast.success(vars.successMessage);
+      if (editProj?.id === vars.id) setEditProj(null);
+      qc.invalidateQueries({ queryKey: ["projects", wid] });
+      qc.invalidateQueries({ queryKey: ["activities", wid] });
+      if (vars.navigateAway && activeProjectParam === vars.id) {
+        navigate("/app/tasks");
+      }
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const deleteProjectMutation = useMutation({
+    mutationFn: (id: string) => api.delete(`/workspaces/${wid}/projects/${id}`),
+    onSuccess: (_res, id) => {
+      toast.success("Project deleted");
+      qc.invalidateQueries({ queryKey: ["projects", wid] });
+      qc.invalidateQueries({ queryKey: ["tasks", wid] });
+      qc.invalidateQueries({ queryKey: ["activities", wid] });
+      if (activeProjectParam === id) navigate("/app/tasks");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  function openEditProject(p: ProjectDTO) {
+    setEditProj(p);
+    setEpName(p.name);
+    setEpKey(p.key);
+    setEpDesc(p.description || "");
+    setEpTeam(p.teamId || "");
+    setEpColor(p.color);
+  }
+
+  function copyProjectLink(p: ProjectDTO) {
+    const url = `${window.location.origin}/app/tasks?project=${p.id}`;
+    navigator.clipboard.writeText(url);
+    toast.success("Project link copied");
+  }
+
   const createChannelMutation = useMutation({
     mutationFn: () =>
       api.post<ChannelDTO>(`/workspaces/${wid}/channels`, {
@@ -354,56 +427,48 @@ export function AppShell() {
     }
   }
 
+  type RailSection =
+    | "home"
+    | "projects"
+    | "chat"
+    | "calendar"
+    | "teams"
+    | "analytics"
+    | "settings";
+
+  const activeSection: RailSection = (() => {
+    const p = location.pathname;
+    if (p.startsWith("/app/projects")) return "projects";
+    if (!isPersonal && p.startsWith("/app/chat")) return "chat";
+    if (p.startsWith("/app/calendar") || p.startsWith("/app/meetings")) return "calendar";
+    if (!isPersonal && (p.startsWith("/app/teams") || p.startsWith("/app/updates"))) return "teams";
+    if (p.startsWith("/app/analytics")) return "analytics";
+    if (p.startsWith("/app/settings") || p.startsWith("/app/integrations")) return "settings";
+    return "home";
+  })();
+
+  const searchParams = new URLSearchParams(location.search);
+  const inboxFilter = searchParams.get("filter");
+  const projStatusParam = searchParams.get("status");
+  const analyticsTabParam = searchParams.get("tab");
+  const settingsTabParam = searchParams.get("tab");
+
   const railCategories: {
+    id: RailSection;
     to: string;
     icon: IconSvgElement;
     label: string;
-    match: (path: string) => boolean;
   }[] = [
-    {
-      to: "/app",
-      icon: Home01Icon,
-      label: "Home & Tasks",
-      match: (p) => p === "/app" || p.startsWith("/app/tasks") || p.startsWith("/app/inbox"),
-    },
-    {
-      to: "/app/projects",
-      icon: Task01Icon,
-      label: "Projects",
-      match: (p) => p.startsWith("/app/projects"),
-    },
+    { id: "home", to: "/app", icon: Home01Icon, label: "Home & Tasks" },
+    { id: "projects", to: "/app/projects", icon: Task01Icon, label: "Projects" },
     ...(!isPersonal
-      ? [
-          {
-            to: "/app/teams",
-            icon: UserGroupIcon,
-            label: "Teams",
-            match: (p: string) => p.startsWith("/app/teams") || p.startsWith("/app/chat"),
-          },
-        ]
+      ? [{ id: "chat" as const, to: "/app/chat", icon: Message01Icon, label: "Chat" }]
       : []),
-    {
-      to: "/app/calendar",
-      icon: Calendar03Icon,
-      label: "Calendar",
-      match: (p) => p.startsWith("/app/calendar") || p.startsWith("/app/meetings"),
-    },
-    {
-      to: "/app/analytics",
-      icon: Analytics01Icon,
-      label: "Analytics",
-      match: (p) => p.startsWith("/app/analytics"),
-    },
+    { id: "calendar", to: "/app/calendar", icon: Calendar03Icon, label: "Calendar" },
     ...(!isPersonal
-      ? [
-          {
-            to: "/app/updates",
-            icon: WorkUpdateIcon,
-            label: "Daily Updates",
-            match: (p: string) => p.startsWith("/app/updates"),
-          },
-        ]
+      ? [{ id: "teams" as const, to: "/app/teams", icon: UserGroupIcon, label: "Teams & Updates" }]
       : []),
+    { id: "analytics", to: "/app/analytics", icon: Analytics01Icon, label: "Analytics" },
   ];
 
   const handleTogglePanel = () => {
@@ -422,7 +487,10 @@ export function AppShell() {
         if (!panelOpen && !suppressHover) setPanelOpen(true);
       }}
       onMouseLeave={() => setSuppressHover(false)}
-      className="flex h-full w-[52px] shrink-0 flex-col items-center border-r border-[#e6e7eb] bg-white py-3 dark:border-[#232327] dark:bg-[#0d0d0f]"
+      className={cn(
+        "flex h-full w-[52px] shrink-0 flex-col items-center bg-[#f9f9f8] py-3 dark:bg-[#0d0d0f]",
+        (panelOpen || mobileOpen) && "border-r border-[#e6e7eb] dark:border-[#232327]"
+      )}
     >
       <BrandMark onClick={() => navigate("/app")} />
 
@@ -431,17 +499,17 @@ export function AppShell() {
         onClick={handleTogglePanel}
         title={panelOpen ? "Collapse sidebar" : "Expand sidebar"}
         aria-label={panelOpen ? "Collapse sidebar" : "Expand sidebar"}
-        className="mt-4 flex h-8 w-8 items-center justify-center rounded-[8px] text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0a0a0a] dark:hover:bg-[#1c1c20] dark:hover:text-white"
+        className="mt-4 flex h-8 w-8 items-center justify-center rounded-[8px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0a0a0a] dark:hover:bg-[#1c1c20] dark:hover:text-white"
       >
         <HIcon icon={SidebarLeftIcon} size={16} />
       </button>
 
       <nav className="mt-3 flex flex-1 flex-col items-center gap-1.5">
         {railCategories.map((c) => {
-          const active = c.match(location.pathname);
+          const active = activeSection === c.id;
           return (
             <button
-              key={c.to}
+              key={c.id}
               type="button"
               onClick={() => {
                 navigate(c.to);
@@ -452,7 +520,7 @@ export function AppShell() {
                 "flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors",
                 active
                   ? "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]"
-                  : "text-[#6b7280] hover:bg-[#f2f3f5] hover:text-[#111827] dark:text-[#7a7a82] dark:hover:bg-[#1b1b20] dark:hover:text-white"
+                  : "text-[#6b7280] hover:bg-[#efeeec] hover:text-[#111827] dark:text-[#7a7a82] dark:hover:bg-[#1b1b20] dark:hover:text-white"
               )}
             >
               <HIcon icon={c.icon} size={16} />
@@ -462,20 +530,22 @@ export function AppShell() {
       </nav>
 
       <div className="flex flex-col items-center gap-1.5 pt-2">
-        <NavLink
-          to="/app/settings"
-          title="Settings"
-          className={({ isActive }) =>
-            cn(
-              "flex h-8 w-8 items-center justify-center rounded-[8px] transition",
-              isActive
-                ? "bg-[#f2f3f5] text-[#0a0a0a] dark:bg-[#1e1e23] dark:text-white"
-                : "text-[#6b7280] hover:bg-[#f2f3f5] hover:text-[#111827] dark:hover:bg-[#1b1b20] dark:hover:text-white"
-            )
-          }
+        <button
+          type="button"
+          onClick={() => {
+            navigate("/app/settings");
+            if (!panelOpen) setPanelOpen(true);
+          }}
+          title="Settings & Integrations"
+          className={cn(
+            "flex h-8 w-8 items-center justify-center rounded-[8px] transition",
+            activeSection === "settings"
+              ? "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]"
+              : "text-[#6b7280] hover:bg-[#efeeec] hover:text-[#111827] dark:text-[#7a7a82] dark:hover:bg-[#1b1b20] dark:hover:text-white"
+          )}
         >
           <HIcon icon={Settings01Icon} size={16} />
-        </NavLink>
+        </button>
         <button
           type="button"
           onClick={async () => {
@@ -483,7 +553,7 @@ export function AppShell() {
             navigate("/login");
           }}
           title="Sign out"
-          className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#6b7280] transition hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:bg-[#1b1b20]"
+          className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#6b7280] transition hover:bg-[#efeeec] hover:text-rose-600 dark:hover:bg-[#1b1b20]"
         >
           <HIcon icon={Logout01Icon} size={16} />
         </button>
@@ -492,14 +562,19 @@ export function AppShell() {
   );
 
   const renderPanel = (onNavigate?: () => void) => (
-    <div className="flex h-full w-[228px] shrink-0 flex-col border-r border-[#e6e7eb] bg-white dark:border-[#232327] dark:bg-[#111114]">
+    <div
+      className={cn(
+        "flex h-full w-[228px] shrink-0 flex-col bg-[#f9f9f8] dark:bg-[#0d0d0f]",
+        onNavigate && "border-r border-[#e6e7eb] dark:border-[#232327]"
+      )}
+    >
       {/* Workspace Header */}
       <div className="flex h-[54px] shrink-0 items-center justify-between px-3.5">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="flex w-full items-center justify-between rounded-[8px] px-1.5 py-1 text-left transition hover:bg-[#f5f6f8] dark:hover:bg-[#1b1b20]"
+              className="flex w-full items-center justify-between rounded-[8px] px-1.5 py-1 text-left transition hover:bg-[#efeeec] dark:hover:bg-[#1b1b20]"
             >
               <div className="min-w-0 leading-tight">
                 <p className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-[#0f172a] dark:text-white">
@@ -553,142 +628,104 @@ export function AppShell() {
         )}
       </div>
 
-      {/* Scrollable Sections */}
+      {/* Scrollable Context-Aware Panel Sections */}
       <div className="flex-1 overflow-y-auto px-2.5 pb-4 space-y-5">
-        {/* Main Menu */}
-        <div className="space-y-0.5 pt-1">
-          <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Main Menu</p>
-          <NavLink
-            to="/app/inbox"
-            onClick={onNavigate}
-            className={({ isActive }) =>
-              cn(
-                "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
-                isActive
-                  ? "bg-[#f2f3f5] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
-                  : "text-[#52525b] hover:bg-[#f5f6f8] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
-              )
-            }
-          >
-            <span className="flex items-center gap-2.5">
-              <HIcon icon={InboxDownloadIcon} size={15} />
-              Inbox
-            </span>
-            {unreadCount > 0 && (
-              <span className="rounded-full bg-[#f1f3f6] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#374151] dark:bg-[#232329] dark:text-[#e5e5e7]">
-                {unreadCount}
-              </span>
-            )}
-          </NavLink>
-
-          <NavLink
-            to="/app/inbox?filter=COMMENT"
-            onClick={onNavigate}
-            className="flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] text-[#52525b] transition-colors hover:bg-[#f5f6f8] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
-          >
-            <HIcon icon={Message01Icon} size={15} />
-            Assigned Comments
-          </NavLink>
-
-          <NavLink
-            to="/app/tasks"
-            onClick={onNavigate}
-            className={() =>
-              cn(
-                "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
-                location.pathname === "/app" || location.pathname === "/app/tasks"
-                  ? "bg-[#f2f3f5] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
-                  : "text-[#52525b] hover:bg-[#f5f6f8] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
-              )
-            }
-          >
-            <HIcon icon={Task01Icon} size={15} />
-            My Tasks
-          </NavLink>
-
-          <NavLink
-            to={isPersonal ? "/app/settings" : "/app/teams"}
-            onClick={onNavigate}
-            className={({ isActive }) =>
-              cn(
-                "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
-                isActive
-                  ? "bg-[#f2f3f5] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
-                  : "text-[#52525b] hover:bg-[#f5f6f8] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
-              )
-            }
-          >
-            <HIcon icon={Settings01Icon} size={15} />
-            {isPersonal ? "Settings" : "Team Settings"}
-          </NavLink>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className="flex h-[32px] w-full items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] text-[#52525b] transition-colors hover:bg-[#f5f6f8] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+        {activeSection === "home" && (
+          <>
+            <div className="space-y-0.5 pt-1">
+              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Main Menu</p>
+              <NavLink
+                to="/app/inbox"
+                onClick={onNavigate}
+                className={() =>
+                  cn(
+                    "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    location.pathname === "/app/inbox" && inboxFilter !== "COMMENT"
+                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                  )
+                }
               >
-                <HIcon icon={MoreHorizontalCircle01Icon} size={15} />
-                More
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent className="w-48 border-[#e5e7eb] shadow-none" align="start">
-              <DropdownMenuItem onClick={() => navigate("/app/calendar")}>
-                <HIcon icon={Calendar03Icon} size={14} /> Calendar
-              </DropdownMenuItem>
-              {!isPersonal && (
-                <DropdownMenuItem onClick={() => navigate("/app/meetings")}>
-                  <HIcon icon={Video01Icon} size={14} /> Meetings
-                </DropdownMenuItem>
-              )}
-              {!isPersonal && (
-                <DropdownMenuItem onClick={() => navigate("/app/updates")}>
-                  <HIcon icon={WorkUpdateIcon} size={14} /> Daily Updates
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuItem onClick={() => navigate("/app/analytics")}>
-                <HIcon icon={Analytics01Icon} size={14} /> Analytics
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => navigate("/app/integrations")}>
-                <HIcon icon={PuzzleIcon} size={14} /> Integrations
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+                <span className="flex items-center gap-2.5">
+                  <HIcon icon={InboxDownloadIcon} size={15} />
+                  Inbox
+                </span>
+                {unreadCount > 0 && (
+                  <span className="rounded-full bg-[#e7e6e4] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#374151] dark:bg-[#232329] dark:text-[#e5e5e7]">
+                    {unreadCount}
+                  </span>
+                )}
+              </NavLink>
 
-        {/* Work Spaces (Live PostgreSQL Projects) */}
-        <div className="space-y-0.5">
+              <NavLink
+                to="/app/inbox?filter=COMMENT"
+                onClick={onNavigate}
+                className={() =>
+                  cn(
+                    "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    location.pathname === "/app/inbox" && inboxFilter === "COMMENT"
+                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                  )
+                }
+              >
+                <HIcon icon={Message01Icon} size={15} />
+                Assigned Comments
+              </NavLink>
+
+              <NavLink
+                to="/app/tasks"
+                onClick={onNavigate}
+                className={() =>
+                  cn(
+                    "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    (location.pathname === "/app" || location.pathname === "/app/tasks") &&
+                      !activeProjectParam
+                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                  )
+                }
+              >
+                <HIcon icon={Task01Icon} size={15} />
+                My Tasks
+              </NavLink>
+            </div>
+
+            {/* Projects quick-jump list */}
+            <div className="space-y-0.5">
           <div className="flex items-center justify-between px-2 pb-1">
-            <span className="text-[10.5px] font-medium text-[#8b8f98]">Work Spaces</span>
+            <span className="text-[10.5px] font-medium text-[#8b8f98]">Projects</span>
             {can("projects:manage") && (
               <button
                 type="button"
                 onClick={() => setProjOpen(true)}
-                title="New Space / Project"
+                title="New Project"
                 className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] bg-[#0b6ef6] text-white transition hover:bg-[#095bd1]"
               >
                 <HIcon icon={PlusSignIcon} size={11} />
               </button>
             )}
           </div>
-          {projects.map((p) => {
+          {activeProjects.map((p) => {
             const active = activeProjectParam === p.id;
             return (
-              <button
+              <div
                 key={p.id}
-                type="button"
-                onClick={() => {
-                  navigate(`/app/tasks?project=${p.id}`);
-                  onNavigate?.();
-                }}
                 className={cn(
-                  "flex h-[32px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition-colors",
+                  "group flex h-[32px] w-full items-center gap-1 rounded-[8px] px-2 text-[12.5px] transition-colors",
                   active
-                    ? "bg-[#f2f3f5] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
-                    : "text-[#374151] hover:bg-[#f5f6f8] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                    ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                    : "text-[#374151] hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
                 )}
               >
-                <span className="flex min-w-0 items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigate(`/app/tasks?project=${p.id}`);
+                    onNavigate?.();
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                >
                   <span
                     className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] text-[9px] font-bold text-white"
                     style={{ backgroundColor: p.color }}
@@ -696,83 +733,509 @@ export function AppShell() {
                     {p.key.slice(0, 1)}
                   </span>
                   <span className="truncate">{p.name}</span>
-                </span>
-                <span className="text-[10.5px] tabular-nums text-[#9ca3af]">{p.taskCount}</span>
-              </button>
+                  {p.isPinned && (
+                    <HIcon
+                      icon={PinIcon}
+                      size={11}
+                      className="shrink-0 text-[#8b8f98]"
+                    />
+                  )}
+                </button>
+
+                <div className="relative flex shrink-0 items-center">
+                  <span className="text-[10.5px] tabular-nums text-[#9ca3af] transition-opacity group-hover:opacity-0">
+                    {p.taskCount}
+                  </span>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={`${p.name} options`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute right-0 flex h-5 w-5 items-center justify-center rounded-md text-[#71717a] opacity-0 transition hover:bg-[#e2e1df] hover:text-[#0f172a] focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 dark:hover:bg-[#27272c] dark:hover:text-white"
+                      >
+                        <HIcon icon={MoreHorizontalCircle01Icon} size={14} />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                      align="end"
+                      className="w-44 border-[#e5e7eb] shadow-none"
+                    >
+                      {can("projects:manage") && (
+                        <DropdownMenuItem onClick={() => openEditProject(p)}>
+                          <HIcon icon={PencilEdit01Icon} size={13} /> Edit
+                        </DropdownMenuItem>
+                      )}
+                      {can("projects:manage") && (
+                        <DropdownMenuItem
+                          onClick={() =>
+                            updateProjectMutation.mutate({
+                              id: p.id,
+                              body: { isPinned: !p.isPinned },
+                              successMessage: p.isPinned
+                                ? "Project unpinned"
+                                : "Project pinned",
+                            })
+                          }
+                        >
+                          <HIcon icon={p.isPinned ? PinOffIcon : PinIcon} size={13} />
+                          {p.isPinned ? "Unpin" : "Pin to top"}
+                        </DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem onClick={() => copyProjectLink(p)}>
+                        <HIcon icon={CopyLinkIcon} size={13} /> Copy link
+                      </DropdownMenuItem>
+                      {can("projects:manage") && (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onClick={() =>
+                              updateProjectMutation.mutate({
+                                id: p.id,
+                                body: { status: "ARCHIVED", isPinned: false },
+                                successMessage: `Archived "${p.name}"`,
+                                navigateAway: true,
+                              })
+                            }
+                          >
+                            <HIcon icon={Archive02Icon} size={13} /> Archive
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => {
+                              if (confirm(`Delete project "${p.name}" and all its tasks?`)) {
+                                deleteProjectMutation.mutate(p.id);
+                              }
+                            }}
+                            className="text-rose-600 focus:text-rose-600"
+                          >
+                            <HIcon icon={Delete01Icon} size={13} /> Delete
+                          </DropdownMenuItem>
+                        </>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              </div>
             );
           })}
           {can("projects:manage") && (
             <button
               type="button"
               onClick={() => setProjOpen(true)}
-              className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#f5f6f8] hover:text-[#111827] dark:hover:bg-[#17171a]"
+              className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
             >
               <HIcon icon={PlusSignIcon} size={13} />
-              New Space
+              New Project
             </button>
           )}
+          {archivedProjects.length > 0 && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setShowArchived((v) => !v)}
+                className="flex h-[28px] w-full items-center justify-between rounded-[8px] px-2 text-[11.5px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#52525b] dark:hover:bg-[#17171a]"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <HIcon icon={Archive02Icon} size={12} />
+                  Archived
+                </span>
+                <span className="tabular-nums text-[10.5px]">{archivedProjects.length}</span>
+              </button>
+              {showArchived && (
+                <div className="mt-0.5 space-y-0.5 pl-2">
+                  {archivedProjects.map((p) => (
+                    <div
+                      key={p.id}
+                      className="group flex h-[30px] w-full items-center gap-1 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] dark:hover:bg-[#17171a]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigate(`/app/tasks?project=${p.id}`);
+                          onNavigate?.();
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      >
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-[3px] opacity-60"
+                          style={{ backgroundColor: p.color }}
+                        />
+                        <span className="truncate">{p.name}</span>
+                      </button>
+                      {can("projects:manage") && (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={`${p.name} archived options`}
+                              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[#71717a] opacity-0 transition hover:bg-[#e2e1df] focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 dark:hover:bg-[#27272c]"
+                            >
+                              <HIcon icon={MoreHorizontalCircle01Icon} size={13} />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent
+                            align="end"
+                            className="w-40 border-[#e5e7eb] shadow-none"
+                          >
+                            <DropdownMenuItem
+                              onClick={() =>
+                                updateProjectMutation.mutate({
+                                  id: p.id,
+                                  body: { status: "ACTIVE" },
+                                  successMessage: `Restored "${p.name}"`,
+                                })
+                              }
+                            >
+                              <HIcon icon={ArchiveRestoreIcon} size={13} /> Restore
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              onClick={() => {
+                                if (confirm(`Permanently delete "${p.name}" and its tasks?`)) {
+                                  deleteProjectMutation.mutate(p.id);
+                                }
+                              }}
+                              className="text-rose-600 focus:text-rose-600"
+                            >
+                              <HIcon icon={Delete01Icon} size={13} /> Delete
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
+          </>
+        )}
 
-        {/* Channels (Live PostgreSQL Channels — Team Mode) */}
-        {!isPersonal && (
-          <div className="space-y-0.5">
-            <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
-            {publicChannels.map((ch) => (
-              <button
-                key={ch.id}
-                type="button"
-                onClick={() => {
-                  navigate(`/app/chat?channel=${ch.id}`);
-                  onNavigate?.();
-                }}
-                className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12.5px] text-[#52525b] transition hover:bg-[#f5f6f8] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+        {/* PROJECTS rail section */}
+        {activeSection === "projects" && (
+          <div className="space-y-5 pt-1">
+            <div className="space-y-0.5">
+              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Projects</p>
+              {(
+                [
+                  { label: "All Projects", to: "/app/projects", active: !projStatusParam },
+                  { label: "Active", to: "/app/projects?status=ACTIVE", active: projStatusParam === "ACTIVE" },
+                  { label: "Archived", to: "/app/projects?status=ARCHIVED", active: projStatusParam === "ARCHIVED" },
+                ] as const
+              ).map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  onClick={onNavigate}
+                  className={() =>
+                    cn(
+                      "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
+                      item.active
+                        ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                        : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                    )
+                  }
+                >
+                  <span>{item.label}</span>
+                  <span className="text-[10.5px] tabular-nums text-[#9ca3af]">
+                    {item.label === "All Projects"
+                      ? projects.length
+                      : item.label === "Active"
+                      ? activeProjects.length
+                      : archivedProjects.length}
+                  </span>
+                </NavLink>
+              ))}
+            </div>
+
+            <div className="space-y-0.5">
+              <div className="flex items-center justify-between px-2 pb-1">
+                <span className="text-[10.5px] font-medium text-[#8b8f98]">Quick Jump</span>
+                {can("projects:manage") && (
+                  <button
+                    type="button"
+                    onClick={() => setProjOpen(true)}
+                    title="New Project"
+                    className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] bg-[#0b6ef6] text-white transition hover:bg-[#095bd1]"
+                  >
+                    <HIcon icon={PlusSignIcon} size={11} />
+                  </button>
+                )}
+              </div>
+              {activeProjects.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    navigate(`/app/tasks?project=${p.id}`);
+                    onNavigate?.();
+                  }}
+                  className="flex h-[30px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] text-[9px] font-bold text-white"
+                      style={{ backgroundColor: p.color }}
+                    >
+                      {p.key.slice(0, 1)}
+                    </span>
+                    <span className="truncate">{p.name}</span>
+                  </span>
+                  {p.isPinned && <HIcon icon={PinIcon} size={11} className="shrink-0 text-[#8b8f98]" />}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* CHAT rail section (Team Mode) */}
+        {activeSection === "chat" && !isPersonal && (
+          <div className="space-y-5 pt-1">
+            <div className="space-y-0.5">
+              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
+              {publicChannels.map((ch) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => {
+                    navigate(`/app/chat?channel=${ch.id}`);
+                    onNavigate?.();
+                  }}
+                  className={cn(
+                    "flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
+                    searchParams.get("channel") === ch.id
+                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                  )}
+                >
+                  <HIcon icon={HashtagIcon} size={13} className="shrink-0 text-[#9ca3af]" />
+                  <span className="truncate">{ch.name}</span>
+                </button>
+              ))}
+              {can("chat:send") && (
+                <button
+                  type="button"
+                  onClick={() => setChOpen(true)}
+                  className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                >
+                  <HIcon icon={PlusSignIcon} size={13} />
+                  Add Channel
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-0.5">
+              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Direct Messages</p>
+              {dmMembers.slice(0, 8).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => openDirectMessage(m)}
+                  className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                >
+                  <UserAvatar
+                    user={m.user}
+                    size="xs"
+                    online={onlineUserIds.includes(m.userId)}
+                  />
+                  <span className="truncate">{m.user.email}</span>
+                </button>
+              ))}
+              {can("chat:send") && dmMembers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setDmOpen(true)}
+                  className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                >
+                  <HIcon icon={PlusSignIcon} size={13} />
+                  New Message
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* CALENDAR rail section */}
+        {activeSection === "calendar" && (
+          <div className="space-y-0.5 pt-1">
+            <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Schedule</p>
+            <NavLink
+              to="/app/calendar"
+              onClick={onNavigate}
+              className={({ isActive }) =>
+                cn(
+                  "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                  isActive
+                    ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                    : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                )
+              }
+            >
+              <HIcon icon={Calendar03Icon} size={15} />
+              Calendar
+            </NavLink>
+            {!isPersonal && (
+              <NavLink
+                to="/app/meetings"
+                onClick={onNavigate}
+                className={({ isActive }) =>
+                  cn(
+                    "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    isActive
+                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                  )
+                }
               >
-                <HIcon icon={HashtagIcon} size={13} className="shrink-0 text-[#9ca3af]" />
-                <span className="truncate">{ch.name}</span>
-              </button>
-            ))}
-            {can("chat:send") && (
-              <button
-                type="button"
-                onClick={() => setChOpen(true)}
-                className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#f5f6f8] hover:text-[#111827] dark:hover:bg-[#17171a]"
-              >
-                <HIcon icon={PlusSignIcon} size={13} />
-                Add Channel
-              </button>
+                <HIcon icon={Video01Icon} size={15} />
+                Meetings
+              </NavLink>
             )}
           </div>
         )}
 
-        {/* Direct Messages (Live Workspace Members — Team Mode) */}
-        {!isPersonal && (
-          <div className="space-y-0.5">
-            <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Direct Messages</p>
-            {dmMembers.slice(0, 5).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => openDirectMessage(m)}
-                className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#f5f6f8] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+        {/* TEAMS rail section (Team Mode) */}
+        {activeSection === "teams" && !isPersonal && (
+          <div className="space-y-5 pt-1">
+            <div className="space-y-0.5">
+              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Organization</p>
+              <NavLink
+                to="/app/teams"
+                onClick={onNavigate}
+                className={({ isActive }) =>
+                  cn(
+                    "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    isActive
+                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                  )
+                }
               >
-                <UserAvatar
-                  user={m.user}
-                  size="xs"
-                  online={onlineUserIds.includes(m.userId)}
-                />
-                <span className="truncate">{m.user.email}</span>
-              </button>
-            ))}
-            {can("chat:send") && dmMembers.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setDmOpen(true)}
-                className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#f5f6f8] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                <HIcon icon={UserGroupIcon} size={15} />
+                Members &amp; Teams
+              </NavLink>
+              <NavLink
+                to="/app/updates"
+                onClick={onNavigate}
+                className={({ isActive }) =>
+                  cn(
+                    "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    isActive
+                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                  )
+                }
               >
-                <HIcon icon={PlusSignIcon} size={13} />
-                New Message
-              </button>
+                <HIcon icon={WorkUpdateIcon} size={15} />
+                Daily Updates
+              </NavLink>
+            </div>
+
+            {dmMembers.length > 0 && (
+              <div className="space-y-0.5">
+                <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
+                  People ({members.length})
+                </p>
+                {dmMembers.slice(0, 6).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => openDirectMessage(m)}
+                    className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                  >
+                    <UserAvatar
+                      user={m.user}
+                      size="xs"
+                      online={onlineUserIds.includes(m.userId)}
+                    />
+                    <span className="truncate">{m.user.name}</span>
+                  </button>
+                ))}
+              </div>
             )}
+          </div>
+        )}
+
+        {/* ANALYTICS rail section */}
+        {activeSection === "analytics" && (
+          <div className="space-y-0.5 pt-1">
+            <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Reporting</p>
+            {(
+              [
+                { label: "Overview", to: "/app/analytics", active: !analyticsTabParam },
+                { label: "Workload", to: "/app/analytics?tab=workload", active: analyticsTabParam === "workload" },
+                { label: "Project Health", to: "/app/analytics?tab=health", active: analyticsTabParam === "health" },
+              ] as const
+            ).map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                onClick={onNavigate}
+                className={() =>
+                  cn(
+                    "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    item.active
+                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                  )
+                }
+              >
+                <HIcon icon={Analytics01Icon} size={14} />
+                {item.label}
+              </NavLink>
+            ))}
+          </div>
+        )}
+
+        {/* SETTINGS rail section */}
+        {activeSection === "settings" && (
+          <div className="space-y-0.5 pt-1">
+            <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Preferences</p>
+            <NavLink
+              to="/app/settings?tab=profile"
+              onClick={onNavigate}
+              className={() =>
+                cn(
+                  "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                  location.pathname === "/app/settings" && settingsTabParam !== "workspace"
+                    ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                    : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                )
+              }
+            >
+              <HIcon icon={UserCircleIcon} size={15} />
+              Profile &amp; Security
+            </NavLink>
+            <NavLink
+              to="/app/settings?tab=workspace"
+              onClick={onNavigate}
+              className={() =>
+                cn(
+                  "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                  location.pathname === "/app/settings" && settingsTabParam === "workspace"
+                    ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                    : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                )
+              }
+            >
+              <HIcon icon={Settings01Icon} size={15} />
+              Workspace
+            </NavLink>
+            <NavLink
+              to="/app/integrations"
+              onClick={onNavigate}
+              className={({ isActive }) =>
+                cn(
+                  "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                  isActive
+                    ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                    : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                )
+              }
+            >
+              <HIcon icon={PuzzleIcon} size={15} />
+              Integrations
+            </NavLink>
           </div>
         )}
       </div>
@@ -780,7 +1243,7 @@ export function AppShell() {
   );
 
   return (
-    <div className="flex h-screen overflow-hidden bg-white font-sans text-[#0f172a] dark:bg-[#0f0f12] dark:text-[#f4f4f5]">
+    <div className="flex h-screen overflow-hidden bg-[#f9f9f8] font-sans text-[#0f172a] dark:bg-[#0d0d0f] dark:text-[#f4f4f5]">
       {/* Desktop Dual-Rail Sidebar */}
       <aside className="hidden h-full shrink-0 lg:flex">
         {renderRail()}
@@ -805,10 +1268,11 @@ export function AppShell() {
         </div>
       )}
 
-      {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Crisp Minimal Topbar matching screenshot */}
-        <header className="flex h-[54px] shrink-0 items-center justify-between gap-3 border-b border-[#e6e7eb] bg-white px-4 lg:px-6 dark:border-[#232327] dark:bg-[#0f0f12]">
+      {/* Main Content Area — flush with sidebar on desktop, single rounded card with internal header border-b */}
+      <div className="flex min-w-0 flex-1 overflow-hidden p-[5px] lg:pl-0">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[16px] border border-[#e6e7eb] bg-white dark:border-[#232327] dark:bg-[#111114]">
+          {/* Crisp Header with single grey bottom divider */}
+          <header className="flex h-[54px] shrink-0 items-center justify-between gap-3 border-b border-[#e6e7eb] px-4 lg:px-5 dark:border-[#232327]">
           <div className="flex items-center gap-2.5">
             <button
               type="button"
@@ -849,15 +1313,6 @@ export function AppShell() {
               className="flex h-8 w-8 items-center justify-center rounded-full text-[#52525b] transition hover:bg-[#f2f3f5] dark:text-[#a1a1aa] dark:hover:bg-[#1c1c20]"
             >
               <HIcon icon={darkMode ? Sun01Icon : Moon01Icon} size={16} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigate("/app/analytics")}
-              title="Insights"
-              className="hidden h-8 w-8 items-center justify-center rounded-full text-[#52525b] transition hover:bg-[#f2f3f5] sm:flex dark:text-[#a1a1aa] dark:hover:bg-[#1c1c20]"
-            >
-              <HIcon icon={SparklesIcon} size={16} />
             </button>
 
             {!isPersonal && (
@@ -923,21 +1378,22 @@ export function AppShell() {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto bg-white px-5 py-5 lg:px-7 dark:bg-[#0f0f12]">
-          <Outlet
-            context={
-              {
-                openTask: (taskId: string) => setSelectedTaskId(taskId),
-                openQuickTask: (defaults = {}) => {
-                  setQuickTaskDefaults(defaults);
-                  setQuickTaskOpen(true);
-                },
-                openCreateProject: () => setProjOpen(true),
-                searchQuery,
-              } satisfies OutletContextValue
-            }
-          />
-        </main>
+          <main className="flex-1 overflow-y-auto px-5 py-5 lg:px-6">
+            <Outlet
+              context={
+                {
+                  openTask: (taskId: string) => setSelectedTaskId(taskId),
+                  openQuickTask: (defaults = {}) => {
+                    setQuickTaskDefaults(defaults);
+                    setQuickTaskOpen(true);
+                  },
+                  openCreateProject: () => setProjOpen(true),
+                  searchQuery,
+                } satisfies OutletContextValue
+              }
+            />
+          </main>
+        </div>
       </div>
 
       {/* Global Search Modal */}
@@ -1007,7 +1463,7 @@ export function AppShell() {
       <Dialog open={projOpen} onOpenChange={setProjOpen}>
         <DialogContent className="border-[#e5e7eb] shadow-none">
           <DialogHeader>
-            <DialogTitle>New Project Space</DialogTitle>
+            <DialogTitle>New Project</DialogTitle>
             <DialogDescription>
               Creates a project board, list, calendar, timeline, and linked chat channel.
             </DialogDescription>
@@ -1052,12 +1508,19 @@ export function AppShell() {
               </div>
             </div>
             <div>
-              <Label>Description</Label>
+              <div className="flex items-center justify-between">
+                <Label>Description</Label>
+                <span className="text-[11px] tabular-nums text-[#8b8f98]">
+                  {pDesc.length}/140
+                </span>
+              </div>
               <Textarea
                 value={pDesc}
-                onChange={(e) => setPDesc(e.target.value)}
+                onChange={(e) => setPDesc(e.target.value.slice(0, 140))}
+                maxLength={140}
+                rows={2}
                 placeholder="Manage tasks, owners, timelines, and deliverables."
-                className="mt-1.5"
+                className="mt-1.5 resize-none"
               />
             </div>
             {teams.length > 0 && (
@@ -1101,6 +1564,121 @@ export function AppShell() {
                 className="bg-[#0b6ef6] text-white hover:bg-[#095bd1]"
               >
                 {createProjectMutation.isPending ? "Creating..." : "Create Project"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit Project Modal */}
+      <Dialog
+        open={Boolean(editProj)}
+        onOpenChange={(open) => {
+          if (!open) setEditProj(null);
+        }}
+      >
+        <DialogContent className="border-[#e5e7eb] shadow-none">
+          <DialogHeader>
+            <DialogTitle>Edit Project</DialogTitle>
+            <DialogDescription>
+              Update project details, color badge, or description.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!editProj || !epName.trim() || !epKey.trim()) return;
+              updateProjectMutation.mutate({
+                id: editProj.id,
+                body: {
+                  name: epName.trim(),
+                  key: epKey.trim().toUpperCase(),
+                  description: epDesc.trim(),
+                  color: epColor,
+                  teamId: epTeam || null,
+                },
+                successMessage: "Project updated",
+              });
+            }}
+            className="space-y-3.5"
+          >
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-2">
+                <Label>Project Name</Label>
+                <Input
+                  value={epName}
+                  onChange={(e) => setEpName(e.target.value)}
+                  className="mt-1.5"
+                  required
+                />
+              </div>
+              <div>
+                <Label>Key</Label>
+                <Input
+                  value={epKey}
+                  onChange={(e) => setEpKey(e.target.value.toUpperCase().slice(0, 6))}
+                  className="mt-1.5"
+                  required
+                />
+              </div>
+            </div>
+            <div>
+              <div className="flex items-center justify-between">
+                <Label>Description</Label>
+                <span className="text-[11px] tabular-nums text-[#8b8f98]">
+                  {epDesc.length}/140
+                </span>
+              </div>
+              <Textarea
+                value={epDesc}
+                onChange={(e) => setEpDesc(e.target.value.slice(0, 140))}
+                maxLength={140}
+                rows={2}
+                placeholder="Short summary of goals and scope."
+                className="mt-1.5 resize-none"
+              />
+            </div>
+            {teams.length > 0 && (
+              <div>
+                <Label>Team (optional)</Label>
+                <Select value={epTeam} onValueChange={setEpTeam}>
+                  <SelectTrigger className="mt-1.5">
+                    <SelectValue placeholder="No team" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {teams.map((t) => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {t.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            <div className="flex items-center gap-2">
+              {["#0b6ef6", "#10b981", "#6366f1", "#f59e0b", "#ef4444", "#0a0a0a"].map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setEpColor(c)}
+                  className={cn(
+                    "h-6 w-6 rounded-full transition",
+                    epColor === c && "ring-2 ring-[#a1a1aa] ring-offset-2"
+                  )}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setEditProj(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                disabled={updateProjectMutation.isPending}
+                className="bg-[#0b6ef6] text-white hover:bg-[#095bd1]"
+              >
+                {updateProjectMutation.isPending ? "Saving..." : "Save Changes"}
               </Button>
             </DialogFooter>
           </form>
