@@ -35,6 +35,17 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 const ACTIVE_WS_KEY = "taskly_active_workspace_id";
 const THEME_KEY = "taskly_theme";
 
+// Deduplicate initial /auth/refresh across React StrictMode double-mounts
+let bootRefreshPromise: Promise<AuthResponse> | null = null;
+function fetchBootRefresh(): Promise<AuthResponse> {
+  if (!bootRefreshPromise) {
+    bootRefreshPromise = api.post<AuthResponse>("/auth/refresh").finally(() => {
+      bootRefreshPromise = null;
+    });
+  }
+  return bootRefreshPromise;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserSummary | null>(null);
   const [workspaces, setWorkspaces] = useState<WorkspaceMembership[]>([]);
@@ -97,7 +108,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let mounted = true;
     (async () => {
       try {
-        const data = await api.post<AuthResponse>("/auth/refresh");
+        const data = await fetchBootRefresh();
         if (mounted) applyAuth(data);
       } catch {
         if (mounted) clearAuth();

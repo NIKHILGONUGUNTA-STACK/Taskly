@@ -95,38 +95,70 @@ enum IntegrationProvider {
 // ============================================================
 
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  name         String
-  passwordHash String
-  jobTitle     String?
-  bio          String?
-  avatarColor  String   @default("#2563EB")
-  timezone     String   @default("Asia/Kolkata")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id              String    @id @default(cuid())
+  email           String    @unique
+  name            String
+  passwordHash    String?
+  authProvider    String    @default("LOCAL")
+  googleId        String?   @unique
+  emailVerifiedAt DateTime?
+  jobTitle        String?
+  bio             String?
+  avatarUrl       String?
+  avatarColor     String    @default("#2563EB")
+  timezone        String    @default("Asia/Kolkata")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  refreshTokens      RefreshToken[]
-  memberships        WorkspaceMember[]
-  createdInvites     Invite[]              @relation("InviteCreator")
-  ledTeams           Team[]                @relation("TeamLead")
-  teamMemberships    TeamMember[]
-  ledProjects        Project[]             @relation("ProjectLead")
-  assignedTasks      Task[]                @relation("TaskAssignee")
-  tasksAssignedByMe  Task[]                @relation("TaskAssigner")
-  reviewTasks        Task[]                @relation("TaskReviewer")
-  comments           Comment[]
-  attachments        Attachment[]
-  activities         ActivityLog[]
-  dailyUpdates       DailyUpdate[]
-  inboxReceived      InboxItem[]           @relation("InboxRecipient")
-  inboxActed         InboxItem[]           @relation("InboxActor")
-  channelMemberships ChannelMember[]
-  messages           Message[]
-  organizedMeetings  Meeting[]             @relation("MeetingOrganizer")
-  meetingRoles       MeetingParticipant[]
-  actionItems        MeetingActionItem[]   @relation("ActionItemAssignee")
-  createdApiKeys     ApiKey[]
+  refreshTokens       RefreshToken[]
+  verificationTokens  EmailVerificationToken[]
+  passwordResetTokens PasswordResetToken[]
+  memberships         WorkspaceMember[]
+  createdInvites      Invite[]              @relation("InviteCreator")
+  ledTeams            Team[]                @relation("TeamLead")
+  teamMemberships     TeamMember[]
+  ledProjects         Project[]             @relation("ProjectLead")
+  assignedTasks       Task[]                @relation("TaskAssignee")
+  tasksAssignedByMe   Task[]                @relation("TaskAssigner")
+  reviewTasks         Task[]                @relation("TaskReviewer")
+  comments            Comment[]
+  attachments         Attachment[]
+  activities          ActivityLog[]
+  dailyUpdates        DailyUpdate[]
+  inboxReceived       InboxItem[]           @relation("InboxRecipient")
+  inboxActed          InboxItem[]           @relation("InboxActor")
+  channelMemberships  ChannelMember[]
+  messages            Message[]
+  organizedMeetings   Meeting[]             @relation("MeetingOrganizer")
+  meetingRoles        MeetingParticipant[]
+  actionItems         MeetingActionItem[]   @relation("ActionItemAssignee")
+  createdApiKeys      ApiKey[]
+}
+
+model EmailVerificationToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model RefreshToken {
@@ -271,6 +303,8 @@ model Project {
   description String?
   color       String        @default("#2563EB")
   status      ProjectStatus @default(ACTIVE)
+  isPinned    Boolean       @default(false)
+  isPrivate   Boolean       @default(false)
   startDate   DateTime?
   dueDate     DateTime?
   taskSeq     Int           @default(0)
@@ -337,6 +371,7 @@ model Task {
   subtasks     Subtask[]
   comments     Comment[]
   attachments  Attachment[]
+  links        TaskLink[]
   activities   ActivityLog[]
   inboxItems   InboxItem[]
   chatMessages Message[]
@@ -388,6 +423,18 @@ model Attachment {
 
   task       Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
   uploadedBy User @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+}
+
+model TaskLink {
+  id        String   @id @default(cuid())
+  taskId    String
+  title     String
+  url       String
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
   @@index([taskId])
 }

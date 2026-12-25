@@ -1,333 +1,974 @@
-import { useEffect, useRef, useState } from "react";
-import { useOutletContext, useSearchParams } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
-  HiOutlineArrowTopRightOnSquare,
-  HiOutlineHashtag,
-  HiOutlinePaperAirplane,
-  HiOutlinePlus,
-} from "react-icons/hi2";
+  BubbleChatIcon,
+  Cancel01Icon,
+  Delete01Icon,
+  HashtagIcon,
+  Message01Icon,
+  MoreHorizontalCircle01Icon,
+  PencilEdit01Icon,
+  SentIcon,
+  SmileIcon,
+  TaskAdd01Icon,
+} from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
-import type { ChannelDTO, MessageDTO, ProjectDTO } from "@taskly/shared";
+import {
+  TASK_PRIORITIES,
+  type ChannelDTO,
+  type MessageDTO,
+  type ProjectDTO,
+  type TaskPriority,
+  type WorkspaceMemberDTO,
+} from "@taskly/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { getSocket } from "@/lib/socket";
-import { timeAgo } from "@/lib/utils";
+import { cn, timeAgo } from "@/lib/utils";
 import type { OutletContextValue } from "@/components/layout/AppShell";
-import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input, Label } from "@/components/ui/input";
+import { UserAvatar } from "@/components/shared";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { UserAvatar } from "@/components/shared";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/primitives";
 
-const EMOJIS = ["👍", "🚀", "❤️", "👀", "✅"];
+const QUICK_EMOJIS = ["👍", "❤️", "🔥", "✅", "👀"];
+
+function HIcon({
+  icon,
+  size = 14,
+  className,
+}: {
+  icon: IconSvgElement;
+  size?: number;
+  className?: string;
+}) {
+  return <HugeiconsIcon icon={icon} size={size} strokeWidth={1.65} className={className} />;
+}
 
 export function ChatPage() {
-  const { activeWorkspace, onlineUserIds, can } = useAuth();
+  const { activeWorkspace, user, can } = useAuth();
   const { openTask } = useOutletContext<OutletContextValue>();
-  const qc = useQueryClient();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const wid = activeWorkspace?.workspaceId;
-  const endRef = useRef<HTMLDivElement | null>(null);
+  const qc = useQueryClient();
 
-  const [text, setText] = useState("");
-  const [typingUser, setTypingUser] = useState<string | null>(null);
-  const [newChOpen, setNewChOpen] = useState(false);
-  const [chName, setChName] = useState("");
+  const wid = activeWorkspace?.workspaceId;
+  const isPersonal = activeWorkspace?.type === "PERSONAL";
+  const channelIdParam = params.get("channel") || "";
+
+  const [draft, setDraft] = useState("");
+  const [threadParentId, setThreadParentId] = useState<string | null>(null);
+  const [threadDraft, setThreadDraft] = useState("");
+  const [typingUsers, setTypingUsers] = useState<Record<string, string>>({});
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingBody, setEditingBody] = useState("");
+  const [reactOpenFor, setReactOpenFor] = useState<string | null>(null);
+
+  const [editChOpen, setEditChOpen] = useState(false);
+  const [editChName, setEditChName] = useState("");
+  const [editChDesc, setEditChDesc] = useState("");
+
+  const [convertMsg, setConvertMsg] = useState<MessageDTO | null>(null);
+  const [cvProjectId, setCvProjectId] = useState("");
+  const [cvTitle, setCvTitle] = useState("");
+  const [cvPriority, setCvPriority] = useState<TaskPriority>("MEDIUM");
+  const [cvAssigneeId, setCvAssigneeId] = useState("");
+
+  const listEndRef = useRef<HTMLDivElement | null>(null);
+  const typingTimerRef = useRef<number | null>(null);
 
   const { data: channels = [] } = useQuery({
     queryKey: ["channels", wid],
     queryFn: () => api.get<ChannelDTO[]>(`/workspaces/${wid}/channels`),
-    enabled: Boolean(wid),
+    enabled: Boolean(wid && !isPersonal),
   });
 
   const { data: projects = [] } = useQuery({
     queryKey: ["projects", wid],
     queryFn: () => api.get<ProjectDTO[]>(`/workspaces/${wid}/projects`),
-    enabled: Boolean(wid),
+    enabled: Boolean(wid && !isPersonal),
   });
 
-  const activeChannelId = params.get("channel") || channels[0]?.id || "";
-  const activeChannel = channels.find((c) => c.id === activeChannelId) ?? null;
+  const { data: members = [] } = useQuery({
+    queryKey: ["members", wid],
+    queryFn: () => api.get<WorkspaceMemberDTO[]>(`/workspaces/${wid}/members`),
+    enabled: Boolean(wid && !isPersonal),
+  });
 
-  const { data: messages = [] } = useQuery({
+  const activeChannel = useMemo(
+    () =>
+      channels.find((c) => c.id === channelIdParam) ??
+      channels.find((c) => c.type !== "DM") ??
+      channels[0] ??
+      null,
+    [channels, channelIdParam]
+  );
+
+  const activeChannelId = activeChannel?.id || "";
+
+  useEffect(() => {
+    if (!channelIdParam && activeChannelId) {
+      setParams({ channel: activeChannelId }, { replace: true });
+    }
+  }, [channelIdParam, activeChannelId, setParams]);
+
+  useEffect(() => {
+    setThreadParentId(null);
+    setEditingMsgId(null);
+    setReactOpenFor(null);
+    setTypingUsers({});
+  }, [activeChannelId]);
+
+  const { data: messages = [], isLoading: messagesLoading } = useQuery({
     queryKey: ["messages", wid, activeChannelId],
     queryFn: () =>
       api.get<MessageDTO[]>(`/workspaces/${wid}/channels/${activeChannelId}/messages`),
-    enabled: Boolean(wid && activeChannelId),
+    enabled: Boolean(wid && activeChannelId && !isPersonal),
   });
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, activeChannelId]);
+  // Auto-scroll to bottom on channel switch / new message
+  const topMessages = useMemo(() => messages.filter((m) => !m.parentId), [messages]);
+  const threadParent = useMemo(
+    () => messages.find((m) => m.id === threadParentId) ?? null,
+    [messages, threadParentId]
+  );
+  const threadReplies = useMemo(
+    () => messages.filter((m) => m.parentId === threadParentId),
+    [messages, threadParentId]
+  );
 
+  useEffect(() => {
+    listEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [activeChannelId, topMessages.length]);
+
+  // Real-time Socket.IO room subscription & events
   useEffect(() => {
     const sock = getSocket();
-    if (!sock || !activeChannelId) return;
+    if (!sock || !activeChannelId || !wid) return;
+
     sock.emit("chat:join", activeChannelId);
 
-    const onMsg = (m: MessageDTO) => {
-      if (m.channelId === activeChannelId) {
-        qc.invalidateQueries({ queryKey: ["messages", wid, activeChannelId] });
-      }
+    const onMsg = (dto: MessageDTO) => {
+      if (dto.channelId !== activeChannelId) return;
+      qc.setQueryData<MessageDTO[]>(["messages", wid, activeChannelId], (prev = []) => {
+        if (prev.some((m) => m.id === dto.id)) return prev;
+        const next = [...prev, dto];
+        if (dto.parentId) {
+          return next.map((m) =>
+            m.id === dto.parentId ? { ...m, replyCount: m.replyCount + 1 } : m
+          );
+        }
+        return next;
+      });
       qc.invalidateQueries({ queryKey: ["channels", wid] });
     };
-    const onReact = () => {
-      qc.invalidateQueries({ queryKey: ["messages", wid, activeChannelId] });
+
+    const onMsgUpdated = (dto: MessageDTO) => {
+      if (dto.channelId !== activeChannelId) return;
+      qc.setQueryData<MessageDTO[]>(["messages", wid, activeChannelId], (prev = []) =>
+        prev.map((m) => (m.id === dto.id ? dto : m))
+      );
     };
-    const onTyping = (d: { channelId: string; userName: string; isTyping: boolean }) => {
-      if (d.channelId === activeChannelId) {
-        setTypingUser(d.isTyping ? d.userName : null);
-      }
+
+    const onMsgDeleted = (payload: { id: string; channelId: string }) => {
+      if (payload.channelId !== activeChannelId) return;
+      qc.setQueryData<MessageDTO[]>(["messages", wid, activeChannelId], (prev = []) =>
+        prev.filter((m) => m.id !== payload.id)
+      );
+      if (threadParentId === payload.id) setThreadParentId(null);
+      qc.invalidateQueries({ queryKey: ["channels", wid] });
+    };
+
+    const onReaction = (payload: { messageId: string; reactions: Record<string, string[]> }) => {
+      qc.setQueryData<MessageDTO[]>(["messages", wid, activeChannelId], (prev = []) =>
+        prev.map((m) =>
+          m.id === payload.messageId ? { ...m, reactions: payload.reactions } : m
+        )
+      );
+    };
+
+    const onTyping = (payload: {
+      channelId: string;
+      userId: string;
+      userName: string;
+      isTyping: boolean;
+    }) => {
+      if (payload.channelId !== activeChannelId || payload.userId === user?.id) return;
+      setTypingUsers((prev) => {
+        const next = { ...prev };
+        if (payload.isTyping) next[payload.userId] = payload.userName;
+        else delete next[payload.userId];
+        return next;
+      });
     };
 
     sock.on("chat:message", onMsg);
-    sock.on("chat:reaction", onReact);
+    sock.on("chat:message:updated", onMsgUpdated);
+    sock.on("chat:message:deleted", onMsgDeleted);
+    sock.on("chat:reaction", onReaction);
     sock.on("chat:typing", onTyping);
 
     return () => {
       sock.emit("chat:leave", activeChannelId);
       sock.off("chat:message", onMsg);
-      sock.off("chat:reaction", onReact);
+      sock.off("chat:message:updated", onMsgUpdated);
+      sock.off("chat:message:deleted", onMsgDeleted);
+      sock.off("chat:reaction", onReaction);
       sock.off("chat:typing", onTyping);
     };
-  }, [wid, activeChannelId, qc]);
+  }, [activeChannelId, wid, qc, user?.id, threadParentId]);
+
+  const emitTyping = (isTyping: boolean) => {
+    const sock = getSocket();
+    if (!sock || !activeChannelId) return;
+    sock.emit("chat:typing", { channelId: activeChannelId, isTyping });
+  };
+
+  const handleDraftChange = (val: string) => {
+    setDraft(val);
+    emitTyping(val.trim().length > 0);
+    if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = window.setTimeout(() => emitTyping(false), 1800);
+  };
 
   const sendMutation = useMutation({
-    mutationFn: (body: string) =>
-      api.post(`/workspaces/${wid}/channels/${activeChannelId}/messages`, { body }),
-    onSuccess: () => {
-      setText("");
-      qc.invalidateQueries({ queryKey: ["messages", wid, activeChannelId] });
+    mutationFn: ({ body, parentId }: { body: string; parentId?: string }) =>
+      api.post<MessageDTO>(`/workspaces/${wid}/channels/${activeChannelId}/messages`, {
+        body,
+        parentId: parentId ?? null,
+      }),
+    onSuccess: (created, vars) => {
+      qc.setQueryData<MessageDTO[]>(["messages", wid, activeChannelId], (prev = []) => {
+        if (prev.some((m) => m.id === created.id)) return prev;
+        const next = [...prev, created];
+        if (vars.parentId) {
+          return next.map((m) =>
+            m.id === vars.parentId ? { ...m, replyCount: m.replyCount + 1 } : m
+          );
+        }
+        return next;
+      });
+      if (vars.parentId) setThreadDraft("");
+      else {
+        setDraft("");
+        emitTyping(false);
+      }
+      qc.invalidateQueries({ queryKey: ["channels", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const editMsgMutation = useMutation({
+    mutationFn: ({ id, body }: { id: string; body: string }) =>
+      api.patch<MessageDTO>(`/workspaces/${wid}/messages/${id}`, { body }),
+    onSuccess: (updated) => {
+      qc.setQueryData<MessageDTO[]>(["messages", wid, activeChannelId], (prev = []) =>
+        prev.map((m) => (m.id === updated.id ? updated : m))
+      );
+      setEditingMsgId(null);
+      setEditingBody("");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const deleteMsgMutation = useMutation({
+    mutationFn: (id: string) => api.delete(`/workspaces/${wid}/messages/${id}`),
+    onSuccess: (_res, id) => {
+      qc.setQueryData<MessageDTO[]>(["messages", wid, activeChannelId], (prev = []) =>
+        prev.filter((m) => m.id !== id)
+      );
+      if (threadParentId === id) setThreadParentId(null);
+      qc.invalidateQueries({ queryKey: ["channels", wid] });
+      toast.success("Message deleted");
     },
     onError: (err: Error) => toast.error(err.message),
   });
 
   const reactMutation = useMutation({
-    mutationFn: ({ mid, emoji }: { mid: string; emoji: string }) =>
-      api.post(`/workspaces/${wid}/messages/${mid}/react`, { emoji }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["messages", wid, activeChannelId] }),
-  });
-
-  const convertTaskMutation = useMutation({
-    mutationFn: (mid: string) =>
-      api.post(`/workspaces/${wid}/messages/${mid}/convert-task`, {
-        projectId: activeChannel?.projectId || projects[0]?.id,
-      }),
-    onSuccess: () => {
-      toast.success("Converted chat message into a tracked task!");
-      qc.invalidateQueries({ queryKey: ["messages", wid, activeChannelId] });
-      qc.invalidateQueries({ queryKey: ["tasks", wid] });
+    mutationFn: ({ id, emoji }: { id: string; emoji: string }) =>
+      api.post<{ messageId: string; reactions: Record<string, string[]> }>(
+        `/workspaces/${wid}/messages/${id}/react`,
+        { emoji }
+      ),
+    onSuccess: (res) => {
+      qc.setQueryData<MessageDTO[]>(["messages", wid, activeChannelId], (prev = []) =>
+        prev.map((m) =>
+          m.id === res.messageId ? { ...m, reactions: res.reactions } : m
+        )
+      );
+      setReactOpenFor(null);
     },
     onError: (err: Error) => toast.error(err.message),
   });
 
-  const createChMutation = useMutation({
+  const convertTaskMutation = useMutation({
     mutationFn: () =>
-      api.post<ChannelDTO>(`/workspaces/${wid}/channels`, {
-        name: chName.trim(),
-        type: "PUBLIC",
+      api.post(`/workspaces/${wid}/messages/${convertMsg!.id}/convert-task`, {
+        projectId: cvProjectId,
+        title: cvTitle.trim() || undefined,
+        priority: cvPriority,
+        assigneeId: cvAssigneeId || null,
       }),
-    onSuccess: (created) => {
-      toast.success(`#${created.name} created`);
-      setChName("");
-      setNewChOpen(false);
-      qc.invalidateQueries({ queryKey: ["channels", wid] });
-      setParams({ channel: created.id });
+    onSuccess: () => {
+      toast.success("Task created from message");
+      setConvertMsg(null);
+      qc.invalidateQueries({ queryKey: ["messages", wid, activeChannelId] });
+      qc.invalidateQueries({ queryKey: ["tasks", wid] });
+      qc.invalidateQueries({ queryKey: ["projects", wid] });
     },
+    onError: (err: Error) => toast.error(err.message),
   });
 
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Team Chat</h1>
-          <p className="text-sm text-muted-foreground">
-            Real-time Socket.IO channels linked directly to projects and tasks.
-          </p>
-        </div>
-        <Badge variant="success">{onlineUserIds.length} online</Badge>
-      </div>
+  const updateChannelMutation = useMutation({
+    mutationFn: () =>
+      api.patch<ChannelDTO>(`/workspaces/${wid}/channels/${activeChannelId}`, {
+        name: editChName.trim(),
+        description: editChDesc.trim() || null,
+      }),
+    onSuccess: () => {
+      toast.success("Channel updated");
+      setEditChOpen(false);
+      qc.invalidateQueries({ queryKey: ["channels", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
 
-      <div className="grid h-[calc(100vh-220px)] min-h-[500px] gap-4 lg:grid-cols-12">
-        {/* Channels Sidebar */}
-        <Card className="flex flex-col p-3 lg:col-span-3 overflow-y-auto">
-          <div className="mb-2 flex items-center justify-between px-2">
-            <span className="text-xs font-semibold uppercase text-muted-foreground">Channels</span>
-            {can("chat:send") && (
+  const deleteChannelMutation = useMutation({
+    mutationFn: () => api.delete(`/workspaces/${wid}/channels/${activeChannelId}`),
+    onSuccess: () => {
+      toast.success("Channel deleted");
+      qc.invalidateQueries({ queryKey: ["channels", wid] });
+      setParams({}, { replace: true });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const openConvertModal = (m: MessageDTO) => {
+    setConvertMsg(m);
+    setCvProjectId(activeChannel?.projectId || projects[0]?.id || "");
+    setCvTitle(m.body.slice(0, 120));
+    setCvPriority("MEDIUM");
+    setCvAssigneeId(m.author.id);
+  };
+
+  if (isPersonal) {
+    return (
+      <div className="flex h-[calc(100vh-110px)] flex-col items-center justify-center rounded-[14px] border border-dashed border-[#e5e7eb] px-6 text-center dark:border-[#27272c]">
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#e5e7eb] bg-[#fafafa] text-[#71717a] dark:border-[#27272c] dark:bg-[#17171b]">
+          <HIcon icon={Message01Icon} size={18} />
+        </div>
+        <p className="text-[14px] font-semibold text-[#0f172a] dark:text-white">
+          Channels are for Team Plan
+        </p>
+        <p className="mt-1 max-w-sm text-[12.5px] text-[#8b8f98]">
+          Switch to or create a team workspace from the Teams tab to chat in channels and direct messages.
+        </p>
+      </div>
+    );
+  }
+
+  if (!activeChannel) {
+    return (
+      <div className="flex h-[calc(100vh-110px)] flex-col items-center justify-center rounded-[14px] border border-dashed border-[#e5e7eb] px-6 text-center dark:border-[#27272c]">
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#e5e7eb] bg-[#fafafa] text-[#71717a] dark:border-[#27272c] dark:bg-[#17171b]">
+          <HIcon icon={HashtagIcon} size={18} />
+        </div>
+        <p className="text-[14px] font-semibold text-[#0f172a] dark:text-white">
+          No channels yet
+        </p>
+        <p className="mt-1 max-w-sm text-[12.5px] text-[#8b8f98]">
+          Click Add Channel in the sidebar or create a new Work Space to start messaging.
+        </p>
+      </div>
+    );
+  }
+
+  const linkedSpace = activeChannel.projectId
+    ? projects.find((p) => p.id === activeChannel.projectId) ?? null
+    : null;
+  const typingNames = Object.values(typingUsers);
+  const canDeleteAnyMsg = can("tasks:delete_any");
+
+  const renderMessageRow = (m: MessageDTO, inThread = false) => {
+    const isAuthor = m.author.id === user?.id;
+    const isEditing = editingMsgId === m.id;
+    const reactionEntries = Object.entries(m.reactions || {}).filter(
+      ([, ids]) => Array.isArray(ids) && ids.length > 0
+    );
+
+    if (m.isSystem) {
+      return (
+        <div key={m.id} className="flex justify-center py-1">
+          <span className="rounded-full border border-[#eceef1] bg-[#f9f9f8] px-3 py-1 text-[11px] text-[#71717a] dark:border-[#232327] dark:bg-[#16161b] dark:text-[#a1a1aa]">
+            {m.body}
+          </span>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        key={m.id}
+        className="group relative flex items-start gap-2.5 rounded-[10px] px-2.5 py-2 transition-colors hover:bg-[#f9f9f8] dark:hover:bg-[#16161b]"
+      >
+        <UserAvatar user={m.author} size="sm" className="mt-0.5" />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline gap-2">
+            <span className="text-[12.5px] font-semibold text-[#0f172a] dark:text-white">
+              {m.author.name}
+            </span>
+            <span className="text-[10.5px] text-[#9ca3af]">{timeAgo(m.createdAt)}</span>
+          </div>
+
+          {isEditing ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!editingBody.trim()) return;
+                editMsgMutation.mutate({ id: m.id, body: editingBody.trim() });
+              }}
+              className="mt-1.5 flex gap-1.5"
+            >
+              <input
+                autoFocus
+                value={editingBody}
+                onChange={(e) => setEditingBody(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setEditingMsgId(null);
+                    setEditingBody("");
+                  }
+                }}
+                className="h-8 flex-1 rounded-[8px] border border-[#e2e5ea] bg-white px-2.5 text-[12.5px] outline-none focus:border-[#a1a1aa] focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c] dark:bg-[#111114] dark:text-white"
+              />
               <button
-                onClick={() => setNewChOpen(true)}
-                className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-primary"
+                type="submit"
+                className="h-8 rounded-[8px] bg-[#111113] px-3 text-[11.5px] font-medium text-white dark:bg-white dark:text-[#0a0a0a]"
               >
-                <HiOutlinePlus className="h-4 w-4" />
+                Save
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingMsgId(null);
+                  setEditingBody("");
+                }}
+                className="h-8 rounded-[8px] border border-[#e5e7eb] px-2.5 text-[11.5px] text-[#52525b] dark:border-[#27272c]"
+              >
+                Cancel
+              </button>
+            </form>
+          ) : (
+            <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] leading-[1.5] text-[#27272a] dark:text-[#e4e4e7]">
+              {m.body}
+            </p>
+          )}
+
+          {/* Inline converted Task chip */}
+          {m.linkedTask && (
+            <button
+              type="button"
+              onClick={() => openTask(m.linkedTask!.id)}
+              className="mt-1.5 inline-flex items-center gap-1.5 rounded-[7px] border border-[#e5e7eb] bg-white px-2 py-1 text-[11.5px] text-[#374151] transition hover:bg-[#f2f3f5] dark:border-[#2a2a30] dark:bg-[#111114] dark:text-[#d4d4d8]"
+            >
+              <span className="font-mono text-[10.5px] font-semibold text-[#0b6ef6]">
+                {m.linkedTask.code}
+              </span>
+              <span className="max-w-[260px] truncate">{m.linkedTask.title}</span>
+            </button>
+          )}
+
+          {/* Emoji Reactions */}
+          {reactionEntries.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {reactionEntries.map(([emoji, ids]) => {
+                const mine = user ? ids.includes(user.id) : false;
+                return (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => reactMutation.mutate({ id: m.id, emoji })}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition",
+                      mine
+                        ? "border-[#111113] bg-[#f1f2f4] font-medium text-[#0f172a] dark:border-white dark:bg-[#232329] dark:text-white"
+                        : "border-[#e5e7eb] bg-white text-[#52525b] hover:bg-[#f5f6f8] dark:border-[#27272c] dark:bg-[#141418] dark:text-[#a1a1aa]"
+                    )}
+                  >
+                    <span>{emoji}</span>
+                    <span className="tabular-nums">{ids.length}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Thread reply count pill */}
+          {!inThread && m.replyCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setThreadParentId(m.id)}
+              className="mt-1.5 inline-flex items-center gap-1 rounded-[7px] px-1.5 py-0.5 text-[11.5px] font-medium text-[#52525b] transition hover:bg-[#eceef1] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#232329]"
+            >
+              <HIcon icon={BubbleChatIcon} size={12} />
+              {m.replyCount} {m.replyCount === 1 ? "reply" : "replies"}
+            </button>
+          )}
+        </div>
+
+        {/* Hover Quick-Action Bar */}
+        {!isEditing && (
+          <div className="absolute -top-2.5 right-2 hidden items-center gap-0.5 rounded-[8px] border border-[#e5e7eb] bg-white p-0.5 group-hover:flex dark:border-[#2a2a30] dark:bg-[#111114]">
+            {can("chat:send") && (
+              <div className="relative">
+                <button
+                  type="button"
+                  title="Add reaction"
+                  onClick={() => setReactOpenFor((v) => (v === m.id ? null : m.id))}
+                  className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+                >
+                  <HIcon icon={SmileIcon} size={13} />
+                </button>
+                {reactOpenFor === m.id && (
+                  <div className="absolute right-0 top-7 z-20 flex items-center gap-0.5 rounded-[9px] border border-[#e5e7eb] bg-white p-1 dark:border-[#2a2a30] dark:bg-[#141418]">
+                    {QUICK_EMOJIS.map((em) => (
+                      <button
+                        key={em}
+                        type="button"
+                        onClick={() => reactMutation.mutate({ id: m.id, emoji: em })}
+                        className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[13px] hover:bg-[#f2f3f5] dark:hover:bg-[#232329]"
+                      >
+                        {em}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {!inThread && can("chat:send") && (
+              <button
+                type="button"
+                title="Reply in thread"
+                onClick={() => setThreadParentId(m.id)}
+                className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+              >
+                <HIcon icon={BubbleChatIcon} size={13} />
+              </button>
+            )}
+            {!m.linkedTask && can("tasks:create") && (
+              <button
+                type="button"
+                title="Convert to task"
+                onClick={() => openConvertModal(m)}
+                className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+              >
+                <HIcon icon={TaskAdd01Icon} size={13} />
+              </button>
+            )}
+            {isAuthor && can("chat:send") && (
+              <button
+                type="button"
+                title="Edit message"
+                onClick={() => {
+                  setEditingMsgId(m.id);
+                  setEditingBody(m.body);
+                }}
+                className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+              >
+                <HIcon icon={PencilEdit01Icon} size={13} />
+              </button>
+            )}
+            {(isAuthor || canDeleteAnyMsg) && (
+              <button
+                type="button"
+                title="Delete message"
+                onClick={() => {
+                  if (confirm("Delete this message?")) deleteMsgMutation.mutate(m.id);
+                }}
+                className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:bg-[#232329]"
+              >
+                <HIcon icon={Delete01Icon} size={13} />
               </button>
             )}
           </div>
-          <div className="space-y-1">
-            {channels.map((ch) => (
-              <button
-                key={ch.id}
-                onClick={() => setParams({ channel: ch.id })}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition ${
-                  ch.id === activeChannelId
-                    ? "bg-primary/10 font-semibold text-primary"
-                    : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                }`}
-              >
-                <span className="flex items-center gap-2 truncate">
-                  <HiOutlineHashtag className="h-4 w-4 shrink-0" />
-                  {ch.name}
-                </span>
-                <span className="text-[10px]">{ch.messageCount}</span>
-              </button>
-            ))}
-          </div>
-        </Card>
+        )}
+      </div>
+    );
+  };
 
-        {/* Message Feed */}
-        <Card className="flex flex-col overflow-hidden lg:col-span-9">
-          <div className="flex items-center justify-between border-b px-5 py-3.5">
-            <div>
-              <h2 className="flex items-center gap-1.5 text-sm font-bold">
-                <HiOutlineHashtag className="h-4 w-4 text-primary" />
-                {activeChannel?.name || "Select channel"}
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                {activeChannel?.description || "Workspace discussion"}
+  return (
+    <div className="flex h-[calc(100vh-110px)] min-h-[420px] overflow-hidden rounded-[14px] border border-[#e6e7eb] bg-white dark:border-[#232327] dark:bg-[#111114]">
+      {/* Main Channel Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Header */}
+        <div className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[#eceef1] px-4 dark:border-[#232327]">
+          <div className="flex min-w-0 items-center gap-2">
+            <HIcon icon={HashtagIcon} size={15} className="shrink-0 text-[#71717a]" />
+            <h1 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-[#0f172a] dark:text-white">
+              {activeChannel.name}
+            </h1>
+            {activeChannel.description && (
+              <span className="hidden truncate text-[12px] text-[#8b8f98] sm:inline">
+                · {activeChannel.description}
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {linkedSpace && (
+              <button
+                type="button"
+                onClick={() => navigate(`/app/tasks?project=${linkedSpace.id}`)}
+                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-2.5 text-[11.5px] font-medium text-[#374151] transition hover:bg-[#efeeec] dark:border-[#27272c] dark:bg-[#17171b] dark:text-[#d4d4d8]"
+              >
+                <span
+                  className="h-2 w-2 rounded-[3px]"
+                  style={{ backgroundColor: linkedSpace.color }}
+                />
+                {linkedSpace.name}
+              </button>
+            )}
+            {activeChannel.type !== "DM" && can("chat:send") && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="Channel options"
+                    className="flex h-7 w-7 items-center justify-center rounded-[7px] text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#1e1e24]"
+                  >
+                    <HIcon icon={MoreHorizontalCircle01Icon} size={15} />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-40">
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setEditChName(activeChannel.name);
+                      setEditChDesc(activeChannel.description || "");
+                      setEditChOpen(true);
+                    }}
+                  >
+                    <HIcon icon={PencilEdit01Icon} size={13} /> Edit channel
+                  </DropdownMenuItem>
+                  {can("projects:manage") && (
+                    <DropdownMenuItem
+                      onClick={() => {
+                        if (confirm(`Delete #${activeChannel.name} and all messages?`)) {
+                          deleteChannelMutation.mutate();
+                        }
+                      }}
+                      className="text-rose-600 focus:text-rose-600"
+                    >
+                      <HIcon icon={Delete01Icon} size={13} /> Delete channel
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        </div>
+
+        {/* Message List */}
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-3">
+          {messagesLoading ? (
+            <p className="py-10 text-center text-[12.5px] text-[#8b8f98]">
+              Loading messages...
+            </p>
+          ) : topMessages.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center text-center">
+              <p className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
+                Start the conversation in #{activeChannel.name}
+              </p>
+              <p className="mt-1 text-[12px] text-[#8b8f98]">
+                Messages appear in real time. Convert any message into a task anytime.
               </p>
             </div>
-          </div>
+          ) : (
+            topMessages.map((m) => renderMessageRow(m))
+          )}
+          <div ref={listEndRef} />
+        </div>
 
-          <div className="flex-1 space-y-4 overflow-y-auto p-5">
-            {messages.map((m) => (
-              <div key={m.id} className="group flex items-start gap-3">
-                <UserAvatar
-                  user={m.author}
-                  size="sm"
-                  online={onlineUserIds.includes(m.author.id)}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold">{m.author.name}</span>
-                    <span className="text-[11px] text-muted-foreground">{timeAgo(m.createdAt)}</span>
-                    {m.isSystem && <Badge variant="outline">System</Badge>}
-                  </div>
-                  <p className="mt-0.5 whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">
-                    {m.body}
-                  </p>
-                  {m.linkedTask && (
-                    <button
-                      onClick={() => openTask(m.linkedTask!.id)}
-                      className="mt-2 inline-flex items-center gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/10"
-                    >
-                      <HiOutlineArrowTopRightOnSquare className="h-3.5 w-3.5" />
-                      {m.linkedTask.code}: {m.linkedTask.title}
-                    </button>
-                  )}
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    {Object.entries(m.reactions || {}).map(([emoji, users]) => (
-                      <button
-                        key={emoji}
-                        onClick={() => reactMutation.mutate({ mid: m.id, emoji })}
-                        className="rounded-full border bg-canvas px-2 py-0.5 text-xs hover:border-primary"
-                      >
-                        {emoji} {users.length}
-                      </button>
-                    ))}
-                    <div className="hidden items-center gap-1 group-hover:flex">
-                      {EMOJIS.map((emoji) => (
-                        <button
-                          key={emoji}
-                          onClick={() => reactMutation.mutate({ mid: m.id, emoji })}
-                          className="rounded px-1 text-xs hover:bg-muted"
-                        >
-                          {emoji}
-                        </button>
-                      ))}
-                      {can("tasks:create") && !m.linkedTask && projects.length > 0 && (
-                        <button
-                          onClick={() => convertTaskMutation.mutate(m.id)}
-                          className="ml-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold text-primary hover:bg-primary/10"
-                        >
-                          + Convert to Task
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ))}
-            <div ref={endRef} />
-          </div>
-
-          <div className="border-t p-3">
-            {typingUser && (
-              <p className="mb-1.5 px-2 text-[11px] italic text-muted-foreground">
-                {typingUser} is typing...
+        {/* Composer */}
+        {can("chat:send") && (
+          <div className="shrink-0 border-t border-[#eceef1] px-4 py-2.5 dark:border-[#232327]">
+            {typingNames.length > 0 && (
+              <p className="mb-1 text-[11px] text-[#8b8f98]">
+                {typingNames.join(", ")} {typingNames.length === 1 ? "is" : "are"} typing...
               </p>
             )}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!text.trim() || !activeChannelId) return;
-                sendMutation.mutate(text.trim());
+                if (!draft.trim()) return;
+                sendMutation.mutate({ body: draft.trim() });
               }}
-              className="flex gap-2"
+              className="flex items-center gap-2"
             >
-              <Input
-                value={text}
-                disabled={!can("chat:send") || !activeChannelId}
-                onChange={(e) => {
-                  setText(e.target.value);
-                  getSocket()?.emit("chat:typing", {
-                    channelId: activeChannelId,
-                    isTyping: e.target.value.length > 0,
-                  });
-                }}
-                placeholder={
-                  activeChannel ? `Message #${activeChannel.name}...` : "Pick a channel"
-                }
+              <input
+                value={draft}
+                onChange={(e) => handleDraftChange(e.target.value)}
+                placeholder={`Message #${activeChannel.name}`}
+                className="h-9 flex-1 rounded-[10px] border border-[#e2e5ea] bg-[#fafafa] px-3 text-[13px] outline-none transition placeholder:text-[#9ca3af] focus:border-[#a1a1aa] focus:bg-white focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c] dark:bg-[#17171b] dark:text-white dark:focus:border-[#52525b]"
               />
-              <Button type="submit" disabled={!can("chat:send") || sendMutation.isPending}>
-                <HiOutlinePaperAirplane className="h-4 w-4" />
-                Send
-              </Button>
+              <button
+                type="submit"
+                disabled={!draft.trim() || sendMutation.isPending}
+                aria-label="Send message"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#111113] text-white transition hover:bg-[#27272a] disabled:opacity-45 dark:bg-white dark:text-[#0a0a0a]"
+              >
+                <HIcon icon={SentIcon} size={15} />
+              </button>
             </form>
           </div>
-        </Card>
+        )}
       </div>
 
-      <Dialog open={newChOpen} onOpenChange={setNewChOpen}>
-        <DialogContent>
+      {/* Right-Side Compact Thread Panel */}
+      {threadParent && (
+        <div className="hidden w-[340px] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:flex dark:border-[#232327] dark:bg-[#0f0f13]">
+          <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-4 dark:border-[#232327]">
+            <div className="flex items-center gap-1.5">
+              <HIcon icon={BubbleChatIcon} size={14} className="text-[#71717a]" />
+              <span className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
+                Thread
+              </span>
+              <span className="text-[11px] tabular-nums text-[#8b8f98]">
+                {threadReplies.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setThreadParentId(null)}
+              className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#eceef1] dark:hover:bg-[#1e1e24]"
+            >
+              <HIcon icon={Cancel01Icon} size={14} />
+            </button>
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+            <div className="border-b border-[#eceef1] pb-2.5 dark:border-[#232327]">
+              {renderMessageRow(threadParent, true)}
+            </div>
+            <div className="space-y-1">
+              {threadReplies.map((r) => renderMessageRow(r, true))}
+              {threadReplies.length === 0 && (
+                <p className="py-6 text-center text-[12px] text-[#9ca3af]">
+                  No replies yet.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {can("chat:send") && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!threadDraft.trim()) return;
+                sendMutation.mutate({ body: threadDraft.trim(), parentId: threadParent.id });
+              }}
+              className="flex shrink-0 items-center gap-1.5 border-t border-[#eceef1] p-2.5 dark:border-[#232327]"
+            >
+              <input
+                value={threadDraft}
+                onChange={(e) => setThreadDraft(e.target.value)}
+                placeholder="Reply in thread..."
+                className="h-8 flex-1 rounded-[8px] border border-[#e2e5ea] bg-white px-2.5 text-[12px] outline-none placeholder:text-[#9ca3af] focus:border-[#a1a1aa] focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c] dark:bg-[#17171b] dark:text-white"
+              />
+              <button
+                type="submit"
+                disabled={!threadDraft.trim() || sendMutation.isPending}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#111113] text-white disabled:opacity-45 dark:bg-white dark:text-[#0a0a0a]"
+              >
+                <HIcon icon={SentIcon} size={13} />
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {/* Edit Channel Modal */}
+      <Dialog open={editChOpen} onOpenChange={setEditChOpen}>
+        <DialogContent className="max-w-sm border-[#e5e7eb] shadow-none">
           <DialogHeader>
-            <DialogTitle>Create Channel</DialogTitle>
+            <DialogTitle>Edit Channel</DialogTitle>
+            <DialogDescription>Update channel name or description.</DialogDescription>
           </DialogHeader>
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (chName.trim()) createChMutation.mutate();
+              if (!editChName.trim()) return;
+              updateChannelMutation.mutate();
             }}
             className="space-y-3"
           >
             <div>
-              <Label>Channel name</Label>
-              <Input
-                value={chName}
-                onChange={(e) => setChName(e.target.value)}
-                placeholder="e.g. sprint-planning"
-                className="mt-1.5"
+              <label className="mb-1 block text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]">
+                Name
+              </label>
+              <input
+                value={editChName}
+                onChange={(e) => setEditChName(e.target.value)}
                 required
+                className="h-9 w-full rounded-[9px] border border-[#e2e5ea] bg-white px-3 text-[13px] outline-none focus:border-[#a1a1aa] dark:border-[#27272c] dark:bg-[#17171b]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]">
+                Description
+              </label>
+              <input
+                value={editChDesc}
+                onChange={(e) => setEditChDesc(e.target.value)}
+                maxLength={240}
+                placeholder="What is this channel about?"
+                className="h-9 w-full rounded-[9px] border border-[#e2e5ea] bg-white px-3 text-[13px] outline-none focus:border-[#a1a1aa] dark:border-[#27272c] dark:bg-[#17171b]"
               />
             </div>
             <DialogFooter>
-              <Button type="submit">Create</Button>
+              <button
+                type="button"
+                onClick={() => setEditChOpen(false)}
+                className="h-8 rounded-[8px] border border-[#e5e7eb] px-3 text-[12.5px] font-medium text-[#374151]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={updateChannelMutation.isPending}
+                className="h-8 rounded-[8px] bg-[#111113] px-3.5 text-[12.5px] font-medium text-white dark:bg-white dark:text-[#0a0a0a]"
+              >
+                Save
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Convert Message -> Task Modal */}
+      <Dialog
+        open={Boolean(convertMsg)}
+        onOpenChange={(open) => {
+          if (!open) setConvertMsg(null);
+        }}
+      >
+        <DialogContent className="max-w-md border-[#e5e7eb] shadow-none">
+          <DialogHeader>
+            <DialogTitle>Convert message to task</DialogTitle>
+            <DialogDescription>
+              Creates a task linked directly back to this message.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!cvProjectId) return;
+              convertTaskMutation.mutate();
+            }}
+            className="space-y-3"
+          >
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]">
+                Task title
+              </label>
+              <input
+                value={cvTitle}
+                onChange={(e) => setCvTitle(e.target.value)}
+                required
+                className="h-9 w-full rounded-[9px] border border-[#e2e5ea] bg-white px-3 text-[13px] outline-none focus:border-[#a1a1aa] dark:border-[#27272c] dark:bg-[#17171b]"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]">
+                  Work Space
+                </label>
+                <Select value={cvProjectId} onValueChange={setCvProjectId}>
+                  <SelectTrigger className="h-9 text-[12.5px]">
+                    <SelectValue placeholder="Choose space" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {projects.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]">
+                  Priority
+                </label>
+                <Select value={cvPriority} onValueChange={(v) => setCvPriority(v as TaskPriority)}>
+                  <SelectTrigger className="h-9 text-[12.5px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {TASK_PRIORITIES.map((p) => (
+                      <SelectItem key={p} value={p}>
+                        {p === "LOW"
+                          ? "Normal"
+                          : p === "MEDIUM"
+                          ? "Medium"
+                          : p === "HIGH"
+                          ? "High"
+                          : "Urgent"}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]">
+                Assigned for
+              </label>
+              <Select value={cvAssigneeId} onValueChange={setCvAssigneeId}>
+                <SelectTrigger className="h-9 text-[12.5px]">
+                  <SelectValue placeholder="Unassigned" />
+                </SelectTrigger>
+                <SelectContent>
+                  {members.map((m) => (
+                    <SelectItem key={m.userId} value={m.userId}>
+                      {m.user.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <DialogFooter>
+              <button
+                type="button"
+                onClick={() => setConvertMsg(null)}
+                className="h-8 rounded-[8px] border border-[#e5e7eb] px-3 text-[12.5px] font-medium text-[#374151]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!cvProjectId || convertTaskMutation.isPending}
+                className="h-8 rounded-[8px] bg-[#0b6ef6] px-3.5 text-[12.5px] font-medium text-white hover:bg-[#095bd1] disabled:opacity-50"
+              >
+                Create task
+              </button>
             </DialogFooter>
           </form>
         </DialogContent>

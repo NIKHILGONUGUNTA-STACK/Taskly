@@ -383,3 +383,36 @@ workspaceRouter.delete(
     res.json({ ok: true });
   })
 );
+
+// ---- Workspace Activity Feed ----
+workspaceRouter.get(
+  "/:wid/activities",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const projectId =
+      typeof req.query.projectId === "string" && req.query.projectId.trim()
+        ? req.query.projectId.trim()
+        : null;
+    const items = await prisma.activityLog.findMany({
+      where: projectId
+        ? { workspaceId: req.workspaceId!, task: { projectId } }
+        : { workspaceId: req.workspaceId! },
+      include: {
+        actor: { select: userSummarySelect },
+        task: { select: { id: true, code: true, title: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 40,
+    });
+    res.json(
+      items.map((a) => ({
+        id: a.id,
+        action: a.action,
+        summary: a.summary,
+        actor: a.actor,
+        task: a.task,
+        createdAt: a.createdAt.toISOString(),
+      }))
+    );
+  })
+);

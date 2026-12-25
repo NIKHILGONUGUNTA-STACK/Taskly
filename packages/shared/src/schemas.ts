@@ -41,6 +41,19 @@ export const changePasswordSchema = z.object({
   newPassword: z.string().min(8).max(128),
 });
 
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().email("Enter a valid email").toLowerCase(),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(16, "Invalid reset token"),
+  newPassword: z.string().min(8, "Password must be at least 8 characters").max(128),
+});
+
+export const verifyEmailSchema = z.object({
+  token: z.string().min(16, "Invalid verification token"),
+});
+
 // ---------- Workspace / Members / Teams ----------
 export const createWorkspaceSchema = z.object({
   name: z.string().trim().min(2).max(80),
@@ -92,9 +105,11 @@ export const createProjectSchema = z.object({
     .trim()
     .toUpperCase()
     .regex(/^[A-Z0-9]{2,6}$/, "Key must be 2–6 uppercase letters/digits"),
-  description: z.string().trim().max(600).optional(),
+  description: z.string().trim().max(240, "Description must be 240 characters or fewer").optional(),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#2563EB"),
   status: z.enum(PROJECT_STATUSES).default("ACTIVE"),
+  isPinned: z.boolean().optional(),
+  isPrivate: z.boolean().optional(),
   folderId: z.string().cuid().nullable().optional(),
   teamId: z.string().cuid().nullable().optional(),
   leadId: z.string().cuid().nullable().optional(),
@@ -128,6 +143,7 @@ export const createTaskSchema = z.object({
 });
 
 export const updateTaskSchema = z.object({
+  projectId: z.string().cuid().optional(),
   title: z.string().trim().min(1).max(180).optional(),
   description: z.string().trim().max(5000).nullable().optional(),
   status: z.enum(TASK_STATUSES).optional(),
@@ -141,6 +157,18 @@ export const updateTaskSchema = z.object({
   estimateHours: z.number().min(0).max(1000).nullable().optional(),
   tags: z.array(z.string().trim().min(1).max(24)).max(10).optional(),
   position: z.number().int().min(0).optional(),
+});
+
+export const createTaskLinkSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .url("Enter a valid URL")
+    .refine(
+      (u) => u.startsWith("https://") || u.startsWith("http://"),
+      "Only http:// or https:// links are allowed"
+    ),
+  title: z.string().trim().max(120).optional(),
 });
 
 export const moveTaskSchema = z.object({
@@ -192,10 +220,19 @@ export const createChannelSchema = z.object({
   memberIds: z.array(z.string().cuid()).optional(),
 });
 
+export const updateChannelSchema = z.object({
+  name: z.string().trim().min(1).max(60).optional(),
+  description: z.string().trim().max(240).nullable().optional(),
+});
+
 export const createMessageSchema = z.object({
   body: z.string().trim().min(1).max(4000),
   parentId: z.string().cuid().nullable().optional(),
   linkedTaskId: z.string().cuid().nullable().optional(),
+});
+
+export const updateMessageSchema = z.object({
+  body: z.string().trim().min(1).max(4000),
 });
 
 export const reactMessageSchema = z.object({

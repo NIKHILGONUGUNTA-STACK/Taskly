@@ -18,8 +18,20 @@ export interface UserSummary {
   email: string;
   jobTitle: string | null;
   bio?: string | null;
+  avatarUrl?: string | null;
   avatarColor: string;
   timezone?: string;
+  emailVerifiedAt?: string | null;
+  authProvider?: string;
+}
+
+export interface SessionDTO {
+  familyId: string;
+  userAgent: string | null;
+  ipAddress: string | null;
+  createdAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
 }
 
 export interface WorkspaceMembership {
@@ -81,6 +93,8 @@ export interface ProjectDTO {
   description: string | null;
   color: string;
   status: ProjectStatus;
+  isPinned: boolean;
+  isPrivate: boolean;
   startDate: string | null;
   dueDate: string | null;
   progress: number;
@@ -109,6 +123,14 @@ export interface AttachmentDTO {
   mimeType: string;
   sizeBytes: number;
   uploadedBy: UserSummary;
+  createdAt: string;
+}
+
+export interface TaskLinkDTO {
+  id: string;
+  taskId: string;
+  title: string;
+  url: string;
   createdAt: string;
 }
 
@@ -157,12 +179,14 @@ export interface TaskDTO {
   subtaskDoneCount: number;
   commentCount: number;
   attachmentCount: number;
+  linkCount: number;
 }
 
 export interface TaskDetailDTO extends TaskDTO {
   subtasks: SubtaskDTO[];
   comments: CommentDTO[];
   attachments: AttachmentDTO[];
+  links: TaskLinkDTO[];
   activities: ActivityLogDTO[];
 }
 

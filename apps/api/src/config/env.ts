@@ -18,6 +18,12 @@ const envSchema = z.object({
   UPLOAD_DIR: z.string().default("./uploads"),
   MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(50).default(10),
   WEBHOOK_SIGNING_VERSION: z.string().default("v1"),
+  GOOGLE_CLIENT_ID: z.string().optional().default(""),
+  GOOGLE_CLIENT_SECRET: z.string().optional().default(""),
+  GOOGLE_CALLBACK_URL: z
+    .string()
+    .optional()
+    .default("http://localhost:4000/api/v1/auth/google/callback"),
 });
 
 const parsed = envSchema.safeParse(process.env);

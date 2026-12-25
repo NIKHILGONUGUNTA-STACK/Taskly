@@ -3,7 +3,10 @@ import {
   convertMessageTaskSchema,
   createChannelSchema,
   createMessageSchema,
+  hasPermission,
   reactMessageSchema,
+  updateChannelSchema,
+  updateMessageSchema,
 } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
 import { asyncHandler } from "../../core/async-handler.js";
@@ -27,7 +30,13 @@ chatRouter.get(
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
     const channels = await prisma.channel.findMany({
-      where: { workspaceId: req.workspaceId! },
+      where: {
+        workspaceId: req.workspaceId!,
+        OR: [
+          { type: { not: "DM" } },
+          { members: { some: { userId: req.user!.id } } },
+        ],
+      },
       include: {
         _count: { select: { messages: true } },
         messages: {
@@ -63,6 +72,33 @@ chatRouter.post(
   asyncHandler(async (req, res) => {
     const { name, description, type, projectId, teamId, memberIds } = req.body;
     const members = Array.from(new Set([req.user!.id, ...(memberIds ?? [])]));
+
+    // Reuse existing 1:1 DM channel between the same two users
+    if (type === "DM" && members.length === 2) {
+      const existing = await prisma.channel.findFirst({
+        where: {
+          workspaceId: req.workspaceId!,
+          type: "DM",
+          AND: members.map((uid) => ({ members: { some: { userId: uid } } })),
+        },
+        include: { _count: { select: { messages: true } } },
+      });
+      if (existing) {
+        return res.json({
+          id: existing.id,
+          workspaceId: existing.workspaceId,
+          name: existing.name,
+          description: existing.description,
+          type: existing.type,
+          projectId: existing.projectId,
+          teamId: existing.teamId,
+          messageCount: existing._count.messages,
+          lastMessageAt: null,
+          lastMessagePreview: null,
+        });
+      }
+    }
+
     const channel = await prisma.channel.create({
       data: {
         workspaceId: req.workspaceId!,
@@ -89,6 +125,65 @@ chatRouter.post(
   })
 );
 
+chatRouter.patch(
+  "/:wid/channels/:cid",
+  requireWorkspaceMember,
+  requirePermission("chat:send"),
+  validateBody(updateChannelSchema),
+  asyncHandler(async (req, res) => {
+    const channel = await prisma.channel.findFirst({
+      where: { id: req.params.cid, workspaceId: req.workspaceId! },
+    });
+    if (!channel) throw AppError.notFound("Channel not found");
+    if (channel.type === "DM") {
+      throw AppError.badRequest("Direct message channels cannot be renamed");
+    }
+
+    const updated = await prisma.channel.update({
+      where: { id: channel.id },
+      data: {
+        name:
+          req.body.name !== undefined
+            ? slugify(req.body.name) || req.body.name.toLowerCase()
+            : undefined,
+        description:
+          req.body.description !== undefined ? req.body.description : undefined,
+      },
+      include: { _count: { select: { messages: true } } },
+    });
+
+    res.json({
+      id: updated.id,
+      workspaceId: updated.workspaceId,
+      name: updated.name,
+      description: updated.description,
+      type: updated.type,
+      projectId: updated.projectId,
+      teamId: updated.teamId,
+      messageCount: updated._count.messages,
+      lastMessageAt: null,
+      lastMessagePreview: null,
+    });
+  })
+);
+
+chatRouter.delete(
+  "/:wid/channels/:cid",
+  requireWorkspaceMember,
+  requirePermission("projects:manage"),
+  asyncHandler(async (req, res) => {
+    const channel = await prisma.channel.findFirst({
+      where: { id: req.params.cid, workspaceId: req.workspaceId! },
+    });
+    if (!channel) throw AppError.notFound("Channel not found");
+    if (channel.type === "DM") {
+      throw AppError.badRequest("Direct message channels cannot be deleted");
+    }
+    await prisma.channel.delete({ where: { id: channel.id } });
+    res.json({ ok: true });
+  })
+);
+
 chatRouter.get(
   "/:wid/channels/:cid/messages",
   requireWorkspaceMember,
@@ -97,6 +192,12 @@ chatRouter.get(
       where: { id: req.params.cid, workspaceId: req.workspaceId! },
     });
     if (!channel) throw AppError.notFound("Channel not found");
+    if (channel.type === "DM") {
+      const dmMember = await prisma.channelMember.findUnique({
+        where: { channelId_userId: { channelId: channel.id, userId: req.user!.id } },
+      });
+      if (!dmMember) throw AppError.forbidden("You do not have access to this direct message");
+    }
 
     const messages = await prisma.message.findMany({
       where: { channelId: channel.id },
@@ -137,6 +238,12 @@ chatRouter.post(
       where: { id: req.params.cid, workspaceId: req.workspaceId! },
     });
     if (!channel) throw AppError.notFound("Channel not found");
+    if (channel.type === "DM") {
+      const dmMember = await prisma.channelMember.findUnique({
+        where: { channelId_userId: { channelId: channel.id, userId: req.user!.id } },
+      });
+      if (!dmMember) throw AppError.forbidden("You do not have access to this direct message");
+    }
 
     const msg = await prisma.message.create({
       data: {
@@ -176,6 +283,67 @@ chatRouter.post(
     });
 
     res.status(201).json(dto);
+  })
+);
+
+chatRouter.patch(
+  "/:wid/messages/:mid",
+  requireWorkspaceMember,
+  requirePermission("chat:send"),
+  validateBody(updateMessageSchema),
+  asyncHandler(async (req, res) => {
+    const msg = await prisma.message.findFirst({
+      where: { id: req.params.mid, channel: { workspaceId: req.workspaceId! } },
+    });
+    if (!msg) throw AppError.notFound("Message not found");
+    if (msg.authorId !== req.user!.id) {
+      throw AppError.forbidden("You can only edit your own messages");
+    }
+    const updated = await prisma.message.update({
+      where: { id: msg.id },
+      data: { body: req.body.body },
+      include: {
+        author: { select: userSummarySelect },
+        linkedTask: { select: { id: true, code: true, title: true, status: true } },
+        _count: { select: { replies: true } },
+      },
+    });
+    const dto = {
+      id: updated.id,
+      channelId: updated.channelId,
+      body: updated.body,
+      parentId: updated.parentId,
+      linkedTaskId: updated.linkedTaskId,
+      linkedTask: updated.linkedTask,
+      isSystem: updated.isSystem,
+      reactions: (updated.reactions as Record<string, string[]>) ?? {},
+      author: updated.author,
+      createdAt: updated.createdAt.toISOString(),
+      replyCount: updated._count.replies,
+    };
+    emitToChannel(updated.channelId, "chat:message:updated", dto);
+    res.json(dto);
+  })
+);
+
+chatRouter.delete(
+  "/:wid/messages/:mid",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const msg = await prisma.message.findFirst({
+      where: { id: req.params.mid, channel: { workspaceId: req.workspaceId! } },
+    });
+    if (!msg) throw AppError.notFound("Message not found");
+    const canDeleteAny = hasPermission(req.workspaceRole!, "tasks:delete_any");
+    if (msg.authorId !== req.user!.id && !canDeleteAny) {
+      throw AppError.forbidden("You can only delete your own messages");
+    }
+    await prisma.message.delete({ where: { id: msg.id } });
+    emitToChannel(msg.channelId, "chat:message:deleted", {
+      id: msg.id,
+      channelId: msg.channelId,
+    });
+    res.json({ ok: true });
   })
 );
 
@@ -243,11 +411,29 @@ chatRouter.post(
       },
     });
 
-    await prisma.message.update({
+    const updatedMsg = await prisma.message.update({
       where: { id: msg.id },
       data: { linkedTaskId: task.id },
+      include: {
+        author: { select: userSummarySelect },
+        linkedTask: { select: { id: true, code: true, title: true, status: true } },
+        _count: { select: { replies: true } },
+      },
     });
 
+    emitToChannel(msg.channelId, "chat:message:updated", {
+      id: updatedMsg.id,
+      channelId: updatedMsg.channelId,
+      body: updatedMsg.body,
+      parentId: updatedMsg.parentId,
+      linkedTaskId: updatedMsg.linkedTaskId,
+      linkedTask: updatedMsg.linkedTask,
+      isSystem: updatedMsg.isSystem,
+      reactions: (updatedMsg.reactions as Record<string, string[]>) ?? {},
+      author: updatedMsg.author,
+      createdAt: updatedMsg.createdAt.toISOString(),
+      replyCount: updatedMsg._count.replies,
+    });
     emitToWorkspace(req.workspaceId!, "task:created", task);
     res.status(201).json(task);
   })

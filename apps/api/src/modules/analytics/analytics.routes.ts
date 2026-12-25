@@ -79,7 +79,7 @@ analyticsRouter.get(
     const inReview = tasks.filter((t) => t.status === "IN_REVIEW").length;
     const overdue = tasks.filter((t) => isTaskOverdue(t)).length;
 
-    // 6-day rolling completion bars matching Taskly dashboard mockup
+    // 6-day rolling completion bars computed strictly from real completedAt timestamps
     const weeklyProgress = [];
     for (let i = 5; i >= 0; i--) {
       const day = new Date();
@@ -95,15 +95,33 @@ analyticsRouter.get(
           t.completedAt.getTime() >= dayStart.getTime() &&
           t.completedAt.getTime() <= dayEnd.getTime()
       ).length;
-      const baseActivity = Math.max(doneCount, (i % 3 === 0 ? 1 : 0));
-      const pct = total ? Math.min(100, Math.round(((doneCount * 2 + baseActivity) / Math.max(total, 4)) * 100)) : 0;
+      const pct = total ? Math.round((doneCount / total) * 100) : 0;
       weeklyProgress.push({
         label,
         completed: doneCount,
         total,
-        percent: doneCount > 0 ? Math.max(pct, 18) : (i === 0 ? 12 : 8),
+        percent: pct,
       });
     }
+
+    // Real week-over-week completion delta from completedAt timestamps
+    const nowMs = Date.now();
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+    const thisWeekDone = tasks.filter(
+      (t) => t.completedAt && nowMs - t.completedAt.getTime() <= sevenDaysMs
+    ).length;
+    const prevWeekDone = tasks.filter(
+      (t) =>
+        t.completedAt &&
+        nowMs - t.completedAt.getTime() > sevenDaysMs &&
+        nowMs - t.completedAt.getTime() <= sevenDaysMs * 2
+    ).length;
+    const weeklyDeltaPercent =
+      prevWeekDone > 0
+        ? Math.round(((thisWeekDone - prevWeekDone) / prevWeekDone) * 100)
+        : thisWeekDone > 0
+        ? 100
+        : 0;
 
     const featuredRaw = projects[0] ?? null;
     const featuredProject = featuredRaw
@@ -170,7 +188,7 @@ analyticsRouter.get(
       },
       completionRate: total ? Math.round((completed / total) * 100) : 0,
       inProgressRate: total ? Math.round(((inProgress + inReview) / total) * 100) : 0,
-      weeklyDeltaPercent: completed > 0 ? 12 : 0,
+      weeklyDeltaPercent,
       weeklyProgress,
       featuredProject,
       todaysTasks,
@@ -302,7 +320,7 @@ analyticsRouter.get(
       workloadByMember,
       projectHealth,
       standupRate7d,
-      onTimeRate: doneWithDue.length ? Math.round((onTime / doneWithDue.length) * 100) : 100,
+      onTimeRate: doneWithDue.length ? Math.round((onTime / doneWithDue.length) * 100) : 0,
     });
   })
 );

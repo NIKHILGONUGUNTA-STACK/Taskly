@@ -55,29 +55,52 @@ export function UserAvatar({
   online,
   className,
 }: {
-  user?: Pick<UserSummary, "name" | "avatarColor"> | null;
+  user?: Pick<UserSummary, "name" | "avatarColor" | "avatarUrl"> | null;
   size?: "xs" | "sm" | "md" | "lg";
   online?: boolean;
   className?: string;
 }) {
+  const [imgFailed, setImgFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setImgFailed(false);
+  }, [user?.avatarUrl]);
+
   const sizes = {
     xs: "h-6 w-6 text-[10px]",
     sm: "h-8 w-8 text-xs",
     md: "h-9 w-9 text-xs",
     lg: "h-11 w-11 text-sm",
   };
+
+  const showImg = Boolean(user?.avatarUrl && !imgFailed);
+
   return (
     <div className={cn("relative inline-flex shrink-0", className)}>
-      <div
-        className={cn(
-          "flex items-center justify-center rounded-full font-semibold text-white ring-2 ring-background",
-          sizes[size]
-        )}
-        style={{ backgroundColor: user?.avatarColor || "#1D63ED" }}
-        title={user?.name || "Unassigned"}
-      >
-        {user?.name ? getInitials(user.name) : "?"}
-      </div>
+      {showImg ? (
+        <img
+          src={user!.avatarUrl!}
+          alt={user?.name || "User"}
+          title={user?.name || "User"}
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className={cn(
+            "rounded-full object-cover ring-2 ring-background",
+            sizes[size]
+          )}
+        />
+      ) : (
+        <div
+          className={cn(
+            "flex items-center justify-center rounded-full font-semibold text-white ring-2 ring-background",
+            sizes[size]
+          )}
+          style={{ backgroundColor: user?.avatarColor || "#1D63ED" }}
+          title={user?.name || "Unassigned"}
+        >
+          {user?.name ? getInitials(user.name) : "?"}
+        </div>
+      )}
       {online !== undefined && (
         <span
           className={cn(
@@ -94,7 +117,7 @@ export function AvatarStack({
   users,
   max = 4,
 }: {
-  users: Pick<UserSummary, "id" | "name" | "avatarColor">[];
+  users: Pick<UserSummary, "id" | "name" | "avatarColor" | "avatarUrl">[];
   max?: number;
 }) {
   const shown = users.slice(0, max);

@@ -6,8 +6,11 @@ export const userSummarySelect = {
   email: true,
   jobTitle: true,
   bio: true,
+  avatarUrl: true,
   avatarColor: true,
   timezone: true,
+  emailVerifiedAt: true,
+  authProvider: true,
 } satisfies Prisma.UserSelect;
 
 export const taskInclude = {
@@ -15,7 +18,7 @@ export const taskInclude = {
   assignee: { select: userSummarySelect },
   assignedBy: { select: userSummarySelect },
   reviewer: { select: userSummarySelect },
-  _count: { select: { subtasks: true, comments: true, attachments: true } },
+  _count: { select: { subtasks: true, comments: true, attachments: true, links: true } },
   subtasks: { select: { isCompleted: true } },
 } satisfies Prisma.TaskInclude;
 
@@ -50,6 +53,7 @@ export function serializeTask(t: TaskWithIncludes) {
     subtaskDoneCount: t.subtasks.filter((s) => s.isCompleted).length,
     commentCount: t._count.comments,
     attachmentCount: t._count.attachments,
+    linkCount: t._count.links,
   };
 }
 

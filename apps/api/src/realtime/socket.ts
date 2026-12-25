@@ -90,13 +90,19 @@ export function initRealtime(server: http.Server): SocketServer {
     socket.on("chat:join", async (channelId: string) => {
       const ch = await prisma.channel.findUnique({
         where: { id: channelId },
-        select: { workspaceId: true },
+        select: { workspaceId: true, type: true },
       });
       if (!ch) return;
       const member = await prisma.workspaceMember.findUnique({
         where: { workspaceId_userId: { workspaceId: ch.workspaceId, userId } },
       });
       if (!member) return;
+      if (ch.type === "DM") {
+        const dmMember = await prisma.channelMember.findUnique({
+          where: { channelId_userId: { channelId, userId } },
+        });
+        if (!dmMember) return;
+      }
       socket.join(`channel:${channelId}`);
     });
 

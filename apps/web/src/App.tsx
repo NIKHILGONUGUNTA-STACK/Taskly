@@ -3,7 +3,12 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "@/lib/auth-context";
 import { AppShell } from "@/components/layout/AppShell";
 import { LandingPage } from "@/features/landing/LandingPage";
-import { LoginPage, RegisterPage } from "@/features/auth/AuthPages";
+import {
+  LoginPage,
+  RegisterPage,
+  ResetPasswordPage,
+  VerifyEmailPage,
+} from "@/features/auth/AuthPages";
 import { DashboardPage } from "@/features/dashboard/DashboardPage";
 import { InboxPage } from "@/features/inbox/InboxPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
@@ -57,6 +62,8 @@ export function App() {
           </GuestRoute>
         }
       />
+      <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route
         path="/app"
         element={
