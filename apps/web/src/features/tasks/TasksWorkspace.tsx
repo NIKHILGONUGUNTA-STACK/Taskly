@@ -682,13 +682,13 @@ export function TasksWorkspace() {
               title={
                 scope === "today"
                   ? "Today"
-                  : `${activeWorkspace?.name} - ${activeProject ? activeProject.name : "All Tasks"}`
+                  : `Taskly - ${activeProject ? activeProject.name : "All Tasks"}`
               }
               className="truncate text-[22px] font-semibold tracking-[-0.02em] text-[#0f172a] dark:text-white"
             >
               {scope === "today"
                 ? "Today"
-                : `${activeWorkspace?.name} - ${activeProject ? activeProject.name : "All Tasks"}`}
+                : `Taskly - ${activeProject ? activeProject.name : "All Tasks"}`}
             </h1>
             {scope === "today" && (
               <button

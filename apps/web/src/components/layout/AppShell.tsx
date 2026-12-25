@@ -30,7 +30,6 @@ import {
   SidebarLeftIcon,
   Sun01Icon,
   Task01Icon,
-  UnfoldMoreIcon,
   UserCircleIcon,
   UserGroupIcon,
   Video01Icon,
@@ -46,7 +45,6 @@ import type {
   WorkspaceMemberDTO,
   WorkspaceMembership,
 } from "@taskly/shared";
-import { ROLE_LABELS } from "@taskly/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { getSocket } from "@/lib/socket";
@@ -129,7 +127,6 @@ export function AppShell() {
     user,
     workspaces,
     activeWorkspace,
-    role,
     onlineUserIds,
     darkMode,
     toggleDarkMode,
@@ -462,7 +459,7 @@ export function AppShell() {
     if (p.startsWith("/app/projects")) return "projects";
     if (!isPersonal && p.startsWith("/app/chat")) return "chat";
     if (p.startsWith("/app/calendar") || p.startsWith("/app/meetings")) return "calendar";
-    if (!isPersonal && (p.startsWith("/app/teams") || p.startsWith("/app/updates"))) return "teams";
+    if (p.startsWith("/app/teams") || (!isPersonal && p.startsWith("/app/updates"))) return "teams";
     if (p.startsWith("/app/analytics")) return "analytics";
     if (p.startsWith("/app/settings") || p.startsWith("/app/integrations")) return "settings";
     return "home";
@@ -486,9 +483,7 @@ export function AppShell() {
       ? [{ id: "chat" as const, to: "/app/chat", icon: Message01Icon, label: "Chat" }]
       : []),
     { id: "calendar", to: "/app/calendar", icon: Calendar03Icon, label: "Calendar" },
-    ...(!isPersonal
-      ? [{ id: "teams" as const, to: "/app/teams", icon: UserGroupIcon, label: "Teams & Updates" }]
-      : []),
+    { id: "teams", to: "/app/teams", icon: UserGroupIcon, label: "Teams" },
     { id: "analytics", to: "/app/analytics", icon: Analytics01Icon, label: "Analytics" },
   ];
 
@@ -589,54 +584,25 @@ export function AppShell() {
         onNavigate && "border-r border-[#e6e7eb] dark:border-[#232327]"
       )}
     >
-      {/* Workspace Header */}
+      {/* Brand Header */}
       <div className="flex h-[54px] shrink-0 items-center justify-between px-3.5">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              className="flex w-full items-center justify-between rounded-[8px] px-1.5 py-1 text-left transition hover:bg-[#efeeec] dark:hover:bg-[#1b1b20]"
-            >
-              <div className="min-w-0 leading-tight">
-                <p className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-[#0f172a] dark:text-white">
-                  {activeWorkspace?.name || "Workspace"}
-                </p>
-                <p className="truncate text-[10.5px] text-[#8b8f98]">
-                  {isPersonal ? "Personal Space" : `${role ? ROLE_LABELS[role] : "Team Plan"}`}
-                </p>
-              </div>
-              <HIcon icon={UnfoldMoreIcon} size={14} className="shrink-0 text-[#9ca3af]" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent className="w-56 border-[#e5e7eb] shadow-none" align="start">
-            <DropdownMenuLabel>Switch Workspace</DropdownMenuLabel>
-            {workspaces.map((w) => (
-              <DropdownMenuItem
-                key={w.workspaceId}
-                onClick={() => {
-                  setActiveWorkspaceId(w.workspaceId);
-                  qc.invalidateQueries();
-                }}
-                className="flex items-center justify-between"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-[12.5px] font-medium">{w.name}</p>
-                  <p className="text-[10.5px] text-muted-foreground">
-                    {w.type === "PERSONAL" ? "Personal" : `${w.memberCount} members`}
-                  </p>
-                </div>
-                {w.workspaceId === wid && (
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#0b6ef6]" />
-                )}
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => setWsDialogOpen(true)}>
-              <HIcon icon={PlusSignIcon} size={13} />
-              Create or join workspace
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <button
+          type="button"
+          onClick={() => {
+            navigate("/app");
+            onNavigate?.();
+          }}
+          className="flex w-full items-center rounded-[8px] px-1.5 py-1 text-left transition hover:bg-[#efeeec] dark:hover:bg-[#1b1b20]"
+        >
+          <div className="min-w-0 leading-tight">
+            <p className="truncate text-[14px] font-semibold tracking-[-0.015em] text-[#0a0a0a] dark:text-white">
+              Taskly
+            </p>
+            <p className="truncate text-[10.5px] text-[#8b8f98]">
+              {isPersonal ? "Personal Plan" : "Team Plan"}
+            </p>
+          </div>
+        </button>
 
         {onNavigate && (
           <button
@@ -720,15 +686,15 @@ export function AppShell() {
               </NavLink>
             </div>
 
-            {/* Projects quick-jump list */}
+            {/* Work Spaces quick-jump list (matching design) */}
             <div className="space-y-0.5">
           <div className="flex items-center justify-between px-2 pb-1">
-            <span className="text-[10.5px] font-medium text-[#8b8f98]">Projects</span>
+            <span className="text-[10.5px] font-medium text-[#8b8f98]">Work Spaces</span>
             {can("projects:manage") && (
               <button
                 type="button"
                 onClick={() => setProjOpen(true)}
-                title="New Project"
+                title="New Space"
                 className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] bg-[#0b6ef6] text-white transition hover:bg-[#095bd1]"
               >
                 <HIcon icon={PlusSignIcon} size={11} />
@@ -854,7 +820,7 @@ export function AppShell() {
               className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
             >
               <HIcon icon={PlusSignIcon} size={13} />
-              New Project
+              New Space
             </button>
           )}
           {archivedProjects.length > 0 && (
@@ -937,6 +903,70 @@ export function AppShell() {
             </div>
           )}
         </div>
+
+            {/* Channels & Direct Messages right below Work Spaces (Team Mode) */}
+            {!isPersonal && (
+              <>
+                <div className="space-y-0.5">
+                  <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
+                  {publicChannels.map((ch) => (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => {
+                        navigate(`/app/chat?channel=${ch.id}`);
+                        onNavigate?.();
+                      }}
+                      className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12.5px] text-[#52525b] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                    >
+                      <HIcon icon={HashtagIcon} size={13} className="shrink-0 text-[#9ca3af]" />
+                      <span className="truncate">{ch.name}</span>
+                    </button>
+                  ))}
+                  {can("chat:send") && (
+                    <button
+                      type="button"
+                      onClick={() => setChOpen(true)}
+                      className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                    >
+                      <HIcon icon={PlusSignIcon} size={13} />
+                      Add Channel
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-0.5">
+                  <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
+                    Direct Messages
+                  </p>
+                  {dmMembers.slice(0, 5).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => openDirectMessage(m)}
+                      className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                    >
+                      <UserAvatar
+                        user={m.user}
+                        size="xs"
+                        online={onlineUserIds.includes(m.userId)}
+                      />
+                      <span className="truncate">{m.user.email}</span>
+                    </button>
+                  ))}
+                  {can("chat:send") && dmMembers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setDmOpen(true)}
+                      className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                    >
+                      <HIcon icon={PlusSignIcon} size={13} />
+                      New Message
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </>
         )}
 
@@ -1123,66 +1153,123 @@ export function AppShell() {
           </div>
         )}
 
-        {/* TEAMS rail section (Team Mode) */}
-        {activeSection === "teams" && !isPersonal && (
-          <div className="space-y-5 pt-1">
-            <div className="space-y-0.5">
-              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Organization</p>
-              <NavLink
-                to="/app/teams"
-                onClick={onNavigate}
-                className={({ isActive }) =>
-                  cn(
-                    "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
-                    isActive
-                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
-                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
-                  )
-                }
-              >
-                <HIcon icon={UserGroupIcon} size={15} />
-                Members &amp; Teams
-              </NavLink>
-              <NavLink
-                to="/app/updates"
-                onClick={onNavigate}
-                className={({ isActive }) =>
-                  cn(
-                    "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
-                    isActive
-                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
-                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
-                  )
-                }
-              >
-                <HIcon icon={WorkUpdateIcon} size={15} />
-                Daily Updates
-              </NavLink>
-            </div>
-
-            {dmMembers.length > 0 && (
+        {/* TEAMS rail section (both Personal & Team modes) */}
+        {activeSection === "teams" && (
+          isPersonal ? (
+            <div className="space-y-5 pt-1">
               <div className="space-y-0.5">
-                <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
-                  People ({members.length})
-                </p>
-                {dmMembers.slice(0, 6).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => openDirectMessage(m)}
-                    className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
-                  >
-                    <UserAvatar
-                      user={m.user}
-                      size="xs"
-                      online={onlineUserIds.includes(m.userId)}
-                    />
-                    <span className="truncate">{m.user.name}</span>
-                  </button>
-                ))}
+                <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Teams</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWsType("TEAM");
+                    setWsDialogOpen(true);
+                  }}
+                  className="flex h-[32px] w-full items-center gap-2.5 rounded-[8px] px-2 text-left text-[12.5px] text-[#52525b] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                >
+                  <HIcon icon={PlusSignIcon} size={14} />
+                  Create Team Workspace
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWsDialogOpen(true);
+                  }}
+                  className="flex h-[32px] w-full items-center gap-2.5 rounded-[8px] px-2 text-left text-[12.5px] text-[#52525b] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                >
+                  <HIcon icon={UserGroupIcon} size={14} />
+                  Join with Invite Code
+                </button>
               </div>
-            )}
-          </div>
+
+              {workspaces.some((w) => w.type === "TEAM") && (
+                <div className="space-y-0.5">
+                  <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
+                    Your Team Workspaces
+                  </p>
+                  {workspaces
+                    .filter((w) => w.type === "TEAM")
+                    .map((w) => (
+                      <button
+                        key={w.workspaceId}
+                        type="button"
+                        onClick={() => {
+                          setActiveWorkspaceId(w.workspaceId);
+                          qc.invalidateQueries();
+                          navigate("/app");
+                          onNavigate?.();
+                        }}
+                        className="flex h-[32px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                      >
+                        <span className="truncate">{w.name}</span>
+                        <span className="shrink-0 text-[10.5px] tabular-nums text-[#9ca3af]">
+                          {w.memberCount}
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-5 pt-1">
+              <div className="space-y-0.5">
+                <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Organization</p>
+                <NavLink
+                  to="/app/teams"
+                  onClick={onNavigate}
+                  className={({ isActive }) =>
+                    cn(
+                      "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                      isActive
+                        ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                        : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                    )
+                  }
+                >
+                  <HIcon icon={UserGroupIcon} size={15} />
+                  Members &amp; Teams
+                </NavLink>
+                <NavLink
+                  to="/app/updates"
+                  onClick={onNavigate}
+                  className={({ isActive }) =>
+                    cn(
+                      "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                      isActive
+                        ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                        : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                    )
+                  }
+                >
+                  <HIcon icon={WorkUpdateIcon} size={15} />
+                  Daily Updates
+                </NavLink>
+              </div>
+
+              {dmMembers.length > 0 && (
+                <div className="space-y-0.5">
+                  <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
+                    People ({members.length})
+                  </p>
+                  {dmMembers.slice(0, 6).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => openDirectMessage(m)}
+                      className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                    >
+                      <UserAvatar
+                        user={m.user}
+                        size="xs"
+                        online={onlineUserIds.includes(m.userId)}
+                      />
+                      <span className="truncate">{m.user.name}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
         )}
 
         {/* ANALYTICS rail section */}
@@ -1492,9 +1579,9 @@ export function AppShell() {
       <Dialog open={projOpen} onOpenChange={setProjOpen}>
         <DialogContent className="border-[#e5e7eb] shadow-none">
           <DialogHeader>
-            <DialogTitle>New Project</DialogTitle>
+            <DialogTitle>New Space</DialogTitle>
             <DialogDescription>
-              Creates a project board, list, calendar, timeline, and linked chat channel.
+              Creates a space board, list, calendar, timeline, and linked chat channel.
             </DialogDescription>
           </DialogHeader>
           <form
@@ -1506,7 +1593,7 @@ export function AppShell() {
           >
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2">
-                <Label>Project Name</Label>
+                <Label>Space Name</Label>
                 <Input
                   value={pName}
                   onChange={(e) => {
