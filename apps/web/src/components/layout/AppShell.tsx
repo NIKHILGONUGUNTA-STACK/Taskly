@@ -234,7 +234,7 @@ export function AppShell() {
   const { data: channels = [] } = useQuery({
     queryKey: ["channels", wid],
     queryFn: () => api.get<ChannelDTO[]>(`/workspaces/${wid}/channels`),
-    enabled: Boolean(wid && !isPersonal),
+    enabled: Boolean(wid),
   });
 
   const { data: members = [] } = useQuery({
@@ -478,7 +478,7 @@ export function AppShell() {
   const activeSection: RailSection = (() => {
     const p = location.pathname;
     if (p.startsWith("/app/projects")) return "projects";
-    if (!isPersonal && p.startsWith("/app/chat")) return "chat";
+    if (p.startsWith("/app/chat")) return "chat";
     if (p.startsWith("/app/calendar") || p.startsWith("/app/meetings")) return "calendar";
     if (p.startsWith("/app/teams") || (!isPersonal && p.startsWith("/app/updates"))) return "teams";
     if (p.startsWith("/app/analytics")) return "analytics";
@@ -500,9 +500,7 @@ export function AppShell() {
   }[] = [
     { id: "home", to: "/app", icon: Home01Icon, label: "Home & Tasks" },
     { id: "projects", to: "/app/projects", icon: Task01Icon, label: "Projects" },
-    ...(!isPersonal
-      ? [{ id: "chat" as const, to: "/app/chat", icon: Message01Icon, label: "Chat" }]
-      : []),
+    { id: "chat", to: "/app/chat", icon: Message01Icon, label: "Channels" },
     { id: "calendar", to: "/app/calendar", icon: Calendar03Icon, label: "Calendar" },
     { id: "teams", to: "/app/teams", icon: UserGroupIcon, label: "Teams" },
     { id: "analytics", to: "/app/analytics", icon: Analytics01Icon, label: "Analytics" },
@@ -932,68 +930,72 @@ export function AppShell() {
           )}
         </div>
 
-            {/* Channels & Direct Messages right below Work Spaces (Team Mode) */}
-            {!isPersonal && (
-              <>
-                <div className="space-y-0.5">
-                  <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
-                  {publicChannels.map((ch) => (
-                    <button
-                      key={ch.id}
-                      type="button"
-                      onClick={() => {
-                        navigate(`/app/chat?channel=${ch.id}`);
-                        onNavigate?.();
-                      }}
-                      className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12.5px] text-[#52525b] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
-                    >
-                      <HIcon icon={HashtagIcon} size={13} className="shrink-0 text-[#9ca3af]" />
-                      <span className="truncate">{ch.name}</span>
-                    </button>
-                  ))}
-                  {can("chat:send") && (
-                    <button
-                      type="button"
-                      onClick={() => setChOpen(true)}
-                      className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
-                    >
-                      <HIcon icon={PlusSignIcon} size={13} />
-                      Add Channel
-                    </button>
+            {/* Channels (always visible — Personal & Team modes) */}
+            <div className="space-y-0.5">
+              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
+              {publicChannels.map((ch) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => {
+                    navigate(`/app/chat?channel=${ch.id}`);
+                    onNavigate?.();
+                  }}
+                  className={cn(
+                    "flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
+                    location.pathname === "/app/chat" && searchParams.get("channel") === ch.id
+                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
                   )}
-                </div>
+                >
+                  <HIcon icon={HashtagIcon} size={13} className="shrink-0 text-[#9ca3af]" />
+                  <span className="truncate">{ch.name}</span>
+                </button>
+              ))}
+              {can("chat:send") && (
+                <button
+                  type="button"
+                  onClick={() => setChOpen(true)}
+                  className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                >
+                  <HIcon icon={PlusSignIcon} size={13} />
+                  Add Channel
+                </button>
+              )}
+            </div>
 
-                <div className="space-y-0.5">
-                  <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
-                    Direct Messages
-                  </p>
-                  {dmMembers.slice(0, 5).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => openDirectMessage(m)}
-                      className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
-                    >
-                      <UserAvatar
-                        user={m.user}
-                        size="xs"
-                        online={onlineUserIds.includes(m.userId)}
-                      />
-                      <span className="truncate">{m.user.email}</span>
-                    </button>
-                  ))}
-                  {can("chat:send") && dmMembers.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setDmOpen(true)}
-                      className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
-                    >
-                      <HIcon icon={PlusSignIcon} size={13} />
-                      New Message
-                    </button>
-                  )}
-                </div>
-              </>
+            {/* Direct Messages (shown whenever teammates exist) */}
+            {!isPersonal && dmMembers.length > 0 && (
+              <div className="space-y-0.5">
+                <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
+                  Direct Messages
+                </p>
+                {dmMembers.slice(0, 5).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => openDirectMessage(m)}
+                    className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                  >
+                    <UserAvatar
+                      user={m.user}
+                      size="xs"
+                      online={onlineUserIds.includes(m.userId)}
+                    />
+                    <span className="truncate">{m.user.email}</span>
+                  </button>
+                ))}
+                {can("chat:send") && (
+                  <button
+                    type="button"
+                    onClick={() => setDmOpen(true)}
+                    className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                  >
+                    <HIcon icon={PlusSignIcon} size={13} />
+                    New Message
+                  </button>
+                )}
+              </div>
             )}
           </>
         )}
@@ -1075,8 +1077,8 @@ export function AppShell() {
           </div>
         )}
 
-        {/* CHAT rail section (Team Mode) */}
-        {activeSection === "chat" && !isPersonal && (
+        {/* CHANNELS rail section (Personal & Team modes) */}
+        {activeSection === "chat" && (
           <div className="space-y-5 pt-1">
             <div className="space-y-0.5">
               <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
@@ -1111,34 +1113,38 @@ export function AppShell() {
               )}
             </div>
 
-            <div className="space-y-0.5">
-              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Direct Messages</p>
-              {dmMembers.slice(0, 8).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => openDirectMessage(m)}
-                  className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
-                >
-                  <UserAvatar
-                    user={m.user}
-                    size="xs"
-                    online={onlineUserIds.includes(m.userId)}
-                  />
-                  <span className="truncate">{m.user.email}</span>
-                </button>
-              ))}
-              {can("chat:send") && dmMembers.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setDmOpen(true)}
-                  className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
-                >
-                  <HIcon icon={PlusSignIcon} size={13} />
-                  New Message
-                </button>
-              )}
-            </div>
+            {!isPersonal && dmMembers.length > 0 && (
+              <div className="space-y-0.5">
+                <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
+                  Direct Messages
+                </p>
+                {dmMembers.slice(0, 8).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => openDirectMessage(m)}
+                    className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                  >
+                    <UserAvatar
+                      user={m.user}
+                      size="xs"
+                      online={onlineUserIds.includes(m.userId)}
+                    />
+                    <span className="truncate">{m.user.email}</span>
+                  </button>
+                ))}
+                {can("chat:send") && (
+                  <button
+                    type="button"
+                    onClick={() => setDmOpen(true)}
+                    className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                  >
+                    <HIcon icon={PlusSignIcon} size={13} />
+                    New Message
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -1181,65 +1187,10 @@ export function AppShell() {
           </div>
         )}
 
-        {/* TEAMS rail section (both Personal & Team modes) */}
+        {/* TEAMS rail section (unified account switcher + team controls) */}
         {activeSection === "teams" && (
-          isPersonal ? (
-            <div className="space-y-5 pt-1">
-              <div className="space-y-0.5">
-                <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Teams</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWsType("TEAM");
-                    setWsDialogOpen(true);
-                  }}
-                  className="flex h-[32px] w-full items-center gap-2.5 rounded-[8px] px-2 text-left text-[12.5px] text-[#52525b] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
-                >
-                  <HIcon icon={PlusSignIcon} size={14} />
-                  Create Team Workspace
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWsDialogOpen(true);
-                  }}
-                  className="flex h-[32px] w-full items-center gap-2.5 rounded-[8px] px-2 text-left text-[12.5px] text-[#52525b] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
-                >
-                  <HIcon icon={UserGroupIcon} size={14} />
-                  Join with Invite Code
-                </button>
-              </div>
-
-              {workspaces.some((w) => w.type === "TEAM") && (
-                <div className="space-y-0.5">
-                  <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
-                    Your Team Workspaces
-                  </p>
-                  {workspaces
-                    .filter((w) => w.type === "TEAM")
-                    .map((w) => (
-                      <button
-                        key={w.workspaceId}
-                        type="button"
-                        onClick={() => {
-                          setActiveWorkspaceId(w.workspaceId);
-                          qc.invalidateQueries();
-                          navigate("/app");
-                          onNavigate?.();
-                        }}
-                        className="flex h-[32px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
-                      >
-                        <span className="truncate">{w.name}</span>
-                        <span className="shrink-0 text-[10.5px] tabular-nums text-[#9ca3af]">
-                          {w.memberCount}
-                        </span>
-                      </button>
-                    ))}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-5 pt-1">
+          <div className="space-y-5 pt-1">
+            {!isPersonal && (
               <div className="space-y-0.5">
                 <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Organization</p>
                 <NavLink
@@ -1273,31 +1224,77 @@ export function AppShell() {
                   Daily Updates
                 </NavLink>
               </div>
+            )}
 
-              {dmMembers.length > 0 && (
-                <div className="space-y-0.5">
-                  <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
-                    People ({members.length})
-                  </p>
-                  {dmMembers.slice(0, 6).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => openDirectMessage(m)}
-                      className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
-                    >
-                      <UserAvatar
-                        user={m.user}
-                        size="xs"
-                        online={onlineUserIds.includes(m.userId)}
-                      />
-                      <span className="truncate">{m.user.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
+            <div className="space-y-0.5">
+              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
+                Accounts &amp; Plans
+              </p>
+              {workspaces.map((w) => {
+                const active = w.workspaceId === wid;
+                return (
+                  <button
+                    key={w.workspaceId}
+                    type="button"
+                    onClick={() => {
+                      setActiveWorkspaceId(w.workspaceId);
+                      qc.invalidateQueries();
+                      navigate("/app");
+                      onNavigate?.();
+                    }}
+                    className={cn(
+                      "flex h-[36px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left transition",
+                      active
+                        ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                        : "text-[#374151] hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                    )}
+                  >
+                    <div className="min-w-0 leading-tight">
+                      <p className="truncate text-[12px]">{w.name}</p>
+                      <p className="text-[10px] text-[#8b8f98]">
+                        {w.type === "PERSONAL" ? "Personal Plan" : `Team Plan · ${w.memberCount}`}
+                      </p>
+                    </div>
+                    {active && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#0b6ef6]" />}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => {
+                  setWsType("TEAM");
+                  setWsDialogOpen(true);
+                }}
+                className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#17171a]"
+              >
+                <HIcon icon={PlusSignIcon} size={13} />
+                Create or join team
+              </button>
             </div>
-          )
+
+            {!isPersonal && dmMembers.length > 0 && (
+              <div className="space-y-0.5">
+                <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
+                  People ({members.length})
+                </p>
+                {dmMembers.slice(0, 6).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => openDirectMessage(m)}
+                    className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                  >
+                    <UserAvatar
+                      user={m.user}
+                      size="xs"
+                      online={onlineUserIds.includes(m.userId)}
+                    />
+                    <span className="truncate">{m.user.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
 
         {/* ANALYTICS rail section */}

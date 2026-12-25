@@ -7,7 +7,6 @@ import {
   Cancel01Icon,
   Delete01Icon,
   HashtagIcon,
-  Message01Icon,
   MoreHorizontalCircle01Icon,
   PencilEdit01Icon,
   SentIcon,
@@ -98,13 +97,13 @@ export function ChatPage() {
   const { data: channels = [] } = useQuery({
     queryKey: ["channels", wid],
     queryFn: () => api.get<ChannelDTO[]>(`/workspaces/${wid}/channels`),
-    enabled: Boolean(wid && !isPersonal),
+    enabled: Boolean(wid),
   });
 
   const { data: projects = [] } = useQuery({
     queryKey: ["projects", wid],
     queryFn: () => api.get<ProjectDTO[]>(`/workspaces/${wid}/projects`),
-    enabled: Boolean(wid && !isPersonal),
+    enabled: Boolean(wid),
   });
 
   const { data: members = [] } = useQuery({
@@ -141,7 +140,7 @@ export function ChatPage() {
     queryKey: ["messages", wid, activeChannelId],
     queryFn: () =>
       api.get<MessageDTO[]>(`/workspaces/${wid}/channels/${activeChannelId}/messages`),
-    enabled: Boolean(wid && activeChannelId && !isPersonal),
+    enabled: Boolean(wid && activeChannelId),
   });
 
   // Auto-scroll to bottom on channel switch / new message
@@ -368,22 +367,6 @@ export function ChatPage() {
     setCvPriority("MEDIUM");
     setCvAssigneeId(m.author.id);
   };
-
-  if (isPersonal) {
-    return (
-      <div className="flex h-[calc(100vh-110px)] flex-col items-center justify-center rounded-[14px] border border-dashed border-[#e5e7eb] px-6 text-center dark:border-[#27272c]">
-        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#e5e7eb] bg-[#fafafa] text-[#71717a] dark:border-[#27272c] dark:bg-[#17171b]">
-          <HIcon icon={Message01Icon} size={18} />
-        </div>
-        <p className="text-[14px] font-semibold text-[#0f172a] dark:text-white">
-          Channels are for Team Plan
-        </p>
-        <p className="mt-1 max-w-sm text-[12.5px] text-[#8b8f98]">
-          Switch to or create a team workspace from the Teams tab to chat in channels and direct messages.
-        </p>
-      </div>
-    );
-  }
 
   if (!activeChannel) {
     return (
@@ -937,23 +920,25 @@ export function ChatPage() {
                 </Select>
               </div>
             </div>
-            <div>
-              <label className="mb-1 block text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]">
-                Assigned for
-              </label>
-              <Select value={cvAssigneeId} onValueChange={setCvAssigneeId}>
-                <SelectTrigger className="h-9 text-[12.5px]">
-                  <SelectValue placeholder="Unassigned" />
-                </SelectTrigger>
-                <SelectContent>
-                  {members.map((m) => (
-                    <SelectItem key={m.userId} value={m.userId}>
-                      {m.user.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {!isPersonal && (
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]">
+                  Assigned for
+                </label>
+                <Select value={cvAssigneeId} onValueChange={setCvAssigneeId}>
+                  <SelectTrigger className="h-9 text-[12.5px]">
+                    <SelectValue placeholder="Unassigned" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {members.map((m) => (
+                      <SelectItem key={m.userId} value={m.userId}>
+                        {m.user.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             <DialogFooter>
               <button
                 type="button"
