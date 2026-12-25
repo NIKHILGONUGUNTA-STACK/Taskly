@@ -218,8 +218,8 @@
 }
 
 .taskly-auth-input:focus {
-  border-color: #3a45e0;
-  box-shadow: 0 0 0 3px rgba(58, 69, 224, 0.12);
+  border-color: #9ca3af;
+  box-shadow: 0 0 0 1px rgba(156, 163, 175, 0.28);
 }
 
 .taskly-auth-submit {

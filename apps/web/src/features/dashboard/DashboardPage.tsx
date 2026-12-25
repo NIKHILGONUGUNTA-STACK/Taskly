@@ -1,3 +1,5 @@
+import { TasksWorkspace } from "@/features/tasks/TasksWorkspace";
+
 export function DashboardPage() {
-  return <div className="min-h-[calc(100vh-8rem)] w-full" />;
+  return <TasksWorkspace />;
 }

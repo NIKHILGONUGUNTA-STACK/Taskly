@@ -63,6 +63,33 @@ chatRouter.post(
   asyncHandler(async (req, res) => {
     const { name, description, type, projectId, teamId, memberIds } = req.body;
     const members = Array.from(new Set([req.user!.id, ...(memberIds ?? [])]));
+
+    // Reuse existing 1:1 DM channel between the same two users
+    if (type === "DM" && members.length === 2) {
+      const existing = await prisma.channel.findFirst({
+        where: {
+          workspaceId: req.workspaceId!,
+          type: "DM",
+          AND: members.map((uid) => ({ members: { some: { userId: uid } } })),
+        },
+        include: { _count: { select: { messages: true } } },
+      });
+      if (existing) {
+        return res.json({
+          id: existing.id,
+          workspaceId: existing.workspaceId,
+          name: existing.name,
+          description: existing.description,
+          type: existing.type,
+          projectId: existing.projectId,
+          teamId: existing.teamId,
+          messageCount: existing._count.messages,
+          lastMessageAt: null,
+          lastMessagePreview: null,
+        });
+      }
+    }
+
     const channel = await prisma.channel.create({
       data: {
         workspaceId: req.workspaceId!,
