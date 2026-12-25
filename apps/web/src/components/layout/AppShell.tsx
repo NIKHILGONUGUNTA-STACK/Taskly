@@ -14,6 +14,7 @@ import {
   HashtagIcon,
   Home01Icon,
   InboxDownloadIcon,
+  LockIcon,
   Logout01Icon,
   Menu01Icon,
   Message01Icon,
@@ -71,7 +72,9 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Switch,
 } from "@/components/ui/primitives";
+import { DatePicker } from "@/components/ui/date-picker";
 import { UserAvatar } from "@/components/shared";
 import { QuickTaskModal } from "@/components/tasks/QuickTaskModal";
 import { TaskDetailDrawer } from "@/components/tasks/TaskDetailDrawer";
@@ -157,6 +160,9 @@ export function AppShell() {
   const [pDesc, setPDesc] = useState("");
   const [pTeam, setPTeam] = useState("");
   const [pColor, setPColor] = useState("#0b6ef6");
+  const [pIsPrivate, setPIsPrivate] = useState(false);
+  const [pStartDate, setPStartDate] = useState("");
+  const [pDueDate, setPDueDate] = useState("");
 
   const [editProj, setEditProj] = useState<ProjectDTO | null>(null);
   const [epName, setEpName] = useState("");
@@ -164,6 +170,9 @@ export function AppShell() {
   const [epDesc, setEpDesc] = useState("");
   const [epTeam, setEpTeam] = useState("");
   const [epColor, setEpColor] = useState("#0b6ef6");
+  const [epIsPrivate, setEpIsPrivate] = useState(false);
+  const [epStartDate, setEpStartDate] = useState("");
+  const [epDueDate, setEpDueDate] = useState("");
   const [showArchived, setShowArchived] = useState(false);
 
   const [chOpen, setChOpen] = useState(false);
@@ -302,13 +311,19 @@ export function AppShell() {
         description: pDesc.trim() || undefined,
         color: pColor,
         teamId: pTeam || null,
+        isPrivate: isPersonal ? false : pIsPrivate,
+        startDate: pStartDate || null,
+        dueDate: pDueDate || null,
       }),
     onSuccess: (created) => {
-      toast.success(`Project "${created.name}" created`);
+      toast.success(`Space "${created.name}" created`);
       setPName("");
       setPKey("");
       setPDesc("");
       setPTeam("");
+      setPIsPrivate(false);
+      setPStartDate("");
+      setPDueDate("");
       setProjOpen(false);
       qc.invalidateQueries({ queryKey: ["projects", wid] });
       qc.invalidateQueries({ queryKey: ["channels", wid] });
@@ -331,6 +346,9 @@ export function AppShell() {
         color: string;
         teamId: string | null;
         isPinned: boolean;
+        isPrivate: boolean;
+        startDate: string | null;
+        dueDate: string | null;
         status: ProjectDTO["status"];
       }>;
       successMessage?: string;
@@ -367,6 +385,9 @@ export function AppShell() {
     setEpDesc(p.description || "");
     setEpTeam(p.teamId || "");
     setEpColor(p.color);
+    setEpIsPrivate(p.isPrivate);
+    setEpStartDate(p.startDate ? p.startDate.slice(0, 10) : "");
+    setEpDueDate(p.dueDate ? p.dueDate.slice(0, 10) : "");
   }
 
   function copyProjectLink(p: ProjectDTO) {
@@ -728,6 +749,13 @@ export function AppShell() {
                     {p.key.slice(0, 1)}
                   </span>
                   <span className="truncate">{p.name}</span>
+                  {p.isPrivate && (
+                    <HIcon
+                      icon={LockIcon}
+                      size={11}
+                      className="shrink-0 text-[#8b8f98]"
+                    />
+                  )}
                   {p.isPinned && (
                     <HIcon
                       icon={PinIcon}
@@ -1656,6 +1684,41 @@ export function AppShell() {
                 </Select>
               </div>
             )}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label>Start date</Label>
+                <DatePicker
+                  value={pStartDate}
+                  onChange={setPStartDate}
+                  disablePast={false}
+                  className="mt-1.5 h-9 rounded-[10px]"
+                />
+              </div>
+              <div>
+                <Label>Due date</Label>
+                <DatePicker
+                  value={pDueDate}
+                  onChange={setPDueDate}
+                  className="mt-1.5 h-9 rounded-[10px]"
+                />
+              </div>
+            </div>
+            {!isPersonal && (
+              <div className="flex items-center justify-between rounded-[10px] border border-[#eceef1] bg-[#f9f9f8] px-3 py-2 dark:border-[#232327] dark:bg-[#16161b]">
+                <div className="flex items-center gap-2">
+                  <HIcon icon={LockIcon} size={14} className="text-[#71717a]" />
+                  <div>
+                    <p className="text-[12.5px] font-medium text-[#0f172a] dark:text-white">
+                      Private space
+                    </p>
+                    <p className="text-[11px] text-[#8b8f98]">
+                      Marks this space as restricted
+                    </p>
+                  </div>
+                </div>
+                <Switch checked={pIsPrivate} onCheckedChange={setPIsPrivate} />
+              </div>
+            )}
             <div className="flex items-center gap-2">
               {["#0b6ef6", "#10b981", "#6366f1", "#f59e0b", "#ef4444", "#0a0a0a"].map((c) => (
                 <button
@@ -1679,14 +1742,14 @@ export function AppShell() {
                 disabled={createProjectMutation.isPending}
                 className="bg-[#0b6ef6] text-white hover:bg-[#095bd1]"
               >
-                {createProjectMutation.isPending ? "Creating..." : "Create Project"}
+                {createProjectMutation.isPending ? "Creating..." : "Create Space"}
               </Button>
             </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
 
-      {/* Edit Project Modal */}
+      {/* Edit Space Modal */}
       <Dialog
         open={Boolean(editProj)}
         onOpenChange={(open) => {
@@ -1695,9 +1758,9 @@ export function AppShell() {
       >
         <DialogContent className="border-[#e5e7eb] shadow-none">
           <DialogHeader>
-            <DialogTitle>Edit Project</DialogTitle>
+            <DialogTitle>Edit Space</DialogTitle>
             <DialogDescription>
-              Update project details, color badge, or description.
+              Update space details, dates, color badge, or privacy.
             </DialogDescription>
           </DialogHeader>
           <form
@@ -1712,15 +1775,18 @@ export function AppShell() {
                   description: epDesc.trim(),
                   color: epColor,
                   teamId: epTeam || null,
+                  isPrivate: isPersonal ? false : epIsPrivate,
+                  startDate: epStartDate || null,
+                  dueDate: epDueDate || null,
                 },
-                successMessage: "Project updated",
+                successMessage: "Space updated",
               });
             }}
             className="space-y-3.5"
           >
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2">
-                <Label>Project Name</Label>
+                <Label>Space Name</Label>
                 <Input
                   value={epName}
                   onChange={(e) => setEpName(e.target.value)}
@@ -1769,6 +1835,41 @@ export function AppShell() {
                     ))}
                   </SelectContent>
                 </Select>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label>Start date</Label>
+                <DatePicker
+                  value={epStartDate}
+                  onChange={setEpStartDate}
+                  disablePast={false}
+                  className="mt-1.5 h-9 rounded-[10px]"
+                />
+              </div>
+              <div>
+                <Label>Due date</Label>
+                <DatePicker
+                  value={epDueDate}
+                  onChange={setEpDueDate}
+                  className="mt-1.5 h-9 rounded-[10px]"
+                />
+              </div>
+            </div>
+            {!isPersonal && (
+              <div className="flex items-center justify-between rounded-[10px] border border-[#eceef1] bg-[#f9f9f8] px-3 py-2 dark:border-[#232327] dark:bg-[#16161b]">
+                <div className="flex items-center gap-2">
+                  <HIcon icon={LockIcon} size={14} className="text-[#71717a]" />
+                  <div>
+                    <p className="text-[12.5px] font-medium text-[#0f172a] dark:text-white">
+                      Private space
+                    </p>
+                    <p className="text-[11px] text-[#8b8f98]">
+                      Marks this space as restricted
+                    </p>
+                  </div>
+                </div>
+                <Switch checked={epIsPrivate} onCheckedChange={setEpIsPrivate} />
               </div>
             )}
             <div className="flex items-center gap-2">

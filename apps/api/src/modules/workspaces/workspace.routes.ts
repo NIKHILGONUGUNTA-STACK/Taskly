@@ -389,8 +389,14 @@ workspaceRouter.get(
   "/:wid/activities",
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
+    const projectId =
+      typeof req.query.projectId === "string" && req.query.projectId.trim()
+        ? req.query.projectId.trim()
+        : null;
     const items = await prisma.activityLog.findMany({
-      where: { workspaceId: req.workspaceId! },
+      where: projectId
+        ? { workspaceId: req.workspaceId!, task: { projectId } }
+        : { workspaceId: req.workspaceId! },
       include: {
         actor: { select: userSummarySelect },
         task: { select: { id: true, code: true, title: true } },

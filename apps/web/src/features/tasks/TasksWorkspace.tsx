@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useOutletContext, useSearchParams } from "react-router-dom";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   DndContext,
@@ -41,11 +41,14 @@ import {
   Copy01Icon,
   Delete01Icon,
   Download01Icon,
+  FilterHorizontalIcon,
   Flag02Icon,
   GridViewIcon,
+  HashtagIcon,
   InformationCircleIcon,
   LeftToRightListBulletIcon,
   Link01Icon,
+  LockIcon,
   MoreHorizontalCircle01Icon,
   PencilEdit01Icon,
   PlusSignIcon,
@@ -227,12 +230,14 @@ function formatSlashDate(iso?: string | null): string {
 function BoardCard({
   task,
   isTeam,
+  showSpaceBadge,
   onOpen,
   onMove,
   onDelete,
 }: {
   task: TaskDTO;
   isTeam: boolean;
+  showSpaceBadge: boolean;
   onOpen: () => void;
   onMove: (status: TaskStatus) => void;
   onDelete: () => void;
@@ -273,6 +278,19 @@ function BoardCard({
         isDragging && "z-50 opacity-85 border-[#a1a1aa]"
       )}
     >
+      {/* Space key badge on cross-space views (My Tasks / Today) */}
+      {showSpaceBadge && (
+        <div className="mb-2 flex items-center gap-1.5">
+          <span
+            className="h-2 w-2 rounded-[3px]"
+            style={{ backgroundColor: task.project.color }}
+          />
+          <span className="text-[10.5px] font-medium text-[#71717a] dark:text-[#9ca3af]">
+            {task.project.name}
+          </span>
+        </div>
+      )}
+
       {/* Title + 3-dot popup menu */}
       <div className="flex items-start justify-between gap-2">
         <h3 className="min-w-0 text-[13.5px] font-semibold leading-snug tracking-[-0.01em] text-[#0f172a] dark:text-white">
@@ -356,9 +374,9 @@ function BoardCard({
             <HIcon icon={CheckListIcon} size={11.5} />
             {task.subtaskCount}
           </span>
-          <span className="inline-flex items-center gap-0.5" title="Attachments & links">
+          <span className="inline-flex items-center gap-0.5" title="Links & files">
             <HIcon icon={Link01Icon} size={11.5} />
-            {task.attachmentCount}
+            {task.linkCount + task.attachmentCount}
           </span>
           <span className="inline-flex items-center gap-0.5" title="Comments">
             <HIcon icon={Comment01Icon} size={11.5} />
@@ -374,6 +392,7 @@ function BoardColumn({
   column,
   tasks,
   isTeam,
+  showSpaceBadge,
   canCreate,
   onOpenTask,
   onAdd,
@@ -383,6 +402,7 @@ function BoardColumn({
   column: (typeof BOARD_COLUMNS)[number];
   tasks: TaskDTO[];
   isTeam: boolean;
+  showSpaceBadge: boolean;
   canCreate: boolean;
   onOpenTask: (id: string) => void;
   onAdd: () => void;
@@ -444,6 +464,7 @@ function BoardColumn({
           key={t.id}
           task={t}
           isTeam={isTeam}
+          showSpaceBadge={showSpaceBadge}
           onOpen={() => onOpenTask(t.id)}
           onMove={(status) => onMove(t.id, status)}
           onDelete={() => onDelete(t.id)}
@@ -469,6 +490,7 @@ export function TasksWorkspace() {
   const { activeWorkspace, user, can } = useAuth();
   const { openTask, openQuickTask, openCreateProject, searchQuery } =
     useOutletContext<OutletContextValue>();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const qc = useQueryClient();
   const wid = activeWorkspace?.workspaceId;
@@ -476,6 +498,10 @@ export function TasksWorkspace() {
   const scope = params.get("scope") || "";
 
   const [view, setView] = useState<ViewMode>("board");
+  const [ownerFilter, setOwnerFilter] = useState<"mine" | "all">("mine");
+  const [priorityFilter, setPriorityFilter] = useState<TaskPriority | "ALL">("ALL");
+  const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
+  const [overdueOnly, setOverdueOnly] = useState(false);
   const [boardModalOpen, setBoardModalOpen] = useState(false);
   const [boardModalStatus, setBoardModalStatus] = useState<TaskStatus>("TODO");
   const [expanded, setExpanded] = useState<Record<TaskStatus, boolean>>({
@@ -528,14 +554,26 @@ export function TasksWorkspace() {
   });
 
   const { data: activities = [] } = useQuery({
-    queryKey: ["activities", wid],
-    queryFn: () => api.get<ActivityEntry[]>(`/workspaces/${wid}/activities`),
+    queryKey: ["activities", wid, projectId],
+    queryFn: () =>
+      api.get<ActivityEntry[]>(
+        `/workspaces/${wid}/activities${projectId ? `?projectId=${projectId}` : ""}`
+      ),
     enabled: Boolean(wid && activityOpen),
   });
 
+  const isTeam = activeWorkspace?.type === "TEAM";
+  const isMyTasksView = !activeProject && scope !== "today";
+
+  const activeFilterCount =
+    (priorityFilter !== "ALL" ? 1 : 0) +
+    (isTeam && assigneeFilter !== "ALL" ? 1 : 0) +
+    (overdueOnly ? 1 : 0);
+
   const filteredTasks = useMemo(() => {
     const today = new Date();
-    const isTeam = activeWorkspace?.type === "TEAM";
+    const endOfYesterday = new Date();
+    endOfYesterday.setHours(0, 0, 0, 0);
     let list = tasks;
 
     if (scope === "today") {
@@ -544,6 +582,22 @@ export function TasksWorkspace() {
         if (isTeam && t.assignee?.id !== user?.id) return false;
         const due = new Date(t.dueDate);
         return !Number.isNaN(due.getTime()) && isSameDay(due, today);
+      });
+    } else if (isMyTasksView && isTeam && ownerFilter === "mine") {
+      list = list.filter((t) => t.assignee?.id === user?.id);
+    }
+
+    if (priorityFilter !== "ALL") {
+      list = list.filter((t) => t.priority === priorityFilter);
+    }
+    if (isTeam && assigneeFilter !== "ALL") {
+      list = list.filter((t) => t.assignee?.id === assigneeFilter);
+    }
+    if (overdueOnly) {
+      list = list.filter((t) => {
+        if (t.status === "DONE" || !t.dueDate) return false;
+        const due = new Date(t.dueDate);
+        return !Number.isNaN(due.getTime()) && due.getTime() < endOfYesterday.getTime();
       });
     }
 
@@ -556,7 +610,18 @@ export function TasksWorkspace() {
         t.tags.some((tag) => tag.toLowerCase().includes(q)) ||
         (t.assignee?.name.toLowerCase().includes(q) ?? false)
     );
-  }, [tasks, searchQuery, scope, activeWorkspace?.type, user?.id]);
+  }, [
+    tasks,
+    searchQuery,
+    scope,
+    isTeam,
+    isMyTasksView,
+    ownerFilter,
+    priorityFilter,
+    assigneeFilter,
+    overdueOnly,
+    user?.id,
+  ]);
 
   const inlineCreateMutation = useMutation({
     mutationFn: ({ title, status }: { title: string; status: TaskStatus }) => {
@@ -682,14 +747,55 @@ export function TasksWorkspace() {
               title={
                 scope === "today"
                   ? "Today"
-                  : `Taskly - ${activeProject ? activeProject.name : "All Tasks"}`
+                  : activeProject
+                  ? activeProject.name
+                  : "My Tasks"
               }
               className="truncate text-[22px] font-semibold tracking-[-0.02em] text-[#0f172a] dark:text-white"
             >
               {scope === "today"
                 ? "Today"
-                : `Taskly - ${activeProject ? activeProject.name : "All Tasks"}`}
+                : activeProject
+                ? activeProject.name
+                : "My Tasks"}
             </h1>
+            {activeProject?.isPrivate && (
+              <span
+                title="Private space"
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-2 py-0.5 text-[11px] font-medium text-[#52525b] dark:border-[#27272c] dark:bg-[#17171b] dark:text-[#d4d4d8]"
+              >
+                <HIcon icon={LockIcon} size={11} />
+                Private
+              </span>
+            )}
+            {isMyTasksView && isTeam && (
+              <div className="inline-flex shrink-0 items-center rounded-full border border-[#e5e7eb] bg-[#f9f9f8] p-0.5 dark:border-[#27272c] dark:bg-[#16161b]">
+                <button
+                  type="button"
+                  onClick={() => setOwnerFilter("mine")}
+                  className={cn(
+                    "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition",
+                    ownerFilter === "mine"
+                      ? "bg-white text-[#0f172a] border border-[#e5e7eb] dark:border-[#303038] dark:bg-[#111114] dark:text-white"
+                      : "text-[#71717a] hover:text-[#0f172a] dark:hover:text-white"
+                  )}
+                >
+                  Mine
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOwnerFilter("all")}
+                  className={cn(
+                    "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition",
+                    ownerFilter === "all"
+                      ? "bg-white text-[#0f172a] border border-[#e5e7eb] dark:border-[#303038] dark:bg-[#111114] dark:text-white"
+                      : "text-[#71717a] hover:text-[#0f172a] dark:hover:text-white"
+                  )}
+                >
+                  All
+                </button>
+              </div>
+            )}
             {scope === "today" && (
               <button
                 type="button"
@@ -708,8 +814,7 @@ export function TasksWorkspace() {
                 scope === "today"
                   ? "Incomplete tasks due today"
                   : activeProject?.description ||
-                    activeWorkspace?.description ||
-                    "Connected live workspace tasks"
+                    "Tasks assigned to you across your Work Spaces"
               }
               className="shrink-0 text-[#9ca3af]"
             >
@@ -719,12 +824,48 @@ export function TasksWorkspace() {
           <p className="mt-1 line-clamp-2 max-w-[680px] text-[13px] leading-[1.45] text-[#71717a] dark:text-[#a1a1aa]">
             {scope === "today"
               ? `Tasks with a deadline of ${format(new Date(), "dd/MM/yyyy")}.`
-              : activeProject?.description ||
-                "Manage projects by assigning owners, setting timelines, and tracking progress."}
+              : activeProject
+              ? activeProject.description ||
+                "Manage this space by assigning owners, setting timelines, and tracking progress."
+              : isTeam && ownerFilter === "mine"
+              ? "Tasks assigned to you across all Work Spaces."
+              : "All tasks across your Work Spaces."}
           </p>
+          {activeProject && (
+            <div className="mt-2 flex flex-wrap items-center gap-3 text-[11.5px] text-[#71717a] dark:text-[#a1a1aa]">
+              <div className="flex items-center gap-2">
+                <div className="h-[4px] w-24 overflow-hidden rounded-full bg-[#eceef2] dark:bg-[#24242b]">
+                  <div
+                    className="h-full rounded-full bg-[#0b6ef6] transition-all"
+                    style={{ width: `${activeProject.progress}%` }}
+                  />
+                </div>
+                <span className="tabular-nums font-medium text-[#374151] dark:text-[#d4d4d8]">
+                  {activeProject.progress}% ({activeProject.completedCount}/{activeProject.taskCount})
+                </span>
+              </div>
+              {(activeProject.startDate || activeProject.dueDate) && (
+                <span className="inline-flex items-center gap-1 tabular-nums">
+                  <HIcon icon={Calendar01Icon} size={12} />
+                  {activeProject.startDate ? formatSlashDate(activeProject.startDate) : "—"} →{" "}
+                  {activeProject.dueDate ? formatSlashDate(activeProject.dueDate) : "—"}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          {activeProject && isTeam && activeProject.linkedChannelId && (
+            <button
+              type="button"
+              onClick={() => navigate(`/app/chat?channel=${activeProject.linkedChannelId}`)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[#e5e7eb] bg-white px-3 text-[12.5px] font-medium text-[#374151] transition hover:bg-[#f5f6f8] dark:border-[#27272c] dark:bg-[#141418] dark:text-[#e4e4e7]"
+            >
+              <HIcon icon={HashtagIcon} size={13} />
+              Channel
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActivityOpen(true)}
@@ -826,6 +967,91 @@ export function TasksWorkspace() {
         </div>
 
         <div className="flex items-center gap-2 pb-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-full border bg-white px-3 text-[12.5px] font-medium transition hover:bg-[#f5f6f8] dark:bg-[#141418] dark:text-[#e4e4e7]",
+                  activeFilterCount > 0
+                    ? "border-[#111113] text-[#0f172a] dark:border-white"
+                    : "border-[#e5e7eb] text-[#374151] dark:border-[#27272c]"
+                )}
+              >
+                <HIcon icon={FilterHorizontalIcon} size={13} />
+                Filter
+                {activeFilterCount > 0 && (
+                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#111113] px-1 text-[10px] font-semibold text-white dark:bg-white dark:text-[#0a0a0a]">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56 space-y-2 border-[#e5e7eb] p-2.5 shadow-none">
+              <div className="space-y-1">
+                <p className="px-1 text-[10.5px] font-medium text-[#8b8f98]">Priority</p>
+                <div className="flex flex-wrap gap-1">
+                  {(["ALL", "URGENT", "HIGH", "MEDIUM", "LOW"] as const).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setPriorityFilter(p)}
+                      className={cn(
+                        "rounded-full border px-2 py-0.5 text-[11px] font-medium transition",
+                        priorityFilter === p
+                          ? "border-[#111113] bg-[#111113] text-white dark:border-white dark:bg-white dark:text-[#0a0a0a]"
+                          : "border-[#e5e7eb] text-[#52525b] hover:bg-[#f2f3f5] dark:border-[#27272c] dark:text-[#a1a1aa]"
+                      )}
+                    >
+                      {p === "ALL" ? "All" : PRIORITY_UI[p].label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {isTeam && members.length > 0 && (
+                <div className="space-y-1 border-t border-[#eceef1] pt-2 dark:border-[#232327]">
+                  <p className="px-1 text-[10.5px] font-medium text-[#8b8f98]">Assignee</p>
+                  <select
+                    value={assigneeFilter}
+                    onChange={(e) => setAssigneeFilter(e.target.value)}
+                    className="h-8 w-full rounded-[8px] border border-[#e5e7eb] bg-white px-2 text-[12px] outline-none dark:border-[#27272c] dark:bg-[#17171b]"
+                  >
+                    <option value="ALL">Anyone</option>
+                    {members.map((m) => (
+                      <option key={m.userId} value={m.userId}>
+                        {m.user.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className="flex items-center justify-between border-t border-[#eceef1] pt-2 dark:border-[#232327]">
+                <label className="flex cursor-pointer items-center gap-2 text-[12px] text-[#374151] dark:text-[#d4d4d8]">
+                  <input
+                    type="checkbox"
+                    checked={overdueOnly}
+                    onChange={(e) => setOverdueOnly(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded accent-[#111113]"
+                  />
+                  Overdue only
+                </label>
+                {activeFilterCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPriorityFilter("ALL");
+                      setAssigneeFilter("ALL");
+                      setOverdueOnly(false);
+                    }}
+                    className="text-[11px] font-medium text-[#71717a] hover:text-[#0f172a] dark:hover:text-white"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -1151,6 +1377,7 @@ export function TasksWorkspace() {
                   column={col}
                   tasks={filteredTasks.filter((t) => t.status === col.status)}
                   isTeam={activeWorkspace?.type === "TEAM"}
+                  showSpaceBadge={!activeProject}
                   canCreate={can("tasks:create")}
                   onOpenTask={openTask}
                   onAdd={() => {

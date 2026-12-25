@@ -304,6 +304,7 @@ model Project {
   color       String        @default("#2563EB")
   status      ProjectStatus @default(ACTIVE)
   isPinned    Boolean       @default(false)
+  isPrivate   Boolean       @default(false)
   startDate   DateTime?
   dueDate     DateTime?
   taskSeq     Int           @default(0)
@@ -370,6 +371,7 @@ model Task {
   subtasks     Subtask[]
   comments     Comment[]
   attachments  Attachment[]
+  links        TaskLink[]
   activities   ActivityLog[]
   inboxItems   InboxItem[]
   chatMessages Message[]
@@ -421,6 +423,18 @@ model Attachment {
 
   task       Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
   uploadedBy User @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
+
+  @@index([taskId])
+}
+
+model TaskLink {
+  id        String   @id @default(cuid())
+  taskId    String
+  title     String
+  url       String
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
   @@index([taskId])
 }

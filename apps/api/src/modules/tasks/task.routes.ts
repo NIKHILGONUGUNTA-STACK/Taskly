@@ -4,6 +4,7 @@ import multer from "multer";
 import {
   createCommentSchema,
   createSubtaskSchema,
+  createTaskLinkSchema,
   createTaskSchema,
   hasPermission,
   moveTaskSchema,
@@ -192,6 +193,7 @@ taskRouter.get(
           include: { uploadedBy: { select: userSummarySelect } },
           orderBy: { createdAt: "desc" },
         },
+        links: { orderBy: { createdAt: "desc" } },
         activities: {
           include: { actor: { select: userSummarySelect } },
           orderBy: { createdAt: "desc" },
@@ -226,6 +228,13 @@ taskRouter.get(
         sizeBytes: a.sizeBytes,
         uploadedBy: a.uploadedBy,
         createdAt: a.createdAt.toISOString(),
+      })),
+      links: task.links.map((l) => ({
+        id: l.id,
+        taskId: l.taskId,
+        title: l.title,
+        url: l.url,
+        createdAt: l.createdAt.toISOString(),
       })),
       activities: task.activities.map((a) => ({
         id: a.id,
@@ -265,10 +274,32 @@ taskRouter.patch(
       throw AppError.forbidden("Only Team Leads, Admins, or Owners can reassign tasks");
     }
 
+    let movedSpaceData: { projectId: string; code: string; sectionId: null } | undefined;
+    let movedTargetName: string | null = null;
+    if (req.body.projectId && req.body.projectId !== existing.projectId) {
+      const targetProj = await prisma.$transaction(async (tx) => {
+        const p = await tx.project.findFirst({
+          where: { id: req.body.projectId, workspaceId: req.workspaceId! },
+        });
+        if (!p) throw AppError.notFound("Target space not found");
+        return tx.project.update({
+          where: { id: p.id },
+          data: { taskSeq: { increment: 1 } },
+        });
+      });
+      movedTargetName = targetProj.name;
+      movedSpaceData = {
+        projectId: targetProj.id,
+        code: `${targetProj.key}-${targetProj.taskSeq}`,
+        sectionId: null,
+      };
+    }
+
     const updated = await prisma.task.update({
       where: { id: existing.id },
       data: {
         ...req.body,
+        ...(movedSpaceData ?? {}),
         startDate:
           req.body.startDate !== undefined
             ? parseOptionalDate(req.body.startDate)
@@ -290,6 +321,18 @@ taskRouter.patch(
       },
       include: taskInclude,
     });
+
+    if (movedTargetName) {
+      await prisma.activityLog.create({
+        data: {
+          workspaceId: req.workspaceId!,
+          taskId: updated.id,
+          actorId: req.user!.id,
+          action: "task.moved_space",
+          summary: `${req.user!.name} moved ${updated.code} to ${movedTargetName}`,
+        },
+      });
+    }
 
     if (req.body.status && req.body.status !== existing.status) {
       await prisma.activityLog.create({
@@ -703,5 +746,65 @@ taskRouter.get(
     });
     if (!att) throw AppError.notFound("Attachment not found");
     res.download(storageProvider.getPath(att.storageKey), att.fileName);
+  })
+);
+
+// ---- Structured Task Links ----
+taskRouter.post(
+  "/:wid/tasks/:tid/links",
+  requireWorkspaceMember,
+  requirePermission("tasks:edit_own"),
+  validateBody(createTaskLinkSchema),
+  asyncHandler(async (req, res) => {
+    const task = await prisma.task.findFirst({
+      where: { id: req.params.tid, workspaceId: req.workspaceId! },
+    });
+    if (!task) throw AppError.notFound("Task not found");
+
+    const rawUrl = String(req.body.url).trim();
+    let defaultTitle = rawUrl;
+    try {
+      defaultTitle = new URL(rawUrl).hostname.replace(/^www\./, "");
+    } catch {
+      // keep raw URL
+    }
+
+    const link = await prisma.taskLink.create({
+      data: {
+        taskId: task.id,
+        url: rawUrl,
+        title: req.body.title?.trim() || defaultTitle,
+      },
+    });
+    await prisma.activityLog.create({
+      data: {
+        workspaceId: req.workspaceId!,
+        taskId: task.id,
+        actorId: req.user!.id,
+        action: "task.link_added",
+        summary: `${req.user!.name} attached link "${link.title}" to ${task.code}`,
+      },
+    });
+    res.status(201).json({
+      id: link.id,
+      taskId: link.taskId,
+      title: link.title,
+      url: link.url,
+      createdAt: link.createdAt.toISOString(),
+    });
+  })
+);
+
+taskRouter.delete(
+  "/:wid/tasks/:tid/links/:lid",
+  requireWorkspaceMember,
+  requirePermission("tasks:edit_own"),
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.taskLink.findFirst({
+      where: { id: req.params.lid, taskId: req.params.tid, task: { workspaceId: req.workspaceId! } },
+    });
+    if (!existing) throw AppError.notFound("Link not found");
+    await prisma.taskLink.delete({ where: { id: existing.id } });
+    res.json({ ok: true });
   })
 );

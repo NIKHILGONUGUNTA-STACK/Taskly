@@ -109,6 +109,7 @@ export const createProjectSchema = z.object({
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#2563EB"),
   status: z.enum(PROJECT_STATUSES).default("ACTIVE"),
   isPinned: z.boolean().optional(),
+  isPrivate: z.boolean().optional(),
   folderId: z.string().cuid().nullable().optional(),
   teamId: z.string().cuid().nullable().optional(),
   leadId: z.string().cuid().nullable().optional(),
@@ -142,6 +143,7 @@ export const createTaskSchema = z.object({
 });
 
 export const updateTaskSchema = z.object({
+  projectId: z.string().cuid().optional(),
   title: z.string().trim().min(1).max(180).optional(),
   description: z.string().trim().max(5000).nullable().optional(),
   status: z.enum(TASK_STATUSES).optional(),
@@ -155,6 +157,18 @@ export const updateTaskSchema = z.object({
   estimateHours: z.number().min(0).max(1000).nullable().optional(),
   tags: z.array(z.string().trim().min(1).max(24)).max(10).optional(),
   position: z.number().int().min(0).optional(),
+});
+
+export const createTaskLinkSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .url("Enter a valid URL")
+    .refine(
+      (u) => u.startsWith("https://") || u.startsWith("http://"),
+      "Only http:// or https:// links are allowed"
+    ),
+  title: z.string().trim().max(120).optional(),
 });
 
 export const moveTaskSchema = z.object({

@@ -137,24 +137,27 @@ export function BoardTaskModal({
       const links = linkInput
         .split(",")
         .map((s) => s.trim())
-        .filter(Boolean);
-      const composedDesc = [
-        description.trim(),
-        links.length ? `\nLinks:\n${links.map((l) => `- ${l}`).join("\n")}` : "",
-      ]
         .filter(Boolean)
-        .join("\n")
-        .trim();
+        .map((raw) => (raw.startsWith("http://") || raw.startsWith("https://") ? raw : `https://${raw}`));
 
       const created = await api.post<TaskDTO>(`/workspaces/${wid}/tasks`, {
         projectId,
         title: title.trim(),
-        description: composedDesc || undefined,
+        description: description.trim() || undefined,
         status,
         priority,
         assigneeId: isTeam && canAssignAny ? assigneeId || user?.id : user?.id,
         dueDate: dueDate || null,
       });
+
+      // Persist structured clickable links directly to PostgreSQL TaskLink table
+      for (const url of links) {
+        try {
+          await api.post(`/workspaces/${wid}/tasks/${created.id}/links`, { url });
+        } catch {
+          // ignore malformed single link without blocking task creation
+        }
+      }
 
       // Persist checklist subtasks directly to PostgreSQL
       for (const item of checklist) {
