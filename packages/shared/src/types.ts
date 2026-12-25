@@ -18,6 +18,7 @@ export interface UserSummary {
   email: string;
   jobTitle: string | null;
   bio?: string | null;
+  avatarUrl?: string | null;
   avatarColor: string;
   timezone?: string;
   emailVerifiedAt?: string | null;

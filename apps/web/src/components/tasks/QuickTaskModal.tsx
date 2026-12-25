@@ -20,6 +20,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { DatePicker } from "@/components/ui/date-picker";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import {
   Select,
@@ -224,11 +225,10 @@ export function QuickTaskModal({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <Label>Due date</Label>
-              <Input
-                type="date"
+              <DatePicker
                 value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="mt-1.5"
+                onChange={setDueDate}
+                className="mt-1.5 h-10 rounded-[10px] px-3 text-sm"
               />
             </div>
             <div>

@@ -104,6 +104,7 @@ model User {
   emailVerifiedAt DateTime?
   jobTitle        String?
   bio             String?
+  avatarUrl       String?
   avatarColor     String    @default("#2563EB")
   timezone        String    @default("Asia/Kolkata")
   createdAt       DateTime  @default(now())

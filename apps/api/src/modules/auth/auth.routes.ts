@@ -68,6 +68,7 @@ function serializeUser(u: {
   email: string;
   jobTitle: string | null;
   bio: string | null;
+  avatarUrl: string | null;
   avatarColor: string;
   timezone: string;
   emailVerifiedAt: Date | null;
@@ -79,6 +80,7 @@ function serializeUser(u: {
     email: u.email,
     jobTitle: u.jobTitle,
     bio: u.bio,
+    avatarUrl: u.avatarUrl,
     avatarColor: u.avatarColor,
     timezone: u.timezone,
     emailVerifiedAt: u.emailVerifiedAt?.toISOString() ?? null,
@@ -330,6 +332,7 @@ authRouter.get(
       email?: string;
       email_verified?: boolean;
       name?: string;
+      picture?: string;
     };
 
     if (!profile.sub || !profile.email || profile.email_verified !== true) {
@@ -337,12 +340,24 @@ authRouter.get(
     }
 
     const email = profile.email.toLowerCase();
+    const avatarUrl =
+      typeof profile.picture === "string" && profile.picture.startsWith("https://")
+        ? profile.picture
+        : null;
     let userRow = await prisma.user.findUnique({
       where: { googleId: profile.sub },
       select: userSummarySelect,
     });
 
-    if (!userRow) {
+    if (userRow) {
+      if (avatarUrl && userRow.avatarUrl !== avatarUrl) {
+        userRow = await prisma.user.update({
+          where: { id: userRow.id },
+          data: { avatarUrl },
+          select: userSummarySelect,
+        });
+      }
+    } else {
       const byEmail = await prisma.user.findUnique({ where: { email } });
       if (byEmail) {
         // Safely link Google account to existing verified email account
@@ -351,6 +366,7 @@ authRouter.get(
           data: {
             googleId: profile.sub,
             emailVerifiedAt: byEmail.emailVerifiedAt ?? new Date(),
+            ...(avatarUrl ? { avatarUrl } : {}),
           },
           select: userSummarySelect,
         });
@@ -365,6 +381,7 @@ authRouter.get(
             authProvider: "GOOGLE",
             passwordHash: null,
             emailVerifiedAt: new Date(),
+            avatarUrl,
             avatarColor,
           },
           select: userSummarySelect,
@@ -472,6 +489,15 @@ authRouter.post(
     }
 
     if (stored.revokedAt) {
+      // Allow a brief grace window for concurrent rotation retries (e.g. multiple tabs)
+      // without wiping out the newly issued token family or cookie.
+      const recentlyRotated =
+        Boolean(stored.replacedById) &&
+        Date.now() - stored.revokedAt.getTime() < 10_000;
+      if (recentlyRotated) {
+        throw new AppError(409, "REFRESH_ROTATED", "Session already refreshed. Please retry.");
+      }
+
       await prisma.refreshToken.updateMany({
         where: { familyId: stored.familyId, revokedAt: null },
         data: { revokedAt: new Date() },

@@ -28,6 +28,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Checkbox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/primitives";
+import { DatePicker } from "@/components/ui/date-picker";
 import { UserAvatar } from "@/components/shared";
 
 interface DraftCheckItem {
@@ -375,12 +376,7 @@ export function BoardTaskModal({
                     <HIcon icon={Calendar01Icon} size={12} />
                     Due date
                   </label>
-                  <input
-                    type="date"
-                    value={dueDate}
-                    onChange={(e) => setDueDate(e.target.value)}
-                    className="h-8 w-full rounded-[9px] border border-[#e2e5ea] bg-white px-2 text-[12px] text-[#0f172a] outline-none focus:border-[#a1a1aa] focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c] dark:bg-[#17171b] dark:text-white"
-                  />
+                  <DatePicker value={dueDate} onChange={setDueDate} />
                 </div>
                 <div>
                   <label className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-[#52525b] dark:text-[#a1a1aa]">

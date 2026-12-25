@@ -6,6 +6,7 @@ export const userSummarySelect = {
   email: true,
   jobTitle: true,
   bio: true,
+  avatarUrl: true,
   avatarColor: true,
   timezone: true,
   emailVerifiedAt: true,
