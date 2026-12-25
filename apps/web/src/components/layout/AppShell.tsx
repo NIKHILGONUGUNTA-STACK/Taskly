@@ -6,6 +6,7 @@ import {
   Analytics01Icon,
   Archive02Icon,
   ArchiveRestoreIcon,
+  Calendar01Icon,
   Calendar03Icon,
   Cancel01Icon,
   CopyLinkIcon,
@@ -40,6 +41,7 @@ import type {
   ChannelDTO,
   ProjectDTO,
   SearchResultDTO,
+  TaskDTO,
   TeamDTO,
   WorkspaceMemberDTO,
   WorkspaceMembership,
@@ -186,11 +188,30 @@ export function AppShell() {
   const pageTitle = ROUTE_TITLES[location.pathname] || "Tasks";
 
   const { data: inboxUnread = [] } = useQuery({
-    queryKey: ["inbox", wid, "UNREAD"],
-    queryFn: () => api.get<{ id: string }[]>(`/workspaces/${wid}/inbox?filter=UNREAD`),
+    queryKey: ["inbox", wid, "unread"],
+    queryFn: () => api.get<{ id: string }[]>(`/workspaces/${wid}/inbox?filter=unread`),
     enabled: Boolean(wid),
   });
   const unreadCount = inboxUnread.length;
+
+  const { data: workspaceTasks = [] } = useQuery({
+    queryKey: ["tasks", wid, ""],
+    queryFn: () => api.get<TaskDTO[]>(`/workspaces/${wid}/tasks`),
+    enabled: Boolean(wid),
+  });
+
+  const now = new Date();
+  const todayCount = workspaceTasks.filter((t) => {
+    if (t.status === "DONE" || !t.dueDate) return false;
+    if (!isPersonal && t.assignee?.id !== user?.id) return false;
+    const due = new Date(t.dueDate);
+    if (Number.isNaN(due.getTime())) return false;
+    return (
+      due.getFullYear() === now.getFullYear() &&
+      due.getMonth() === now.getMonth() &&
+      due.getDate() === now.getDate()
+    );
+  }).length;
 
   const { data: projects = [] } = useQuery({
     queryKey: ["projects", wid],
@@ -448,7 +469,7 @@ export function AppShell() {
   })();
 
   const searchParams = new URLSearchParams(location.search);
-  const inboxFilter = searchParams.get("filter");
+  const taskScopeParam = searchParams.get("scope");
   const projStatusParam = searchParams.get("status");
   const analyticsTabParam = searchParams.get("tab");
   const settingsTabParam = searchParams.get("tab");
@@ -640,7 +661,7 @@ export function AppShell() {
                 className={() =>
                   cn(
                     "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
-                    location.pathname === "/app/inbox" && inboxFilter !== "COMMENT"
+                    location.pathname === "/app/inbox"
                       ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
                       : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
                   )
@@ -658,19 +679,26 @@ export function AppShell() {
               </NavLink>
 
               <NavLink
-                to="/app/inbox?filter=COMMENT"
+                to="/app/tasks?scope=today"
                 onClick={onNavigate}
                 className={() =>
                   cn(
-                    "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
-                    location.pathname === "/app/inbox" && inboxFilter === "COMMENT"
+                    "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    location.pathname === "/app/tasks" && taskScopeParam === "today"
                       ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
                       : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
                   )
                 }
               >
-                <HIcon icon={Message01Icon} size={15} />
-                Assigned Comments
+                <span className="flex items-center gap-2.5">
+                  <HIcon icon={Calendar01Icon} size={15} />
+                  Today
+                </span>
+                {todayCount > 0 && (
+                  <span className="rounded-full bg-[#e7e6e4] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#374151] dark:bg-[#232329] dark:text-[#e5e5e7]">
+                    {todayCount}
+                  </span>
+                )}
               </NavLink>
 
               <NavLink
@@ -680,7 +708,8 @@ export function AppShell() {
                   cn(
                     "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
                     (location.pathname === "/app" || location.pathname === "/app/tasks") &&
-                      !activeProjectParam
+                      !activeProjectParam &&
+                      taskScopeParam !== "today"
                       ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
                       : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
                   )

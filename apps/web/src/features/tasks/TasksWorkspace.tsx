@@ -469,10 +469,11 @@ export function TasksWorkspace() {
   const { activeWorkspace, user, can } = useAuth();
   const { openTask, openQuickTask, openCreateProject, searchQuery } =
     useOutletContext<OutletContextValue>();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const qc = useQueryClient();
   const wid = activeWorkspace?.workspaceId;
   const projectId = params.get("project") || "";
+  const scope = params.get("scope") || "";
 
   const [view, setView] = useState<ViewMode>("board");
   const [boardModalOpen, setBoardModalOpen] = useState(false);
@@ -533,16 +534,29 @@ export function TasksWorkspace() {
   });
 
   const filteredTasks = useMemo(() => {
+    const today = new Date();
+    const isTeam = activeWorkspace?.type === "TEAM";
+    let list = tasks;
+
+    if (scope === "today") {
+      list = list.filter((t) => {
+        if (t.status === "DONE" || !t.dueDate) return false;
+        if (isTeam && t.assignee?.id !== user?.id) return false;
+        const due = new Date(t.dueDate);
+        return !Number.isNaN(due.getTime()) && isSameDay(due, today);
+      });
+    }
+
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return tasks;
-    return tasks.filter(
+    if (!q) return list;
+    return list.filter(
       (t) =>
         t.title.toLowerCase().includes(q) ||
         t.code.toLowerCase().includes(q) ||
         t.tags.some((tag) => tag.toLowerCase().includes(q)) ||
         (t.assignee?.name.toLowerCase().includes(q) ?? false)
     );
-  }, [tasks, searchQuery]);
+  }, [tasks, searchQuery, scope, activeWorkspace?.type, user?.id]);
 
   const inlineCreateMutation = useMutation({
     mutationFn: ({ title, status }: { title: string; status: TaskStatus }) => {
@@ -665,16 +679,37 @@ export function TasksWorkspace() {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h1
-              title={`${activeWorkspace?.name} - ${activeProject ? activeProject.name : "All Tasks"}`}
+              title={
+                scope === "today"
+                  ? "Today"
+                  : `${activeWorkspace?.name} - ${activeProject ? activeProject.name : "All Tasks"}`
+              }
               className="truncate text-[22px] font-semibold tracking-[-0.02em] text-[#0f172a] dark:text-white"
             >
-              {activeWorkspace?.name} - {activeProject ? activeProject.name : "All Tasks"}
+              {scope === "today"
+                ? "Today"
+                : `${activeWorkspace?.name} - ${activeProject ? activeProject.name : "All Tasks"}`}
             </h1>
+            {scope === "today" && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = new URLSearchParams(params);
+                  next.delete("scope");
+                  setParams(next);
+                }}
+                className="shrink-0 rounded-full border border-[#e5e7eb] bg-white px-2.5 py-0.5 text-[11.5px] font-medium text-[#52525b] transition hover:bg-[#f2f3f5] dark:border-[#27272c] dark:bg-[#141418] dark:text-[#d4d4d8]"
+              >
+                Show all
+              </button>
+            )}
             <span
               title={
-                activeProject?.description ||
-                activeWorkspace?.description ||
-                "Connected live workspace tasks"
+                scope === "today"
+                  ? "Incomplete tasks due today"
+                  : activeProject?.description ||
+                    activeWorkspace?.description ||
+                    "Connected live workspace tasks"
               }
               className="shrink-0 text-[#9ca3af]"
             >
@@ -682,8 +717,10 @@ export function TasksWorkspace() {
             </span>
           </div>
           <p className="mt-1 line-clamp-2 max-w-[680px] text-[13px] leading-[1.45] text-[#71717a] dark:text-[#a1a1aa]">
-            {activeProject?.description ||
-              "Manage projects by assigning owners, setting timelines, and tracking progress."}
+            {scope === "today"
+              ? `Tasks with a deadline of ${format(new Date(), "dd/MM/yyyy")}.`
+              : activeProject?.description ||
+                "Manage projects by assigning owners, setting timelines, and tracking progress."}
           </p>
         </div>
 

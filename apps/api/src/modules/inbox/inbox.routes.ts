@@ -11,19 +11,34 @@ inboxRouter.get(
   "/:wid/inbox",
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
-    const filter = typeof req.query.filter === "string" ? req.query.filter : "ALL";
+    const rawFilter =
+      typeof req.query.filter === "string" ? req.query.filter.trim().toLowerCase() : "all";
+    const typeMap: Record<string, string> = {
+      assignment: "ASSIGNMENT",
+      assignments: "ASSIGNMENT",
+      review: "REVIEW",
+      reviews: "REVIEW",
+      mention: "MENTION",
+      mentions: "MENTION",
+      comment: "COMMENT",
+      comments: "COMMENT",
+      overdue: "OVERDUE",
+      "due-soon": "OVERDUE",
+      meeting: "MEETING",
+      meetings: "MEETING",
+      update: "UPDATE",
+      updates: "UPDATE",
+      system: "SYSTEM",
+    };
+
     const where: Record<string, unknown> = {
       workspaceId: req.workspaceId!,
       recipientId: req.user!.id,
-      isArchived: filter === "ARCHIVED",
+      isArchived: rawFilter === "archived",
     };
-    if (filter === "UNREAD") where.isRead = false;
-    else if (
-      ["ASSIGNMENT", "REVIEW", "MENTION", "COMMENT", "OVERDUE", "MEETING", "UPDATE", "SYSTEM"].includes(
-        filter
-      )
-    ) {
-      where.type = filter;
+    if (rawFilter === "unread") where.isRead = false;
+    else if (typeMap[rawFilter]) {
+      where.type = typeMap[rawFilter];
     }
 
     const items = await prisma.inboxItem.findMany({
