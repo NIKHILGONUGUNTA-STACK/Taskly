@@ -176,8 +176,16 @@ export function TaskDetailDrawer({
 
   const toggleSubtaskMutation = useMutation({
     mutationFn: ({ sid, isCompleted }: { sid: string; isCompleted: boolean }) =>
-      api.patch(`/workspaces/${wid}/tasks/${taskId}/subtasks/${sid}`, { isCompleted }),
-    onSuccess: invalidateAll,
+      api.patch<{ taskMovedToReview?: boolean }>(
+        `/workspaces/${wid}/tasks/${taskId}/subtasks/${sid}`,
+        { isCompleted }
+      ),
+    onSuccess: (res) => {
+      invalidateAll();
+      if (res?.taskMovedToReview) {
+        toast.info("All checklist items checked — moved to Review");
+      }
+    },
   });
 
   const commentMutation = useMutation({

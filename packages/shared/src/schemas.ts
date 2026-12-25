@@ -220,10 +220,19 @@ export const createChannelSchema = z.object({
   memberIds: z.array(z.string().cuid()).optional(),
 });
 
+export const updateChannelSchema = z.object({
+  name: z.string().trim().min(1).max(60).optional(),
+  description: z.string().trim().max(240).nullable().optional(),
+});
+
 export const createMessageSchema = z.object({
   body: z.string().trim().min(1).max(4000),
   parentId: z.string().cuid().nullable().optional(),
   linkedTaskId: z.string().cuid().nullable().optional(),
+});
+
+export const updateMessageSchema = z.object({
+  body: z.string().trim().min(1).max(4000),
 });
 
 export const reactMessageSchema = z.object({

@@ -615,11 +615,49 @@ taskRouter.patch(
   requirePermission("tasks:edit_own"),
   validateBody(updateSubtaskSchema),
   asyncHandler(async (req, res) => {
+    const task = await prisma.task.findFirst({
+      where: { id: req.params.tid, workspaceId: req.workspaceId! },
+    });
+    if (!task) throw AppError.notFound("Task not found");
+
+    const existingSub = await prisma.subtask.findFirst({
+      where: { id: req.params.sid, taskId: task.id },
+    });
+    if (!existingSub) throw AppError.notFound("Checklist item not found");
+
     const sub = await prisma.subtask.update({
-      where: { id: req.params.sid },
+      where: { id: existingSub.id },
       data: req.body,
     });
-    res.json(sub);
+
+    // When all checklist items are checked, auto-move to Review (never auto-complete to Done)
+    let taskMovedToReview = false;
+    if (req.body.isCompleted === true && task.status !== "DONE" && task.status !== "IN_REVIEW") {
+      const [totalCount, incompleteCount] = await Promise.all([
+        prisma.subtask.count({ where: { taskId: task.id } }),
+        prisma.subtask.count({ where: { taskId: task.id, isCompleted: false } }),
+      ]);
+      if (totalCount > 0 && incompleteCount === 0) {
+        const updatedTask = await prisma.task.update({
+          where: { id: task.id },
+          data: { status: "IN_REVIEW" },
+          include: taskInclude,
+        });
+        await prisma.activityLog.create({
+          data: {
+            workspaceId: req.workspaceId!,
+            taskId: task.id,
+            actorId: req.user!.id,
+            action: "task.checklist_review",
+            summary: `${req.user!.name} completed all checklist items on ${task.code} — moved to Review`,
+          },
+        });
+        emitToWorkspace(req.workspaceId!, "task:updated", serializeTask(updatedTask));
+        taskMovedToReview = true;
+      }
+    }
+
+    res.json({ ...sub, taskMovedToReview });
   })
 );
 

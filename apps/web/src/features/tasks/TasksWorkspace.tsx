@@ -256,8 +256,10 @@ function BoardCard({
       : 0;
 
   const progressLabel =
-    task.status === "DONE" || (total > 0 && done === total)
+    task.status === "DONE"
       ? "Completed"
+      : total > 0 && done === total
+      ? "Review"
       : done > 0 || task.status === "IN_PROGRESS"
       ? "Progress"
       : "Not Started";
