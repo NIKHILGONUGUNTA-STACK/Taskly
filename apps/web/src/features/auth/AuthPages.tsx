@@ -116,9 +116,25 @@ function TermsCheckbox({
   );
 }
 
+const API_BASE = import.meta.env.VITE_API_URL || "/api/v1";
+
+const OAUTH_ERRORS: Record<string, string> = {
+  google_not_configured: "Google sign-in is not configured on this server.",
+  cancelled: "Google sign-in was cancelled.",
+  invalid_state: "Google sign-in session expired. Please try again.",
+  token_exchange_failed: "Could not complete Google authentication. Please try again.",
+  profile_fetch_failed: "Could not load your Google profile. Please try again.",
+  unverified_email: "Your Google account email must be verified to sign in.",
+};
+
+function startGoogleOAuth() {
+  window.location.href = `${API_BASE}/auth/google`;
+}
+
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -129,6 +145,17 @@ export function LoginPage() {
   const [forgotOpen, setForgotOpen] = useState(false);
   const [resetEmail, setResetEmail] = useState("");
   const [forgotBusy, setForgotBusy] = useState(false);
+
+  useEffect(() => {
+    const oauthErr = searchParams.get("oauth_error");
+    if (oauthErr) {
+      const msg = OAUTH_ERRORS[oauthErr] || "Google sign-in failed. Please try again.";
+      setFormError(msg);
+      toast.error(msg);
+      searchParams.delete("oauth_error");
+      setSearchParams(searchParams, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -267,9 +294,7 @@ export function LoginPage() {
                 <button
                   type="button"
                   className="taskly-social-btn"
-                  onClick={() =>
-                    toast.info("Google sign-in is coming soon. Please log in with email and password.")
-                  }
+                  onClick={startGoogleOAuth}
                 >
                   <FcGoogle className="h-[18px] w-[18px]" />
                   <span>Login with Google</span>
@@ -505,9 +530,7 @@ export function RegisterPage() {
                 <button
                   type="button"
                   className="taskly-social-btn"
-                  onClick={() =>
-                    toast.info("Google sign-up is coming soon. Please register with email and password.")
-                  }
+                  onClick={startGoogleOAuth}
                 >
                   <FcGoogle className="h-[18px] w-[18px]" />
                   <span>Login with Google</span>

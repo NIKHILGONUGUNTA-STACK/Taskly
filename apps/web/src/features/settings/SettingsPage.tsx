@@ -233,37 +233,44 @@ export function SettingsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Change Password</CardTitle>
+          <CardTitle>Password &amp; Sign-in Method</CardTitle>
         </CardHeader>
         <CardContent>
-          <form onSubmit={changePassword} className="space-y-3">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <Label>Current Password</Label>
-                <Input
-                  type="password"
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  className="mt-1.5"
-                  required
-                />
+          {user?.authProvider === "GOOGLE" ? (
+            <p className="text-xs text-muted-foreground">
+              You signed up with Google OAuth. To add a password for email login, use{" "}
+              <strong>Forgot Password?</strong> on the login screen anytime.
+            </p>
+          ) : (
+            <form onSubmit={changePassword} className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <Label>Current Password</Label>
+                  <Input
+                    type="password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="mt-1.5"
+                    required
+                  />
+                </div>
+                <div>
+                  <Label>New Password (min 8 chars)</Label>
+                  <Input
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    minLength={8}
+                    className="mt-1.5"
+                    required
+                  />
+                </div>
               </div>
-              <div>
-                <Label>New Password (min 8 chars)</Label>
-                <Input
-                  type="password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  minLength={8}
-                  className="mt-1.5"
-                  required
-                />
-              </div>
-            </div>
-            <Button type="submit" variant="secondary" size="sm">
-              Update Password &amp; Rotate Sessions
-            </Button>
-          </form>
+              <Button type="submit" variant="secondary" size="sm">
+                Update Password &amp; Rotate Sessions
+              </Button>
+            </form>
+          )}
         </CardContent>
       </Card>
     </div>
