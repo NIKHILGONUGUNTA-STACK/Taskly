@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -39,6 +39,7 @@ import {
   Clock01Icon,
   Comment01Icon,
   Copy01Icon,
+  CopyLinkIcon,
   Delete01Icon,
   Download01Icon,
   File01Icon,
@@ -510,8 +511,35 @@ export function TasksWorkspace() {
   const wid = activeWorkspace?.workspaceId;
   const projectId = params.get("project") || "";
   const scope = params.get("scope") || "";
+  const viewParam = params.get("view") || "";
 
-  const [view, setView] = useState<ViewMode>("board");
+  const [view, setView] = useState<ViewMode>(() => {
+    const allowed: ViewMode[] = [
+      "board",
+      "list",
+      "calendar",
+      "timeline",
+      "docs",
+      "milestones",
+      "plugins",
+    ];
+    return allowed.includes(viewParam as ViewMode) ? (viewParam as ViewMode) : "board";
+  });
+
+  useEffect(() => {
+    const allowed: ViewMode[] = [
+      "board",
+      "list",
+      "calendar",
+      "timeline",
+      "docs",
+      "milestones",
+      "plugins",
+    ];
+    if (viewParam && allowed.includes(viewParam as ViewMode)) {
+      setView(viewParam as ViewMode);
+    }
+  }, [viewParam]);
   const [ownerFilter, setOwnerFilter] = useState<"mine" | "all">("mine");
   const [priorityFilter, setPriorityFilter] = useState<TaskPriority | "ALL">("ALL");
   const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
@@ -540,6 +568,7 @@ export function TasksWorkspace() {
   const [activityOpen, setActivityOpen] = useState(false);
   const [memberOpen, setMemberOpen] = useState(false);
   const [inviteRole, setInviteRole] = useState<WorkspaceRole>("MEMBER");
+  const [inviteEmail, setInviteEmail] = useState("");
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [calendarMonth, setCalendarMonth] = useState(new Date());
 
@@ -684,10 +713,20 @@ export function TasksWorkspace() {
 
   const inviteMutation = useMutation({
     mutationFn: () =>
-      api.post<{ code: string }>(`/workspaces/${wid}/invites`, { role: inviteRole }),
+      api.post<{ code: string }>(`/workspaces/${wid}/invites`, {
+        role: inviteRole,
+        email: inviteEmail.trim() || undefined,
+      }),
     onSuccess: (res) => {
       setGeneratedCode(res.code);
-      toast.success("Invite code generated");
+      const sentEmail = Boolean(inviteEmail.trim());
+      setInviteEmail("");
+      toast.success(
+        sentEmail
+          ? "Invite created and link ready to share"
+          : "Invite code generated"
+      );
+      qc.invalidateQueries({ queryKey: ["invites", wid] });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -1724,7 +1763,20 @@ export function TasksWorkspace() {
           </div>
 
           {can("members:invite") && (
-            <div className="space-y-2.5 border-t pt-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                inviteMutation.mutate();
+              }}
+              className="space-y-2.5 border-t pt-4"
+            >
+              <input
+                type="email"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="Teammate email (optional — locks invite to email)"
+                className="h-9 w-full rounded-[9px] border border-[#e2e5ea] bg-background px-3 text-[12.5px] outline-none placeholder:text-muted-foreground focus:border-[#a1a1aa] focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c]"
+              />
               <div className="flex gap-2">
                 <Select
                   value={inviteRole}
@@ -1741,28 +1793,46 @@ export function TasksWorkspace() {
                     ))}
                   </SelectContent>
                 </Select>
-                <Button size="sm" className="h-9" onClick={() => inviteMutation.mutate()}>
-                  Generate Invite
+                <Button
+                  type="submit"
+                  size="sm"
+                  className="h-9"
+                  disabled={inviteMutation.isPending}
+                >
+                  {inviteMutation.isPending ? "Creating..." : "Invite"}
                 </Button>
               </div>
               {generatedCode && (
-                <div className="flex items-center justify-between rounded-[9px] border border-[#e5e7eb] bg-[#fafafa] px-3 py-2 dark:border-[#27272c] dark:bg-[#17171b]">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[#e5e7eb] bg-[#fafafa] px-3 py-2 dark:border-[#27272c] dark:bg-[#17171b]">
                   <span className="font-mono text-[13px] font-semibold tracking-wider">
                     {generatedCode}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(generatedCode);
-                      toast.success("Copied invite code");
-                    }}
-                    className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#0b6ef6]"
-                  >
-                    <HIcon icon={Copy01Icon} size={13} /> Copy
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = `${window.location.origin}/join/${encodeURIComponent(generatedCode)}`;
+                        navigator.clipboard.writeText(url);
+                        toast.success("Invite link copied");
+                      }}
+                      className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#0f172a] hover:underline dark:text-white"
+                    >
+                      <HIcon icon={CopyLinkIcon} size={13} /> Copy link
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(generatedCode);
+                        toast.success("Copied invite code");
+                      }}
+                      className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#52525b] hover:text-[#0f172a] dark:text-[#a1a1aa]"
+                    >
+                      <HIcon icon={Copy01Icon} size={13} /> Code
+                    </button>
+                  </div>
                 </div>
               )}
-            </div>
+            </form>
           )}
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setMemberOpen(false)}>

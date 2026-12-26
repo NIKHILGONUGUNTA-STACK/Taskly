@@ -39,6 +39,7 @@ const PERSONAL_TABS: FilterTab[] = [
 const TEAM_TABS: FilterTab[] = [
   { id: "all", label: "All" },
   { id: "unread", label: "Unread" },
+  { id: "assigned_mentions", label: "Assigned & mentions" },
   { id: "comments", label: "Comments" },
   { id: "mentions", label: "Mentions" },
   { id: "assignments", label: "Assignments" },

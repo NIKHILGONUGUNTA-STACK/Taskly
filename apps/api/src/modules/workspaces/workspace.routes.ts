@@ -15,7 +15,7 @@ import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
 import { slugify } from "../../core/jwt.js";
 import { sendEmail } from "../../core/mailer.js";
-import { userSummarySelect } from "../../core/serializers.js";
+import { isTaskOverdue, userSummarySelect } from "../../core/serializers.js";
 import {
   authenticate,
   requirePermission,
@@ -367,19 +367,51 @@ workspaceRouter.get(
   "/:wid/members",
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
-    const members = await prisma.workspaceMember.findMany({
-      where: { workspaceId: req.workspaceId! },
-      include: { user: { select: userSummarySelect } },
-      orderBy: { joinedAt: "asc" },
-    });
+    const accessibleProjectIds = await getAccessibleProjectIds(
+      req.workspaceId!,
+      req.user!.id,
+      req.workspaceRole
+    );
+    const [members, tasks] = await Promise.all([
+      prisma.workspaceMember.findMany({
+        where: { workspaceId: req.workspaceId! },
+        include: { user: { select: userSummarySelect } },
+        orderBy: { joinedAt: "asc" },
+      }),
+      prisma.task.findMany({
+        where: {
+          workspaceId: req.workspaceId!,
+          projectId: { in: accessibleProjectIds },
+          assigneeId: { not: null },
+        },
+        select: { assigneeId: true, status: true, dueDate: true },
+      }),
+    ]);
+
+    const stats = new Map<string, { assigned: number; completed: number; overdue: number }>();
+    for (const t of tasks) {
+      if (!t.assigneeId) continue;
+      const cur = stats.get(t.assigneeId) ?? { assigned: 0, completed: 0, overdue: 0 };
+      cur.assigned += 1;
+      if (t.status === "DONE") cur.completed += 1;
+      if (isTaskOverdue(t)) cur.overdue += 1;
+      stats.set(t.assigneeId, cur);
+    }
+
     res.json(
-      members.map((m) => ({
-        id: m.id,
-        userId: m.userId,
-        role: m.role,
-        joinedAt: m.joinedAt.toISOString(),
-        user: m.user,
-      }))
+      members.map((m) => {
+        const s = stats.get(m.userId) ?? { assigned: 0, completed: 0, overdue: 0 };
+        return {
+          id: m.id,
+          userId: m.userId,
+          role: m.role,
+          joinedAt: m.joinedAt.toISOString(),
+          user: m.user,
+          assignedCount: s.assigned,
+          completedCount: s.completed,
+          overdueCount: s.overdue,
+        };
+      })
     );
   })
 );

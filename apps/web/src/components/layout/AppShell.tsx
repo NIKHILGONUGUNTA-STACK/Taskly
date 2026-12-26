@@ -7,6 +7,7 @@ import {
   Archive02Icon,
   ArchiveRestoreIcon,
   ArrowDown01Icon,
+  AtIcon,
   Building02Icon,
   Calendar01Icon,
   Calendar03Icon,
@@ -26,6 +27,7 @@ import {
   PencilEdit01Icon,
   PinIcon,
   PinOffIcon,
+  Plug01Icon,
   PlusSignIcon,
   PuzzleIcon,
   Search01Icon,
@@ -282,10 +284,14 @@ export function AppShell() {
 
   const { data: inboxUnread = [] } = useQuery({
     queryKey: ["inbox", wid, "unread"],
-    queryFn: () => api.get<{ id: string }[]>(`/workspaces/${wid}/inbox?filter=unread`),
+    queryFn: () =>
+      api.get<{ id: string; type?: string }[]>(`/workspaces/${wid}/inbox?filter=unread`),
     enabled: Boolean(wid),
   });
   const unreadCount = inboxUnread.length;
+  const assignedMentionsCount = inboxUnread.filter(
+    (i) => i.type === "ASSIGNMENT" || i.type === "MENTION"
+  ).length;
 
   const { data: workspaceTasks = [] } = useQuery({
     queryKey: ["tasks", wid, ""],
@@ -1033,28 +1039,54 @@ export function AppShell() {
                 )}
               </NavLink>
 
-              <NavLink
-                to="/app/tasks?scope=today"
-                onClick={onNavigate}
-                className={() =>
-                  cn(
-                    "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
-                    location.pathname === "/app/tasks" && taskScopeParam === "today"
-                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
-                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
-                  )
-                }
-              >
-                <span className="flex items-center gap-2.5">
-                  <HIcon icon={Calendar01Icon} size={15} />
-                  Today
-                </span>
-                {todayCount > 0 && (
-                  <span className="rounded-full bg-[#e7e6e4] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#374151] dark:bg-[#232329] dark:text-[#e5e5e7]">
-                    {todayCount}
+              {isPersonal ? (
+                <NavLink
+                  to="/app/tasks?scope=today"
+                  onClick={onNavigate}
+                  className={() =>
+                    cn(
+                      "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
+                      location.pathname === "/app/tasks" && taskScopeParam === "today"
+                        ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                        : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                    )
+                  }
+                >
+                  <span className="flex items-center gap-2.5">
+                    <HIcon icon={Calendar01Icon} size={15} />
+                    Today
                   </span>
-                )}
-              </NavLink>
+                  {todayCount > 0 && (
+                    <span className="rounded-full bg-[#e7e6e4] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#374151] dark:bg-[#232329] dark:text-[#e5e5e7]">
+                      {todayCount}
+                    </span>
+                  )}
+                </NavLink>
+              ) : (
+                <NavLink
+                  to="/app/inbox?filter=assigned_mentions"
+                  onClick={onNavigate}
+                  className={() =>
+                    cn(
+                      "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
+                      location.pathname === "/app/inbox" &&
+                        searchParams.get("filter") === "assigned_mentions"
+                        ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                        : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                    )
+                  }
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <HIcon icon={AtIcon} size={15} className="shrink-0" />
+                    <span className="truncate">Assigned &amp; mentions</span>
+                  </span>
+                  {assignedMentionsCount > 0 && (
+                    <span className="rounded-full bg-[#e7e6e4] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#374151] dark:bg-[#232329] dark:text-[#e5e5e7]">
+                      {assignedMentionsCount}
+                    </span>
+                  )}
+                </NavLink>
+              )}
 
               <NavLink
                 to="/app/tasks"
@@ -1175,6 +1207,14 @@ export function AppShell() {
                       )}
                       <DropdownMenuItem onClick={() => copyProjectLink(p)}>
                         <HIcon icon={CopyLinkIcon} size={13} /> Copy link
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        onClick={() => {
+                          navigate(`/app/tasks?project=${p.id}&view=plugins`);
+                          onNavigate?.();
+                        }}
+                      >
+                        <HIcon icon={Plug01Icon} size={13} /> Plugins
                       </DropdownMenuItem>
                       {can("projects:manage") && (
                         <>

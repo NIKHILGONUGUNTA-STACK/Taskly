@@ -652,6 +652,7 @@ export function TeamsPage() {
                 <tr className="border-b border-[#eceef1] bg-[#fafafa] text-[11.5px] font-medium text-[#71717a] dark:border-[#232327] dark:bg-[#18181d] dark:text-[#8e8e96]">
                   <th className="px-4 py-2.5 font-medium">Member</th>
                   <th className="px-4 py-2.5 font-medium">Role</th>
+                  <th className="px-4 py-2.5 font-medium">Progress</th>
                   <th className="px-4 py-2.5 font-medium">Status</th>
                   <th className="px-4 py-2.5 font-medium">Joined</th>
                   {canManageMembers && (
@@ -663,7 +664,7 @@ export function TeamsPage() {
                 {membersLoading ? (
                   <tr>
                     <td
-                      colSpan={canManageMembers ? 5 : 4}
+                      colSpan={canManageMembers ? 6 : 5}
                       className="px-4 py-10 text-center text-[12.5px] text-[#71717a]"
                     >
                       Loading members...
@@ -672,7 +673,7 @@ export function TeamsPage() {
                 ) : filteredMembers.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={canManageMembers ? 5 : 4}
+                      colSpan={canManageMembers ? 6 : 5}
                       className="px-4 py-10 text-center text-[12.5px] text-[#71717a]"
                     >
                       No members match your search.
@@ -744,6 +745,39 @@ export function TeamsPage() {
                               {ROLE_DISPLAY[m.role]}
                             </span>
                           )}
+                        </td>
+                        <td className="px-4 py-3">
+                          {(() => {
+                            const assigned = m.assignedCount ?? 0;
+                            const done = m.completedCount ?? 0;
+                            const overdue = m.overdueCount ?? 0;
+                            const pct = assigned ? Math.round((done / assigned) * 100) : 0;
+                            if (assigned === 0) {
+                              return (
+                                <span className="text-[12px] text-[#9ca3af]">No tasks</span>
+                              );
+                            }
+                            return (
+                              <div className="min-w-[120px] max-w-[160px] space-y-1">
+                                <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                                  <span className="font-medium text-[#374151] dark:text-[#d4d4d8]">
+                                    {done}/{assigned} done
+                                  </span>
+                                  {overdue > 0 && (
+                                    <span className="rounded-full border border-rose-200 bg-rose-50 px-1.5 py-0.2 text-[10px] font-medium text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/40 dark:text-rose-300">
+                                      {overdue} overdue
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#eceef1] dark:bg-[#232327]">
+                                  <div
+                                    className="h-full rounded-full bg-[#111113] transition-all dark:bg-white"
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="px-4 py-3">
                           <span className="inline-flex items-center gap-1.5 text-[12px] text-[#52525b] dark:text-[#a1a1aa]">

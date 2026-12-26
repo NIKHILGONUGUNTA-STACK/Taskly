@@ -52,6 +52,9 @@ export interface WorkspaceMemberDTO {
   role: WorkspaceRole;
   joinedAt: string;
   user: UserSummary;
+  assignedCount?: number;
+  completedCount?: number;
+  overdueCount?: number;
 }
 
 export interface TeamDTO {
