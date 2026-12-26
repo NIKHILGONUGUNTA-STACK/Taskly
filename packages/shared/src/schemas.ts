@@ -32,6 +32,13 @@ export const updateProfileSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
   jobTitle: z.string().trim().max(80).nullable().optional(),
   bio: z.string().trim().max(400).nullable().optional(),
+  githubUsername: z
+    .string()
+    .trim()
+    .max(39)
+    .regex(/^[a-zA-Z0-9-]*$/, "GitHub username can only contain letters, numbers, and hyphens")
+    .nullable()
+    .optional(),
   avatarColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   timezone: z.string().trim().max(64).optional(),
 });
@@ -110,6 +117,15 @@ export const createProjectSchema = z.object({
   status: z.enum(PROJECT_STATUSES).default("ACTIVE"),
   isPinned: z.boolean().optional(),
   isPrivate: z.boolean().optional(),
+  githubRepo: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "Use owner/repo format (e.g. acme/web)")
+    .or(z.literal(""))
+    .nullable()
+    .optional(),
+  githubAutoComplete: z.boolean().optional(),
+  githubPostToChannel: z.boolean().optional(),
   folderId: z.string().cuid().nullable().optional(),
   teamId: z.string().cuid().nullable().optional(),
   leadId: z.string().cuid().nullable().optional(),

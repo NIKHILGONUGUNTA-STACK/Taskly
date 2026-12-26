@@ -18,6 +18,7 @@ export interface UserSummary {
   email: string;
   jobTitle: string | null;
   bio?: string | null;
+  githubUsername?: string | null;
   avatarUrl?: string | null;
   avatarColor: string;
   timezone?: string;
@@ -95,6 +96,9 @@ export interface ProjectDTO {
   status: ProjectStatus;
   isPinned: boolean;
   isPrivate: boolean;
+  githubRepo?: string | null;
+  githubAutoComplete?: boolean;
+  githubPostToChannel?: boolean;
   startDate: string | null;
   dueDate: string | null;
   progress: number;
@@ -394,6 +398,7 @@ export interface IntegrationDTO {
   status: "CONNECTED" | "AVAILABLE" | "ERROR";
   config: Record<string, unknown>;
   lastSyncAt: string | null;
+  hasWebhookToken?: boolean;
 }
 
 export interface WebhookDTO {

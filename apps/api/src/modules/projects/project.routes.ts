@@ -151,6 +151,9 @@ projectRouter.get(
           status: p.status,
           isPinned: p.isPinned,
           isPrivate: p.isPrivate,
+          githubRepo: p.githubRepo,
+          githubAutoComplete: p.githubAutoComplete,
+          githubPostToChannel: p.githubPostToChannel,
           startDate: p.startDate?.toISOString() ?? null,
           dueDate: p.dueDate?.toISOString() ?? null,
           progress: taskCount ? Math.round((completedCount / taskCount) * 100) : 0,
@@ -186,6 +189,9 @@ projectRouter.post(
         status: data.status,
         isPinned: data.isPinned ?? false,
         isPrivate: data.isPrivate ?? false,
+        githubRepo: data.githubRepo?.trim() ? data.githubRepo.trim().toLowerCase() : null,
+        githubAutoComplete: data.githubAutoComplete ?? false,
+        githubPostToChannel: data.githubPostToChannel ?? true,
         folderId: data.folderId ?? null,
         teamId: data.teamId ?? null,
         leadId: data.leadId ?? req.user!.id,
@@ -277,6 +283,12 @@ projectRouter.patch(
       where: { id: existing.id },
       data: {
         ...req.body,
+        githubRepo:
+          req.body.githubRepo !== undefined
+            ? req.body.githubRepo?.trim()
+              ? req.body.githubRepo.trim().toLowerCase()
+              : null
+            : undefined,
         startDate:
           req.body.startDate !== undefined
             ? parseOptionalDate(req.body.startDate)

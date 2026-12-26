@@ -104,6 +104,7 @@ model User {
   emailVerifiedAt DateTime?
   jobTitle        String?
   bio             String?
+  githubUsername  String?
   avatarUrl       String?
   avatarColor     String    @default("#2563EB")
   timezone        String    @default("Asia/Kolkata")
@@ -304,10 +305,13 @@ model Project {
   key         String
   description String?
   color       String        @default("#2563EB")
-  status      ProjectStatus @default(ACTIVE)
-  isPinned    Boolean       @default(false)
-  isPrivate   Boolean       @default(false)
-  startDate   DateTime?
+  status              ProjectStatus @default(ACTIVE)
+  isPinned            Boolean       @default(false)
+  isPrivate           Boolean       @default(false)
+  githubRepo          String?
+  githubAutoComplete  Boolean       @default(false)
+  githubPostToChannel Boolean       @default(true)
+  startDate           DateTime?
   dueDate     DateTime?
   taskSeq     Int           @default(0)
   createdAt   DateTime      @default(now())

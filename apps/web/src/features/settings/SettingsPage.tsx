@@ -10,6 +10,7 @@ import {
   CheckmarkCircle02Icon,
   Copy01Icon,
   Delete01Icon,
+  GithubIcon,
   GlobeIcon,
   LaptopIcon,
   LockIcon,
@@ -140,6 +141,7 @@ export function SettingsPage() {
   // Profile state
   const [name, setName] = useState(user?.name ?? "");
   const [jobTitle, setJobTitle] = useState(user?.jobTitle ?? "");
+  const [githubUsername, setGithubUsername] = useState(user?.githubUsername ?? "");
   const [bio, setBio] = useState(user?.bio ?? "");
   const [timezone, setTimezone] = useState(
     user?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC"
@@ -162,6 +164,7 @@ export function SettingsPage() {
     if (!user) return;
     setName(user.name);
     setJobTitle(user.jobTitle ?? "");
+    setGithubUsername(user.githubUsername ?? "");
     setBio(user.bio ?? "");
     setTimezone(user.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC");
     setAvatarColor(user.avatarColor || "#111113");
@@ -189,6 +192,7 @@ export function SettingsPage() {
       api.patch("/auth/me", {
         name: name.trim(),
         jobTitle: jobTitle.trim() || null,
+        githubUsername: githubUsername.trim().replace(/^@/, "") || null,
         bio: bio.trim() || null,
         timezone,
         avatarColor,
@@ -435,6 +439,21 @@ export function SettingsPage() {
                   placeholder="e.g. Product Engineer"
                   maxLength={80}
                   className="h-9 rounded-[9px] text-[13px]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="settings-github" className="inline-flex items-center gap-1">
+                  <HIcon icon={GithubIcon} size={12} className="text-[#71717a]" />
+                  GitHub username
+                </Label>
+                <Input
+                  id="settings-github"
+                  value={githubUsername}
+                  onChange={(e) => setGithubUsername(e.target.value)}
+                  placeholder="e.g. nikhilgonugunta"
+                  maxLength={39}
+                  className="h-9 rounded-[9px] font-mono text-[12.5px]"
                 />
               </div>
 

@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   hasPermission,
   type Permission,
@@ -47,6 +48,7 @@ function fetchBootRefresh(): Promise<AuthResponse> {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const qc = useQueryClient();
   const [user, setUser] = useState<UserSummary | null>(null);
   const [workspaces, setWorkspaces] = useState<WorkspaceMembership[]>([]);
   const [activeWsId, setActiveWsIdState] = useState<string | null>(() =>
@@ -87,9 +89,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAccessToken(null);
     setUser(null);
     setWorkspaces([]);
+    setActiveWsIdState(null);
     setOnlineUserIds([]);
+    localStorage.removeItem(ACTIVE_WS_KEY);
+    qc.clear();
     disconnectSocket();
-  }, []);
+  }, [qc]);
 
   useEffect(() => {
     registerSessionExpiredHandler(clearAuth);

@@ -52,6 +52,7 @@ import {
   LockIcon,
   MoreHorizontalCircle01Icon,
   PencilEdit01Icon,
+  Plug01Icon,
   PlusSignIcon,
   SlidersHorizontalIcon,
   Target02Icon,
@@ -99,6 +100,7 @@ import { UserAvatar } from "@/components/shared";
 import { BoardTaskModal } from "@/components/tasks/BoardTaskModal";
 import { SpaceDocsView } from "@/components/tasks/SpaceDocsView";
 import { SpaceMilestonesView } from "@/components/tasks/SpaceMilestonesView";
+import { SpacePluginsView } from "@/components/tasks/SpacePluginsView";
 
 interface ActivityEntry {
   id: string;
@@ -109,7 +111,7 @@ interface ActivityEntry {
   createdAt: string;
 }
 
-type ViewMode = "board" | "list" | "calendar" | "timeline" | "docs" | "milestones";
+type ViewMode = "board" | "list" | "calendar" | "timeline" | "docs" | "milestones" | "plugins";
 
 const STATUS_GROUPS: {
   status: TaskStatus;
@@ -722,7 +724,9 @@ export function TasksWorkspace() {
   });
 
   const effectiveView: ViewMode =
-    !activeProject && (view === "docs" || view === "milestones") ? "board" : view;
+    !activeProject && (view === "docs" || view === "milestones" || view === "plugins")
+      ? "board"
+      : view;
 
   const onDragEnd = (e: DragEndEvent) => {
     const id = String(e.active.id);
@@ -969,6 +973,7 @@ export function TasksWorkspace() {
                 ? [
                     { id: "milestones" as ViewMode, label: "Milestones", icon: Target02Icon },
                     { id: "docs" as ViewMode, label: "Docs", icon: File01Icon },
+                    { id: "plugins" as ViewMode, label: "Plugins", icon: Plug01Icon },
                   ]
                 : []),
             ]
@@ -1168,6 +1173,8 @@ export function TasksWorkspace() {
         <SpaceDocsView projectId={activeProject.id} />
       ) : effectiveView === "milestones" && activeProject ? (
         <SpaceMilestonesView projectId={activeProject.id} />
+      ) : effectiveView === "plugins" && activeProject ? (
+        <SpacePluginsView project={activeProject} />
       ) : effectiveView === "list" ? (
         /* ---------- LIST VIEW (exact Oripio grouped collapsible cards + bulk actions) ---------- */
         <div className="space-y-4">
