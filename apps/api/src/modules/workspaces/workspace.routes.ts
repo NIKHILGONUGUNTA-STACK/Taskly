@@ -9,6 +9,7 @@ import {
   updateWorkspaceSchema,
 } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
+import { getAccessibleProjectIds } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
 import { slugify } from "../../core/jwt.js";
@@ -19,6 +20,7 @@ import {
   requireWorkspaceMember,
   validateBody,
 } from "../../middleware/index.js";
+import { evictUserFromChannel, evictUserFromWorkspace } from "../../realtime/socket.js";
 
 export const workspaceRouter = Router();
 
@@ -278,7 +280,39 @@ workspaceRouter.delete(
     if (target.role === "OWNER") {
       throw AppError.badRequest("Cannot remove workspace Owner");
     }
-    await prisma.workspaceMember.delete({ where: { id: target.id } });
+    const wsId = req.workspaceId!;
+    const [wsChannels, wsProjects, wsTeams] = await Promise.all([
+      prisma.channel.findMany({ where: { workspaceId: wsId }, select: { id: true } }),
+      prisma.project.findMany({ where: { workspaceId: wsId }, select: { id: true } }),
+      prisma.team.findMany({ where: { workspaceId: wsId }, select: { id: true } }),
+    ]);
+
+    await prisma.$transaction([
+      prisma.channelMember.deleteMany({
+        where: {
+          userId: target.userId,
+          channelId: { in: wsChannels.map((c) => c.id) },
+        },
+      }),
+      prisma.projectMember.deleteMany({
+        where: {
+          userId: target.userId,
+          projectId: { in: wsProjects.map((p) => p.id) },
+        },
+      }),
+      prisma.teamMember.deleteMany({
+        where: {
+          userId: target.userId,
+          teamId: { in: wsTeams.map((t) => t.id) },
+        },
+      }),
+      prisma.workspaceMember.delete({ where: { id: target.id } }),
+    ]);
+
+    evictUserFromWorkspace(wsId, target.userId);
+    for (const c of wsChannels) {
+      void evictUserFromChannel(c.id, target.userId);
+    }
     res.json({ ok: true });
   })
 );
@@ -393,10 +427,24 @@ workspaceRouter.get(
       typeof req.query.projectId === "string" && req.query.projectId.trim()
         ? req.query.projectId.trim()
         : null;
+    const accessibleProjectIds = await getAccessibleProjectIds(
+      req.workspaceId!,
+      req.user!.id,
+      req.workspaceRole
+    );
+    if (projectId && !accessibleProjectIds.includes(projectId)) {
+      throw AppError.forbidden("You do not have access to this private space");
+    }
     const items = await prisma.activityLog.findMany({
       where: projectId
         ? { workspaceId: req.workspaceId!, task: { projectId } }
-        : { workspaceId: req.workspaceId! },
+        : {
+            workspaceId: req.workspaceId!,
+            OR: [
+              { taskId: null },
+              { task: { projectId: { in: accessibleProjectIds } } },
+            ],
+          },
       include: {
         actor: { select: userSummarySelect },
         task: { select: { id: true, code: true, title: true } },

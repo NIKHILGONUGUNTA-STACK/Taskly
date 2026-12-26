@@ -12,6 +12,7 @@ import {
   updateProjectSchema,
 } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
+import { assertProjectAccess } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
 import { parseOptionalDate, slugify } from "../../core/jwt.js";
@@ -23,6 +24,7 @@ import {
   requireWorkspaceMember,
   validateBody,
 } from "../../middleware/index.js";
+import { evictUserFromChannel } from "../../realtime/socket.js";
 
 export const projectRouter = Router();
 projectRouter.use(authenticate);
@@ -265,10 +267,12 @@ projectRouter.patch(
   requirePermission("projects:manage"),
   validateBody(updateProjectSchema),
   asyncHandler(async (req, res) => {
-    const existing = await prisma.project.findFirst({
-      where: { id: req.params.pid, workspaceId: req.workspaceId! },
-    });
-    if (!existing) throw AppError.notFound("Project not found");
+    const existing = await assertProjectAccess(
+      req.workspaceId!,
+      req.params.pid,
+      req.user!.id,
+      req.workspaceRole
+    );
     const updated = await prisma.project.update({
       where: { id: existing.id },
       data: {
@@ -283,6 +287,12 @@ projectRouter.patch(
             : undefined,
       },
     });
+    if (req.body.isPrivate !== undefined && req.body.isPrivate !== existing.isPrivate) {
+      await prisma.channel.updateMany({
+        where: { projectId: existing.id, workspaceId: req.workspaceId! },
+        data: { isPrivate: Boolean(req.body.isPrivate) },
+      });
+    }
     if (req.body.status === "ARCHIVED" && existing.status !== "ARCHIVED") {
       await prisma.activityLog.create({
         data: {
@@ -311,10 +321,12 @@ projectRouter.delete(
   requireWorkspaceMember,
   requirePermission("projects:manage"),
   asyncHandler(async (req, res) => {
-    const existing = await prisma.project.findFirst({
-      where: { id: req.params.pid, workspaceId: req.workspaceId! },
-    });
-    if (!existing) throw AppError.notFound("Project not found");
+    const existing = await assertProjectAccess(
+      req.workspaceId!,
+      req.params.pid,
+      req.user!.id,
+      req.workspaceRole
+    );
     await prisma.project.delete({ where: { id: existing.id } });
     await prisma.activityLog.create({
       data: {
@@ -352,10 +364,12 @@ projectRouter.get(
   "/:wid/projects/:pid/members",
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
-    const project = await prisma.project.findFirst({
-      where: { id: req.params.pid, workspaceId: req.workspaceId! },
-    });
-    if (!project) throw AppError.notFound("Space not found");
+    const project = await assertProjectAccess(
+      req.workspaceId!,
+      req.params.pid,
+      req.user!.id,
+      req.workspaceRole
+    );
 
     const rows = await prisma.projectMember.findMany({
       where: { projectId: project.id },
@@ -382,10 +396,12 @@ projectRouter.post(
   requirePermission("projects:manage"),
   validateBody(addProjectMemberSchema),
   asyncHandler(async (req, res) => {
-    const project = await prisma.project.findFirst({
-      where: { id: req.params.pid, workspaceId: req.workspaceId! },
-    });
-    if (!project) throw AppError.notFound("Space not found");
+    const project = await assertProjectAccess(
+      req.workspaceId!,
+      req.params.pid,
+      req.user!.id,
+      req.workspaceRole
+    );
 
     const wsMember = await prisma.workspaceMember.findUnique({
       where: { workspaceId_userId: { workspaceId: req.workspaceId!, userId: req.body.userId } },
@@ -425,14 +441,29 @@ projectRouter.delete(
   requireWorkspaceMember,
   requirePermission("projects:manage"),
   asyncHandler(async (req, res) => {
-    const project = await prisma.project.findFirst({
-      where: { id: req.params.pid, workspaceId: req.workspaceId! },
-    });
-    if (!project) throw AppError.notFound("Space not found");
+    const project = await assertProjectAccess(
+      req.workspaceId!,
+      req.params.pid,
+      req.user!.id,
+      req.workspaceRole
+    );
 
     await prisma.projectMember.deleteMany({
       where: { projectId: project.id, userId: req.params.uid },
     });
+
+    const linkedChannels = await prisma.channel.findMany({
+      where: { projectId: project.id, workspaceId: req.workspaceId! },
+      select: { id: true, isPrivate: true },
+    });
+    for (const ch of linkedChannels) {
+      if (project.isPrivate || ch.isPrivate) {
+        await prisma.channelMember.deleteMany({
+          where: { channelId: ch.id, userId: req.params.uid },
+        });
+        void evictUserFromChannel(ch.id, req.params.uid);
+      }
+    }
     res.json({ ok: true });
   })
 );
@@ -443,17 +474,7 @@ async function ensureSpaceAccess(
   userId: string,
   role: string
 ) {
-  const project = await prisma.project.findFirst({
-    where: { id: projectId, workspaceId },
-  });
-  if (!project) throw AppError.notFound("Space not found");
-  if (project.isPrivate && role !== "OWNER" && role !== "ADMIN" && project.leadId !== userId) {
-    const member = await prisma.projectMember.findUnique({
-      where: { projectId_userId: { projectId, userId } },
-    });
-    if (!member) throw AppError.forbidden("You do not have access to this private space");
-  }
-  return project;
+  return assertProjectAccess(workspaceId, projectId, userId, role);
 }
 
 // ---- Space Docs & Notes ----

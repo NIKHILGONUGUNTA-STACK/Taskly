@@ -9,6 +9,7 @@ import {
   updateMessageSchema,
 } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
+import { assertChannelAccess, assertProjectAccess } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
 import { slugify } from "../../core/jwt.js";
@@ -162,10 +163,12 @@ chatRouter.patch(
   requirePermission("chat:send"),
   validateBody(updateChannelSchema),
   asyncHandler(async (req, res) => {
-    const channel = await prisma.channel.findFirst({
-      where: { id: req.params.cid, workspaceId: req.workspaceId! },
-    });
-    if (!channel) throw AppError.notFound("Channel not found");
+    const channel = await assertChannelAccess(
+      req.workspaceId!,
+      req.params.cid,
+      req.user!.id,
+      req.workspaceRole
+    );
     if (channel.type === "DM") {
       throw AppError.badRequest("Direct message channels cannot be renamed");
     }
@@ -207,10 +210,12 @@ chatRouter.delete(
   requireWorkspaceMember,
   requirePermission("projects:manage"),
   asyncHandler(async (req, res) => {
-    const channel = await prisma.channel.findFirst({
-      where: { id: req.params.cid, workspaceId: req.workspaceId! },
-    });
-    if (!channel) throw AppError.notFound("Channel not found");
+    const channel = await assertChannelAccess(
+      req.workspaceId!,
+      req.params.cid,
+      req.user!.id,
+      req.workspaceRole
+    );
     if (channel.type === "DM") {
       throw AppError.badRequest("Direct message channels cannot be deleted");
     }
@@ -223,17 +228,12 @@ chatRouter.get(
   "/:wid/channels/:cid/messages",
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
-    const channel = await prisma.channel.findFirst({
-      where: { id: req.params.cid, workspaceId: req.workspaceId! },
-    });
-    if (!channel) throw AppError.notFound("Channel not found");
-    const isAdminOrOwner = req.workspaceRole === "OWNER" || req.workspaceRole === "ADMIN";
-    if (channel.type === "DM" || (channel.isPrivate && !isAdminOrOwner)) {
-      const chMember = await prisma.channelMember.findUnique({
-        where: { channelId_userId: { channelId: channel.id, userId: req.user!.id } },
-      });
-      if (!chMember) throw AppError.forbidden("You do not have access to this channel");
-    }
+    const channel = await assertChannelAccess(
+      req.workspaceId!,
+      req.params.cid,
+      req.user!.id,
+      req.workspaceRole
+    );
 
     const messages = await prisma.message.findMany({
       where: { channelId: channel.id },
@@ -270,17 +270,12 @@ chatRouter.post(
   requirePermission("chat:send"),
   validateBody(createMessageSchema),
   asyncHandler(async (req, res) => {
-    const channel = await prisma.channel.findFirst({
-      where: { id: req.params.cid, workspaceId: req.workspaceId! },
-    });
-    if (!channel) throw AppError.notFound("Channel not found");
-    const isAdminOrOwner = req.workspaceRole === "OWNER" || req.workspaceRole === "ADMIN";
-    if (channel.type === "DM" || (channel.isPrivate && !isAdminOrOwner)) {
-      const chMember = await prisma.channelMember.findUnique({
-        where: { channelId_userId: { channelId: channel.id, userId: req.user!.id } },
-      });
-      if (!chMember) throw AppError.forbidden("You do not have access to this channel");
-    }
+    const channel = await assertChannelAccess(
+      req.workspaceId!,
+      req.params.cid,
+      req.user!.id,
+      req.workspaceRole
+    );
 
     const msg = await prisma.message.create({
       data: {
@@ -333,6 +328,7 @@ chatRouter.patch(
       where: { id: req.params.mid, channel: { workspaceId: req.workspaceId! } },
     });
     if (!msg) throw AppError.notFound("Message not found");
+    await assertChannelAccess(req.workspaceId!, msg.channelId, req.user!.id, req.workspaceRole);
     if (msg.authorId !== req.user!.id) {
       throw AppError.forbidden("You can only edit your own messages");
     }
@@ -371,6 +367,7 @@ chatRouter.delete(
       where: { id: req.params.mid, channel: { workspaceId: req.workspaceId! } },
     });
     if (!msg) throw AppError.notFound("Message not found");
+    await assertChannelAccess(req.workspaceId!, msg.channelId, req.user!.id, req.workspaceRole);
     const canDeleteAny = hasPermission(req.workspaceRole!, "tasks:delete_any");
     if (msg.authorId !== req.user!.id && !canDeleteAny) {
       throw AppError.forbidden("You can only delete your own messages");
@@ -394,6 +391,7 @@ chatRouter.post(
       where: { id: req.params.mid, channel: { workspaceId: req.workspaceId! } },
     });
     if (!msg) throw AppError.notFound("Message not found");
+    await assertChannelAccess(req.workspaceId!, msg.channelId, req.user!.id, req.workspaceRole);
 
     const reactions = { ...((msg.reactions as Record<string, string[]>) ?? {}) };
     const emoji = req.body.emoji;
@@ -413,10 +411,12 @@ chatRouter.post(
   "/:wid/channels/:cid/read",
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
-    const channel = await prisma.channel.findFirst({
-      where: { id: req.params.cid, workspaceId: req.workspaceId! },
-    });
-    if (!channel) throw AppError.notFound("Channel not found");
+    const channel = await assertChannelAccess(
+      req.workspaceId!,
+      req.params.cid,
+      req.user!.id,
+      req.workspaceRole
+    );
     await prisma.channelMember.upsert({
       where: { channelId_userId: { channelId: channel.id, userId: req.user!.id } },
       update: { lastReadAt: new Date() },
@@ -437,6 +437,8 @@ chatRouter.post(
       include: { channel: true },
     });
     if (!msg) throw AppError.notFound("Message not found");
+    await assertChannelAccess(req.workspaceId!, msg.channelId, req.user!.id, req.workspaceRole);
+    await assertProjectAccess(req.workspaceId!, req.body.projectId, req.user!.id, req.workspaceRole);
 
     const project = await prisma.$transaction(async (tx) => {
       const p = await tx.project.findFirst({

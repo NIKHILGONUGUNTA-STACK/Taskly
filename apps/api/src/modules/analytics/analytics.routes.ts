@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { TASK_PRIORITIES, TASK_STATUSES } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
+import { getAccessibleProjectIds } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import {
   isTaskOverdue,
@@ -18,6 +19,11 @@ analyticsRouter.get(
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
     const wid = req.workspaceId!;
+    const accessibleProjectIds = await getAccessibleProjectIds(
+      wid,
+      req.user!.id,
+      req.workspaceRole
+    );
     const todayStr = new Date().toISOString().slice(0, 10);
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
@@ -27,12 +33,12 @@ analyticsRouter.get(
     const [tasks, projects, membersCount, meetings, updatesToday, recentUpdates, unreadInbox] =
       await Promise.all([
         prisma.task.findMany({
-          where: { workspaceId: wid },
+          where: { workspaceId: wid, projectId: { in: accessibleProjectIds } },
           include: taskInclude,
           orderBy: { updatedAt: "desc" },
         }),
         prisma.project.findMany({
-          where: { workspaceId: wid },
+          where: { workspaceId: wid, id: { in: accessibleProjectIds } },
           include: {
             lead: { select: userSummarySelect },
             team: { select: { id: true, name: true, color: true } },
@@ -45,7 +51,11 @@ analyticsRouter.get(
         }),
         prisma.workspaceMember.count({ where: { workspaceId: wid } }),
         prisma.meeting.findMany({
-          where: { workspaceId: wid, startTime: { gte: startOfToday } },
+          where: {
+            workspaceId: wid,
+            startTime: { gte: startOfToday },
+            OR: [{ projectId: null }, { projectId: { in: accessibleProjectIds } }],
+          },
           include: {
             project: { select: { id: true, name: true, key: true, color: true } },
             team: { select: { id: true, name: true, color: true } },
@@ -243,14 +253,21 @@ analyticsRouter.get(
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
     const wid = req.workspaceId!;
+    const accessibleProjectIds = await getAccessibleProjectIds(
+      wid,
+      req.user!.id,
+      req.workspaceRole
+    );
     const [tasks, members, projects, updates] = await Promise.all([
-      prisma.task.findMany({ where: { workspaceId: wid } }),
+      prisma.task.findMany({
+        where: { workspaceId: wid, projectId: { in: accessibleProjectIds } },
+      }),
       prisma.workspaceMember.findMany({
         where: { workspaceId: wid },
         include: { user: { select: userSummarySelect } },
       }),
       prisma.project.findMany({
-        where: { workspaceId: wid },
+        where: { workspaceId: wid, id: { in: accessibleProjectIds } },
         include: {
           lead: { select: { name: true } },
           tasks: { select: { status: true, dueDate: true } },

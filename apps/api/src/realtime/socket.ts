@@ -27,6 +27,36 @@ export function emitToChannel(channelId: string, event: string, payload: unknown
   ioInstance?.to(`channel:${channelId}`).emit(event, payload);
 }
 
+/**
+ * Remove a user's live sockets from a workspace room and update online presence.
+ * Also strips them from any private channels belonging to that workspace.
+ */
+export function evictUserFromWorkspace(workspaceId: string, userId: string) {
+  const userMap = workspaceOnline.get(workspaceId);
+  const sockets = userMap?.get(userId);
+  if (sockets && ioInstance) {
+    for (const socketId of sockets) {
+      ioInstance.sockets.sockets.get(socketId)?.leave(`workspace:${workspaceId}`);
+    }
+    userMap!.delete(userId);
+    ioInstance.to(`workspace:${workspaceId}`).emit("presence:update", {
+      workspaceId,
+      onlineUserIds: Array.from(userMap!.keys()),
+    });
+  }
+}
+
+/**
+ * Remove a user's live sockets from a specific channel room.
+ */
+export async function evictUserFromChannel(channelId: string, userId: string) {
+  if (!ioInstance) return;
+  const sockets = await ioInstance.in(`user:${userId}`).fetchSockets();
+  for (const s of sockets) {
+    s.leave(`channel:${channelId}`);
+  }
+}
+
 export function initRealtime(server: http.Server): SocketServer {
   const io = new SocketServer(server, {
     cors: {
@@ -113,6 +143,7 @@ export function initRealtime(server: http.Server): SocketServer {
 
     socket.on("chat:typing", (data: { channelId: string; isTyping: boolean }) => {
       if (!data?.channelId) return;
+      if (!socket.rooms.has(`channel:${data.channelId}`)) return;
       socket.to(`channel:${data.channelId}`).emit("chat:typing", {
         channelId: data.channelId,
         userId,
@@ -122,8 +153,18 @@ export function initRealtime(server: http.Server): SocketServer {
     });
 
     // ---- Meeting Room & WebRTC Signaling ----
-    socket.on("meeting:join", (roomCode: string) => {
+    socket.on("meeting:join", async (roomCode: string) => {
       if (!roomCode) return;
+      const meeting = await prisma.meeting.findUnique({
+        where: { roomCode },
+        select: { workspaceId: true },
+      });
+      if (!meeting) return;
+      const member = await prisma.workspaceMember.findUnique({
+        where: { workspaceId_userId: { workspaceId: meeting.workspaceId, userId } },
+      });
+      if (!member) return;
+
       const roomKey = `meeting:${roomCode}`;
       socket.join(roomKey);
       if (!meetingRooms.has(roomCode)) {
@@ -149,6 +190,8 @@ export function initRealtime(server: http.Server): SocketServer {
     });
 
     socket.on("webrtc:offer", (data: { toSocketId: string; sdp: unknown; roomCode: string }) => {
+      if (!data?.roomCode || !socket.rooms.has(`meeting:${data.roomCode}`)) return;
+      if (!meetingRooms.get(data.roomCode)?.has(data.toSocketId)) return;
       io.to(data.toSocketId).emit("webrtc:offer", {
         fromSocketId: socket.id,
         fromUser: user,
@@ -158,6 +201,8 @@ export function initRealtime(server: http.Server): SocketServer {
     });
 
     socket.on("webrtc:answer", (data: { toSocketId: string; sdp: unknown; roomCode: string }) => {
+      if (!data?.roomCode || !socket.rooms.has(`meeting:${data.roomCode}`)) return;
+      if (!meetingRooms.get(data.roomCode)?.has(data.toSocketId)) return;
       io.to(data.toSocketId).emit("webrtc:answer", {
         fromSocketId: socket.id,
         sdp: data.sdp,
@@ -166,6 +211,8 @@ export function initRealtime(server: http.Server): SocketServer {
     });
 
     socket.on("webrtc:ice", (data: { toSocketId: string; candidate: unknown; roomCode: string }) => {
+      if (!data?.roomCode || !socket.rooms.has(`meeting:${data.roomCode}`)) return;
+      if (!meetingRooms.get(data.roomCode)?.has(data.toSocketId)) return;
       io.to(data.toSocketId).emit("webrtc:ice", {
         fromSocketId: socket.id,
         candidate: data.candidate,
@@ -174,6 +221,7 @@ export function initRealtime(server: http.Server): SocketServer {
     });
 
     socket.on("meeting:notes:update", (data: { roomCode: string; notes: string }) => {
+      if (!data?.roomCode || !socket.rooms.has(`meeting:${data.roomCode}`)) return;
       socket.to(`meeting:${data.roomCode}`).emit("meeting:notes:update", {
         roomCode: data.roomCode,
         notes: data.notes,

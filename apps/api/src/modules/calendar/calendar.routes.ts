@@ -1,6 +1,7 @@
 import { Router } from "express";
 import type { CalendarEventDTO } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
+import { getAccessibleProjectIds } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { authenticate, requireWorkspaceMember } from "../../middleware/index.js";
 
@@ -11,17 +12,33 @@ calendarRouter.get(
   "/:wid/calendar",
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
+    const accessibleProjectIds = await getAccessibleProjectIds(
+      req.workspaceId!,
+      req.user!.id,
+      req.workspaceRole
+    );
     const [tasks, meetings, projects] = await Promise.all([
       prisma.task.findMany({
-        where: { workspaceId: req.workspaceId!, dueDate: { not: null } },
+        where: {
+          workspaceId: req.workspaceId!,
+          projectId: { in: accessibleProjectIds },
+          dueDate: { not: null },
+        },
         include: { project: { select: { name: true, color: true, key: true } } },
       }),
       prisma.meeting.findMany({
-        where: { workspaceId: req.workspaceId! },
+        where: {
+          workspaceId: req.workspaceId!,
+          OR: [{ projectId: null }, { projectId: { in: accessibleProjectIds } }],
+        },
         include: { project: { select: { color: true } } },
       }),
       prisma.project.findMany({
-        where: { workspaceId: req.workspaceId!, dueDate: { not: null } },
+        where: {
+          workspaceId: req.workspaceId!,
+          id: { in: accessibleProjectIds },
+          dueDate: { not: null },
+        },
       }),
     ]);
 
