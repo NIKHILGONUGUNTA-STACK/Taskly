@@ -9,6 +9,7 @@ import {
   Building02Icon,
   CheckmarkCircle02Icon,
   Copy01Icon,
+  Delete01Icon,
   GlobeIcon,
   LaptopIcon,
   LockIcon,
@@ -24,6 +25,14 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import {
   Select,
@@ -145,6 +154,9 @@ export function SettingsPage() {
   // Workspace state
   const [wsName, setWsName] = useState(activeWorkspace?.name ?? "");
   const [wsDesc, setWsDesc] = useState(activeWorkspace?.description ?? "");
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirmName, setDeleteConfirmName] = useState("");
 
   useEffect(() => {
     if (!user) return;
@@ -240,6 +252,45 @@ export function SettingsPage() {
     onSuccess: async () => {
       toast.success("Workspace updated");
       await refreshSession();
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const leaveWorkspaceMutation = useMutation({
+    mutationFn: () =>
+      api.post<{ ok: boolean; unassignedTaskCount?: number }>(
+        `/workspaces/${activeWorkspace!.workspaceId}/leave`
+      ),
+    onSuccess: async (res) => {
+      const nextWs = workspaces.find(
+        (w) => w.workspaceId !== activeWorkspace?.workspaceId
+      );
+      setLeaveOpen(false);
+      if (nextWs) setActiveWorkspaceId(nextWs.workspaceId);
+      await refreshSession();
+      const n = res?.unassignedTaskCount ?? 0;
+      toast.success(
+        n > 0
+          ? `Left workspace · ${n} open ${n === 1 ? "task" : "tasks"} unassigned`
+          : "Left workspace"
+      );
+      navigate("/app");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const deleteWorkspaceMutation = useMutation({
+    mutationFn: () => api.delete(`/workspaces/${activeWorkspace!.workspaceId}`),
+    onSuccess: async () => {
+      const nextWs = workspaces.find(
+        (w) => w.workspaceId !== activeWorkspace?.workspaceId
+      );
+      setDeleteOpen(false);
+      setDeleteConfirmName("");
+      if (nextWs) setActiveWorkspaceId(nextWs.workspaceId);
+      await refreshSession();
+      toast.success("Workspace deleted");
+      navigate("/app");
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -813,8 +864,133 @@ export function SettingsPage() {
             </div>
             <HIcon icon={ArrowRight01Icon} size={16} className="shrink-0 text-[#71717a]" />
           </button>
+
+          {/* Danger Zone */}
+          <div className="rounded-[14px] border border-rose-200/80 bg-white p-5 dark:border-rose-900/40 dark:bg-[#141418]">
+            <h2 className="text-[14px] font-semibold text-rose-700 dark:text-rose-400">
+              Danger zone
+            </h2>
+            {activeWorkspace?.role === "OWNER" ? (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-[13px] font-medium text-[#0f172a] dark:text-white">
+                    Delete workspace
+                  </p>
+                  <p className="mt-0.5 text-[12px] text-[#71717a] dark:text-[#a1a1aa]">
+                    {workspaces.length <= 1
+                      ? "You cannot delete your only workspace. Create another one first."
+                      : "Permanently remove this workspace, all spaces, tasks, channels, and updates."}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={workspaces.length <= 1}
+                  onClick={() => {
+                    setDeleteConfirmName("");
+                    setDeleteOpen(true);
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-rose-300 bg-white px-3 text-[12px] font-medium text-rose-700 transition hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-rose-900/60 dark:bg-[#1a1a1f] dark:text-rose-300 dark:hover:bg-rose-950/40"
+                >
+                  <HIcon icon={Delete01Icon} size={13} />
+                  Delete workspace
+                </button>
+              </div>
+            ) : (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-[13px] font-medium text-[#0f172a] dark:text-white">
+                    Leave workspace
+                  </p>
+                  <p className="mt-0.5 text-[12px] text-[#71717a] dark:text-[#a1a1aa]">
+                    Lose access to all spaces and channels here. Open tasks assigned to you will be unassigned.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLeaveOpen(true)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-rose-300 bg-white px-3 text-[12px] font-medium text-rose-700 transition hover:bg-rose-50 dark:border-rose-900/60 dark:bg-[#1a1a1f] dark:text-rose-300 dark:hover:bg-rose-950/40"
+                >
+                  <HIcon icon={Logout01Icon} size={13} />
+                  Leave workspace
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
+
+      {/* Leave workspace confirmation */}
+      <Dialog open={leaveOpen} onOpenChange={setLeaveOpen}>
+        <DialogContent className="max-w-md rounded-[16px] border-[#e5e7eb] shadow-none dark:border-[#27272c] dark:bg-[#111114]">
+          <DialogHeader>
+            <DialogTitle className="text-[16px]">Leave {activeWorkspace?.name}</DialogTitle>
+            <DialogDescription className="text-[12.5px]">
+              You will lose access to this workspace&apos;s spaces, tasks, and channels. Open tasks assigned to you will be unassigned.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setLeaveOpen(false)}
+              className="h-9 rounded-[9px] border border-[#e5e7eb] bg-white px-4 text-[12.5px] font-medium text-[#374151] transition hover:bg-[#f2f3f5] dark:border-[#27272c] dark:bg-[#1a1a1f] dark:text-[#d4d4d8]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={leaveWorkspaceMutation.isPending}
+              onClick={() => leaveWorkspaceMutation.mutate()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-rose-600 px-4 text-[12.5px] font-medium text-white transition hover:bg-rose-700 disabled:opacity-50"
+            >
+              <HIcon icon={Logout01Icon} size={13} />
+              {leaveWorkspaceMutation.isPending ? "Leaving..." : "Leave workspace"}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete workspace confirmation */}
+      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <DialogContent className="max-w-md rounded-[16px] border-[#e5e7eb] shadow-none dark:border-[#27272c] dark:bg-[#111114]">
+          <DialogHeader>
+            <DialogTitle className="text-[16px]">Delete workspace</DialogTitle>
+            <DialogDescription className="text-[12.5px]">
+              Type{" "}
+              <span className="font-semibold text-[#0f172a] dark:text-white">
+                {activeWorkspace?.name}
+              </span>{" "}
+              to permanently delete this workspace and all its data.
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            value={deleteConfirmName}
+            onChange={(e) => setDeleteConfirmName(e.target.value)}
+            placeholder={activeWorkspace?.name}
+            className="h-9 rounded-[9px] text-[13px]"
+          />
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setDeleteOpen(false)}
+              className="h-9 rounded-[9px] border border-[#e5e7eb] bg-white px-4 text-[12.5px] font-medium text-[#374151] transition hover:bg-[#f2f3f5] dark:border-[#27272c] dark:bg-[#1a1a1f] dark:text-[#d4d4d8]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={
+                deleteConfirmName !== activeWorkspace?.name ||
+                deleteWorkspaceMutation.isPending
+              }
+              onClick={() => deleteWorkspaceMutation.mutate()}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-rose-600 px-4 text-[12.5px] font-medium text-white transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <HIcon icon={Delete01Icon} size={13} />
+              {deleteWorkspaceMutation.isPending ? "Deleting..." : "Delete permanently"}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

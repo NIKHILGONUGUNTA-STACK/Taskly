@@ -9,6 +9,7 @@ import {
   ResetPasswordPage,
   VerifyEmailPage,
 } from "@/features/auth/AuthPages";
+import { JoinInvitePage } from "@/features/auth/JoinInvitePage";
 import { DashboardPage } from "@/features/dashboard/DashboardPage";
 import { InboxPage } from "@/features/inbox/InboxPage";
 import { ProjectsPage } from "@/features/projects/ProjectsPage";
@@ -32,13 +33,23 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     );
   }
   if (!user) return <Navigate to="/login" replace />;
+  const pendingInvite = sessionStorage.getItem("taskly_pending_invite");
+  if (pendingInvite) {
+    return <Navigate to={`/join/${encodeURIComponent(pendingInvite)}`} replace />;
+  }
   return <>{children}</>;
 }
 
 function GuestRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) return null;
-  if (user) return <Navigate to="/app" replace />;
+  if (user) {
+    const pendingInvite = sessionStorage.getItem("taskly_pending_invite");
+    if (pendingInvite) {
+      return <Navigate to={`/join/${encodeURIComponent(pendingInvite)}`} replace />;
+    }
+    return <Navigate to="/app" replace />;
+  }
   return <>{children}</>;
 }
 
@@ -64,6 +75,7 @@ export function App() {
       />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
+      <Route path="/join/:code" element={<JoinInvitePage />} />
       <Route
         path="/app"
         element={

@@ -7,11 +7,13 @@ import {
   Cancel01Icon,
   CheckmarkCircle02Icon,
   Copy01Icon,
+  CopyLinkIcon,
   Delete01Icon,
   Link01Icon,
   Mail01Icon,
   PlusSignIcon,
   Search01Icon,
+  Shield01Icon,
   UserAdd01Icon,
   UserGroupIcon,
   UserRemove01Icon,
@@ -337,6 +339,7 @@ export function TeamsPage() {
   const [tab, setTab] = useState<TeamTab>("members");
   const [memberQuery, setMemberQuery] = useState("");
   const [removeTarget, setRemoveTarget] = useState<WorkspaceMemberDTO | null>(null);
+  const [transferTarget, setTransferTarget] = useState<WorkspaceMemberDTO | null>(null);
 
   // New sub-team dialog
   const [teamModalOpen, setTeamModalOpen] = useState(false);
@@ -394,13 +397,44 @@ export function TeamsPage() {
   });
 
   const removeMemberMutation = useMutation({
-    mutationFn: (mid: string) => api.delete(`/workspaces/${wid}/members/${mid}`),
-    onSuccess: () => {
-      toast.success("Member removed from workspace");
+    mutationFn: (mid: string) =>
+      api.delete<{ ok: boolean; unassignedTaskCount?: number }>(
+        `/workspaces/${wid}/members/${mid}`
+      ),
+    onSuccess: (res) => {
+      const n = res?.unassignedTaskCount ?? 0;
+      toast.success(
+        n > 0
+          ? `Member removed · ${n} open ${n === 1 ? "task" : "tasks"} unassigned`
+          : "Member removed from workspace"
+      );
       setRemoveTarget(null);
       qc.invalidateQueries({ queryKey: ["members", wid] });
       qc.invalidateQueries({ queryKey: ["teams", wid] });
+      qc.invalidateQueries({ queryKey: ["tasks", wid] });
       void refreshSession();
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const transferOwnerMutation = useMutation({
+    mutationFn: (userId: string) =>
+      api.post(`/workspaces/${wid}/transfer-ownership`, { userId }),
+    onSuccess: async () => {
+      toast.success(`Transferred ownership to ${transferTarget?.user.name ?? "member"}`);
+      setTransferTarget(null);
+      qc.invalidateQueries({ queryKey: ["members", wid] });
+      await refreshSession();
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const revokeInviteMutation = useMutation({
+    mutationFn: (inviteId: string) =>
+      api.delete(`/workspaces/${wid}/invites/${inviteId}`),
+    onSuccess: () => {
+      toast.success("Invite revoked");
+      qc.invalidateQueries({ queryKey: ["invites", wid] });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -468,6 +502,16 @@ export function TeamsPage() {
       toast.success("Invite code copied");
     } catch {
       toast.error("Could not copy to clipboard");
+    }
+  };
+
+  const copyLink = async (code: string) => {
+    try {
+      const url = `${window.location.origin}/join/${encodeURIComponent(code)}`;
+      await navigator.clipboard.writeText(url);
+      toast.success("Invite link copied");
+    } catch {
+      toast.error("Could not copy invite link");
     }
   };
 
@@ -717,21 +761,33 @@ export function TeamsPage() {
                         </td>
                         {canManageMembers && (
                           <td className="px-4 py-3 text-right">
-                            <button
-                              type="button"
-                              disabled={!canRemove}
-                              onClick={() => setRemoveTarget(m)}
-                              title={
-                                m.role === "OWNER"
-                                  ? "Owner cannot be removed"
-                                  : isSelf
-                                  ? "You cannot remove yourself"
-                                  : "Remove member"
-                              }
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-[7px] border border-transparent text-[#71717a] transition hover:border-[#e5e7eb] hover:bg-[#f2f3f5] hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-30 dark:hover:border-[#27272c] dark:hover:bg-[#1f1f26]"
-                            >
-                              <HIcon icon={UserRemove01Icon} size={14} />
-                            </button>
+                            <div className="inline-flex items-center justify-end gap-1">
+                              {myRole === "OWNER" && !isSelf && (
+                                <button
+                                  type="button"
+                                  onClick={() => setTransferTarget(m)}
+                                  title="Transfer ownership"
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-[7px] border border-transparent text-[#71717a] transition hover:border-[#e5e7eb] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:border-[#27272c] dark:hover:bg-[#1f1f26] dark:hover:text-white"
+                                >
+                                  <HIcon icon={Shield01Icon} size={14} />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={!canRemove}
+                                onClick={() => setRemoveTarget(m)}
+                                title={
+                                  m.role === "OWNER"
+                                    ? "Owner cannot be removed"
+                                    : isSelf
+                                    ? "You cannot remove yourself"
+                                    : "Remove member"
+                                }
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-[7px] border border-transparent text-[#71717a] transition hover:border-[#e5e7eb] hover:bg-[#f2f3f5] hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-30 dark:hover:border-[#27272c] dark:hover:bg-[#1f1f26]"
+                              >
+                                <HIcon icon={UserRemove01Icon} size={14} />
+                              </button>
+                            </div>
                           </td>
                         )}
                       </tr>
@@ -981,19 +1037,29 @@ export function TeamsPage() {
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 dark:border-emerald-900/50 dark:bg-emerald-950/30">
                 <div className="flex items-center gap-2 text-[12.5px] text-emerald-800 dark:text-emerald-200">
                   <HIcon icon={CheckmarkCircle02Icon} size={15} />
-                  <span>New invite code ready:</span>
+                  <span>New invite ready:</span>
                   <code className="rounded bg-white px-2 py-0.5 font-mono text-[13px] font-semibold tracking-wide text-[#0f172a] dark:bg-[#111114] dark:text-white">
                     {lastCreatedCode}
                   </code>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => copyCode(lastCreatedCode)}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-emerald-300 bg-white px-2.5 text-[12px] font-medium text-emerald-800 transition hover:bg-emerald-50 dark:border-emerald-800 dark:bg-[#111114] dark:text-emerald-200"
-                >
-                  <HIcon icon={Copy01Icon} size={12} />
-                  Copy code
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => copyLink(lastCreatedCode)}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-emerald-300 bg-white px-2.5 text-[12px] font-medium text-emerald-800 transition hover:bg-emerald-50 dark:border-emerald-800 dark:bg-[#111114] dark:text-emerald-200"
+                  >
+                    <HIcon icon={CopyLinkIcon} size={12} />
+                    Copy link
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => copyCode(lastCreatedCode)}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-emerald-300 bg-white px-2.5 text-[12px] font-medium text-emerald-800 transition hover:bg-emerald-50 dark:border-emerald-800 dark:bg-[#111114] dark:text-emerald-200"
+                  >
+                    <HIcon icon={Copy01Icon} size={12} />
+                    Copy code
+                  </button>
+                </div>
               </div>
             )}
           </form>
@@ -1043,14 +1109,34 @@ export function TeamsPage() {
                           <span>Expires {fmtDate(inv.expiresAt)}</span>
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => copyCode(inv.code)}
-                        className="inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-[#e5e7eb] bg-white px-2.5 text-[12px] font-medium text-[#374151] transition hover:bg-[#f2f3f5] dark:border-[#27272c] dark:bg-[#1a1a1f] dark:text-[#d4d4d8] dark:hover:bg-[#232329]"
-                      >
-                        <HIcon icon={Copy01Icon} size={12} />
-                        Copy
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => copyLink(inv.code)}
+                          className="inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-[#e5e7eb] bg-white px-2.5 text-[12px] font-medium text-[#374151] transition hover:bg-[#f2f3f5] dark:border-[#27272c] dark:bg-[#1a1a1f] dark:text-[#d4d4d8] dark:hover:bg-[#232329]"
+                        >
+                          <HIcon icon={CopyLinkIcon} size={12} />
+                          Copy link
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => copyCode(inv.code)}
+                          className="inline-flex h-7 items-center gap-1.5 rounded-[7px] border border-[#e5e7eb] bg-white px-2.5 text-[12px] font-medium text-[#374151] transition hover:bg-[#f2f3f5] dark:border-[#27272c] dark:bg-[#1a1a1f] dark:text-[#d4d4d8] dark:hover:bg-[#232329]"
+                        >
+                          <HIcon icon={Copy01Icon} size={12} />
+                          Code
+                        </button>
+                        <button
+                          type="button"
+                          disabled={revokeInviteMutation.isPending}
+                          onClick={() => revokeInviteMutation.mutate(inv.id)}
+                          title="Revoke invite"
+                          className="inline-flex h-7 items-center gap-1 rounded-[7px] border border-[#e5e7eb] bg-white px-2 text-[12px] font-medium text-[#71717a] transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:border-[#27272c] dark:bg-[#1a1a1f] dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
+                        >
+                          <HIcon icon={Delete01Icon} size={12} />
+                          Revoke
+                        </button>
+                      </div>
                     </div>
                   );
                 })}
@@ -1190,7 +1276,7 @@ export function TeamsPage() {
               <span className="font-medium text-[#0f172a] dark:text-white">
                 {removeTarget?.user.name}
               </span>{" "}
-              from {activeWorkspace?.name}? They will lose access to this workspace and its spaces.
+              from {activeWorkspace?.name}? They will lose access to all spaces and channels, and their open tasks will be unassigned.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -1209,6 +1295,47 @@ export function TeamsPage() {
             >
               <HIcon icon={Delete01Icon} size={13} />
               {removeMemberMutation.isPending ? "Removing..." : "Remove member"}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirm transfer ownership modal */}
+      <Dialog
+        open={Boolean(transferTarget)}
+        onOpenChange={(open) => {
+          if (!open) setTransferTarget(null);
+        }}
+      >
+        <DialogContent className="max-w-md rounded-[16px] border-[#e5e7eb] shadow-none dark:border-[#27272c] dark:bg-[#111114]">
+          <DialogHeader>
+            <DialogTitle className="text-[16px]">Transfer ownership</DialogTitle>
+            <DialogDescription className="text-[12.5px]">
+              Make{" "}
+              <span className="font-medium text-[#0f172a] dark:text-white">
+                {transferTarget?.user.name}
+              </span>{" "}
+              the Owner of {activeWorkspace?.name}? Your role will change to Admin.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <button
+              type="button"
+              onClick={() => setTransferTarget(null)}
+              className="h-9 rounded-[9px] border border-[#e5e7eb] bg-white px-4 text-[12.5px] font-medium text-[#374151] transition hover:bg-[#f2f3f5] dark:border-[#27272c] dark:bg-[#1a1a1f] dark:text-[#d4d4d8]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={transferOwnerMutation.isPending}
+              onClick={() =>
+                transferTarget && transferOwnerMutation.mutate(transferTarget.userId)
+              }
+              className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-[#111113] px-4 text-[12.5px] font-medium text-white transition hover:bg-[#27272a] disabled:opacity-50 dark:bg-white dark:text-[#0a0a0a]"
+            >
+              <HIcon icon={Shield01Icon} size={13} />
+              {transferOwnerMutation.isPending ? "Transferring..." : "Transfer ownership"}
             </button>
           </DialogFooter>
         </DialogContent>
