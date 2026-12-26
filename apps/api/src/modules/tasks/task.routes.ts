@@ -3,6 +3,7 @@ import { Router } from "express";
 import multer from "multer";
 import {
   createCommentSchema,
+  createDependencySchema,
   createSubtaskSchema,
   createTaskLinkSchema,
   createTaskSchema,
@@ -205,6 +206,18 @@ taskRouter.get(
           orderBy: { createdAt: "desc" },
         },
         links: { orderBy: { createdAt: "desc" } },
+        blockedBy: {
+          include: {
+            dependsOn: { select: { id: true, code: true, title: true, status: true } },
+          },
+          orderBy: { createdAt: "asc" },
+        },
+        blocking: {
+          include: {
+            task: { select: { id: true, code: true, title: true, status: true } },
+          },
+          orderBy: { createdAt: "asc" },
+        },
         activities: {
           include: { actor: { select: userSummarySelect } },
           orderBy: { createdAt: "desc" },
@@ -213,6 +226,20 @@ taskRouter.get(
       },
     });
     if (!task) throw AppError.notFound("Task not found");
+
+    const isAdminOrOwner = req.workspaceRole === "OWNER" || req.workspaceRole === "ADMIN";
+    if (!isAdminOrOwner) {
+      const proj = await prisma.project.findUnique({
+        where: { id: task.projectId },
+        select: { isPrivate: true, leadId: true },
+      });
+      if (proj?.isPrivate && proj.leadId !== req.user!.id) {
+        const pm = await prisma.projectMember.findUnique({
+          where: { projectId_userId: { projectId: task.projectId, userId: req.user!.id } },
+        });
+        if (!pm) throw AppError.forbidden("You do not have access to this private space");
+      }
+    }
 
     const base = serializeTask(task);
     res.json({
@@ -246,6 +273,20 @@ taskRouter.get(
         title: l.title,
         url: l.url,
         createdAt: l.createdAt.toISOString(),
+      })),
+      blockedBy: task.blockedBy.map((d) => ({
+        id: d.id,
+        taskId: d.dependsOn.id,
+        code: d.dependsOn.code,
+        title: d.dependsOn.title,
+        status: d.dependsOn.status,
+      })),
+      blocking: task.blocking.map((d) => ({
+        id: d.id,
+        taskId: d.task.id,
+        code: d.task.code,
+        title: d.task.title,
+        status: d.task.status,
       })),
       activities: task.activities.map((a) => ({
         id: a.id,
@@ -855,5 +896,107 @@ taskRouter.delete(
     if (!existing) throw AppError.notFound("Link not found");
     await prisma.taskLink.delete({ where: { id: existing.id } });
     res.json({ ok: true });
+  })
+);
+
+// ---- Task Dependencies (Blocked by / Blocks) ----
+taskRouter.post(
+  "/:wid/tasks/:tid/dependencies",
+  requireWorkspaceMember,
+  requirePermission("tasks:edit_own"),
+  validateBody(createDependencySchema),
+  asyncHandler(async (req, res) => {
+    const taskId = req.params.tid;
+    const dependsOnTaskId = req.body.dependsOnTaskId;
+    if (taskId === dependsOnTaskId) {
+      throw AppError.badRequest("A task cannot depend on itself");
+    }
+
+    const [task, blocker] = await Promise.all([
+      prisma.task.findFirst({ where: { id: taskId, workspaceId: req.workspaceId! } }),
+      prisma.task.findFirst({ where: { id: dependsOnTaskId, workspaceId: req.workspaceId! } }),
+    ]);
+    if (!task || !blocker) throw AppError.notFound("Task not found in this workspace");
+
+    const dep = await prisma.taskDependency.upsert({
+      where: { taskId_dependsOnTaskId: { taskId, dependsOnTaskId } },
+      update: {},
+      create: { taskId, dependsOnTaskId },
+      include: { dependsOn: { select: { id: true, code: true, title: true, status: true } } },
+    });
+
+    await prisma.activityLog.create({
+      data: {
+        workspaceId: req.workspaceId!,
+        taskId,
+        actorId: req.user!.id,
+        action: "task.dependency_added",
+        summary: `${req.user!.name} marked ${task.code} blocked by ${blocker.code}`,
+      },
+    });
+    emitToWorkspace(req.workspaceId!, "task:updated", { id: taskId });
+
+    res.status(201).json({
+      id: dep.id,
+      taskId: dep.dependsOn.id,
+      code: dep.dependsOn.code,
+      title: dep.dependsOn.title,
+      status: dep.dependsOn.status,
+    });
+  })
+);
+
+taskRouter.delete(
+  "/:wid/tasks/:tid/dependencies/:did",
+  requireWorkspaceMember,
+  requirePermission("tasks:edit_own"),
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.taskDependency.findFirst({
+      where: { id: req.params.did, taskId: req.params.tid, task: { workspaceId: req.workspaceId! } },
+    });
+    if (!existing) throw AppError.notFound("Dependency not found");
+    await prisma.taskDependency.delete({ where: { id: existing.id } });
+    emitToWorkspace(req.workspaceId!, "task:updated", { id: req.params.tid });
+    res.json({ ok: true });
+  })
+);
+
+// ---- Bulk Task Actions (Move status / Delete) ----
+taskRouter.post(
+  "/:wid/tasks/bulk",
+  requireWorkspaceMember,
+  requirePermission("tasks:edit_own"),
+  asyncHandler(async (req, res) => {
+    const taskIds = Array.isArray(req.body?.taskIds)
+      ? req.body.taskIds.filter((x: unknown): x is string => typeof x === "string")
+      : [];
+    const action = req.body?.action;
+    if (!taskIds.length) throw AppError.badRequest("No tasks selected");
+
+    if (action === "delete") {
+      if (!hasPermission(req.workspaceRole!, "tasks:delete_any")) {
+        throw AppError.forbidden("Only Team Leads, Admins, or Owners can bulk delete tasks");
+      }
+      const deleted = await prisma.task.deleteMany({
+        where: { id: { in: taskIds }, workspaceId: req.workspaceId! },
+      });
+      emitToWorkspace(req.workspaceId!, "task:deleted", { ids: taskIds });
+      return res.json({ ok: true, count: deleted.count });
+    }
+
+    if (action === "status" && typeof req.body?.status === "string") {
+      const nextStatus = req.body.status;
+      const updated = await prisma.task.updateMany({
+        where: { id: { in: taskIds }, workspaceId: req.workspaceId! },
+        data: {
+          status: nextStatus,
+          completedAt: nextStatus === "DONE" ? new Date() : null,
+        },
+      });
+      emitToWorkspace(req.workspaceId!, "task:updated", { ids: taskIds });
+      return res.json({ ok: true, count: updated.count });
+    }
+
+    throw AppError.badRequest("Unsupported bulk action");
   })
 );

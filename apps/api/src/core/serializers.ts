@@ -20,6 +20,7 @@ export const taskInclude = {
   reviewer: { select: userSummarySelect },
   _count: { select: { subtasks: true, comments: true, attachments: true, links: true } },
   subtasks: { select: { isCompleted: true } },
+  blockedBy: { select: { dependsOn: { select: { status: true } } } },
 } satisfies Prisma.TaskInclude;
 
 export type TaskWithIncludes = Prisma.TaskGetPayload<{ include: typeof taskInclude }>;
@@ -31,6 +32,7 @@ export function serializeTask(t: TaskWithIncludes) {
     workspaceId: t.workspaceId,
     projectId: t.projectId,
     sectionId: t.sectionId,
+    milestoneId: t.milestoneId,
     title: t.title,
     description: t.description,
     status: t.status,
@@ -54,6 +56,7 @@ export function serializeTask(t: TaskWithIncludes) {
     commentCount: t._count.comments,
     attachmentCount: t._count.attachments,
     linkCount: t._count.links,
+    blockedCount: t.blockedBy.filter((d) => d.dependsOn.status !== "DONE").length,
   };
 }
 

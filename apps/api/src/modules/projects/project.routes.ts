@@ -1,10 +1,14 @@
 import { Router } from "express";
 import {
   addProjectMemberSchema,
+  createDocSchema,
   createFolderSchema,
+  createMilestoneSchema,
   createProjectSchema,
   createSectionSchema,
+  updateDocSchema,
   updateFolderSchema,
+  updateMilestoneSchema,
   updateProjectSchema,
 } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
@@ -428,6 +432,277 @@ projectRouter.delete(
 
     await prisma.projectMember.deleteMany({
       where: { projectId: project.id, userId: req.params.uid },
+    });
+    res.json({ ok: true });
+  })
+);
+
+async function ensureSpaceAccess(
+  workspaceId: string,
+  projectId: string,
+  userId: string,
+  role: string
+) {
+  const project = await prisma.project.findFirst({
+    where: { id: projectId, workspaceId },
+  });
+  if (!project) throw AppError.notFound("Space not found");
+  if (project.isPrivate && role !== "OWNER" && role !== "ADMIN" && project.leadId !== userId) {
+    const member = await prisma.projectMember.findUnique({
+      where: { projectId_userId: { projectId, userId } },
+    });
+    if (!member) throw AppError.forbidden("You do not have access to this private space");
+  }
+  return project;
+}
+
+// ---- Space Docs & Notes ----
+projectRouter.get(
+  "/:wid/projects/:pid/docs",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const project = await ensureSpaceAccess(
+      req.workspaceId!,
+      req.params.pid,
+      req.user!.id,
+      req.workspaceRole!
+    );
+    const docs = await prisma.projectDoc.findMany({
+      where: { projectId: project.id },
+      include: { author: { select: userSummarySelect } },
+      orderBy: [{ isPinned: "desc" }, { updatedAt: "desc" }],
+    });
+    res.json(
+      docs.map((d) => ({
+        id: d.id,
+        projectId: d.projectId,
+        title: d.title,
+        content: d.content,
+        isPinned: d.isPinned,
+        author: d.author,
+        createdAt: d.createdAt.toISOString(),
+        updatedAt: d.updatedAt.toISOString(),
+      }))
+    );
+  })
+);
+
+projectRouter.post(
+  "/:wid/projects/:pid/docs",
+  requireWorkspaceMember,
+  requirePermission("tasks:create"),
+  validateBody(createDocSchema),
+  asyncHandler(async (req, res) => {
+    const project = await ensureSpaceAccess(
+      req.workspaceId!,
+      req.params.pid,
+      req.user!.id,
+      req.workspaceRole!
+    );
+    const doc = await prisma.projectDoc.create({
+      data: {
+        projectId: project.id,
+        authorId: req.user!.id,
+        title: req.body.title,
+        content: req.body.content ?? "",
+        isPinned: req.body.isPinned ?? false,
+      },
+      include: { author: { select: userSummarySelect } },
+    });
+    res.status(201).json({
+      id: doc.id,
+      projectId: doc.projectId,
+      title: doc.title,
+      content: doc.content,
+      isPinned: doc.isPinned,
+      author: doc.author,
+      createdAt: doc.createdAt.toISOString(),
+      updatedAt: doc.updatedAt.toISOString(),
+    });
+  })
+);
+
+projectRouter.patch(
+  "/:wid/projects/:pid/docs/:did",
+  requireWorkspaceMember,
+  requirePermission("tasks:edit_own"),
+  validateBody(updateDocSchema),
+  asyncHandler(async (req, res) => {
+    const project = await ensureSpaceAccess(
+      req.workspaceId!,
+      req.params.pid,
+      req.user!.id,
+      req.workspaceRole!
+    );
+    const existing = await prisma.projectDoc.findFirst({
+      where: { id: req.params.did, projectId: project.id },
+    });
+    if (!existing) throw AppError.notFound("Doc not found");
+    const doc = await prisma.projectDoc.update({
+      where: { id: existing.id },
+      data: req.body,
+      include: { author: { select: userSummarySelect } },
+    });
+    res.json({
+      id: doc.id,
+      projectId: doc.projectId,
+      title: doc.title,
+      content: doc.content,
+      isPinned: doc.isPinned,
+      author: doc.author,
+      createdAt: doc.createdAt.toISOString(),
+      updatedAt: doc.updatedAt.toISOString(),
+    });
+  })
+);
+
+projectRouter.delete(
+  "/:wid/projects/:pid/docs/:did",
+  requireWorkspaceMember,
+  requirePermission("tasks:edit_own"),
+  asyncHandler(async (req, res) => {
+    const project = await ensureSpaceAccess(
+      req.workspaceId!,
+      req.params.pid,
+      req.user!.id,
+      req.workspaceRole!
+    );
+    await prisma.projectDoc.deleteMany({
+      where: { id: req.params.did, projectId: project.id },
+    });
+    res.json({ ok: true });
+  })
+);
+
+// ---- Space Milestones ----
+projectRouter.get(
+  "/:wid/projects/:pid/milestones",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const project = await ensureSpaceAccess(
+      req.workspaceId!,
+      req.params.pid,
+      req.user!.id,
+      req.workspaceRole!
+    );
+    const list = await prisma.milestone.findMany({
+      where: { projectId: project.id },
+      include: { tasks: { select: { status: true } } },
+      orderBy: [{ status: "desc" }, { dueDate: "asc" }, { createdAt: "desc" }],
+    });
+    res.json(
+      list.map((m) => {
+        const taskCount = m.tasks.length;
+        const completedCount = m.tasks.filter((t) => t.status === "DONE").length;
+        return {
+          id: m.id,
+          projectId: m.projectId,
+          title: m.title,
+          description: m.description,
+          dueDate: m.dueDate?.toISOString() ?? null,
+          status: m.status,
+          taskCount,
+          completedCount,
+          progress: taskCount ? Math.round((completedCount / taskCount) * 100) : 0,
+          createdAt: m.createdAt.toISOString(),
+        };
+      })
+    );
+  })
+);
+
+projectRouter.post(
+  "/:wid/projects/:pid/milestones",
+  requireWorkspaceMember,
+  requirePermission("projects:manage"),
+  validateBody(createMilestoneSchema),
+  asyncHandler(async (req, res) => {
+    const project = await ensureSpaceAccess(
+      req.workspaceId!,
+      req.params.pid,
+      req.user!.id,
+      req.workspaceRole!
+    );
+    const m = await prisma.milestone.create({
+      data: {
+        projectId: project.id,
+        title: req.body.title,
+        description: req.body.description ?? null,
+        dueDate: parseOptionalDate(req.body.dueDate),
+      },
+    });
+    res.status(201).json({
+      id: m.id,
+      projectId: m.projectId,
+      title: m.title,
+      description: m.description,
+      dueDate: m.dueDate?.toISOString() ?? null,
+      status: m.status,
+      taskCount: 0,
+      completedCount: 0,
+      progress: 0,
+      createdAt: m.createdAt.toISOString(),
+    });
+  })
+);
+
+projectRouter.patch(
+  "/:wid/projects/:pid/milestones/:mid",
+  requireWorkspaceMember,
+  requirePermission("projects:manage"),
+  validateBody(updateMilestoneSchema),
+  asyncHandler(async (req, res) => {
+    const project = await ensureSpaceAccess(
+      req.workspaceId!,
+      req.params.pid,
+      req.user!.id,
+      req.workspaceRole!
+    );
+    const existing = await prisma.milestone.findFirst({
+      where: { id: req.params.mid, projectId: project.id },
+    });
+    if (!existing) throw AppError.notFound("Milestone not found");
+    const m = await prisma.milestone.update({
+      where: { id: existing.id },
+      data: {
+        ...req.body,
+        dueDate:
+          req.body.dueDate !== undefined
+            ? parseOptionalDate(req.body.dueDate)
+            : undefined,
+      },
+      include: { tasks: { select: { status: true } } },
+    });
+    const taskCount = m.tasks.length;
+    const completedCount = m.tasks.filter((t) => t.status === "DONE").length;
+    res.json({
+      id: m.id,
+      projectId: m.projectId,
+      title: m.title,
+      description: m.description,
+      dueDate: m.dueDate?.toISOString() ?? null,
+      status: m.status,
+      taskCount,
+      completedCount,
+      progress: taskCount ? Math.round((completedCount / taskCount) * 100) : 0,
+      createdAt: m.createdAt.toISOString(),
+    });
+  })
+);
+
+projectRouter.delete(
+  "/:wid/projects/:pid/milestones/:mid",
+  requireWorkspaceMember,
+  requirePermission("projects:manage"),
+  asyncHandler(async (req, res) => {
+    const project = await ensureSpaceAccess(
+      req.workspaceId!,
+      req.params.pid,
+      req.user!.id,
+      req.workspaceRole!
+    );
+    await prisma.milestone.deleteMany({
+      where: { id: req.params.mid, projectId: project.id },
     });
     res.json({ ok: true });
   })

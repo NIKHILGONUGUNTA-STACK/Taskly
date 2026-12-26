@@ -118,6 +118,38 @@ export interface ProjectMemberDTO {
   createdAt: string;
 }
 
+export interface ProjectDocDTO {
+  id: string;
+  projectId: string;
+  title: string;
+  content: string;
+  isPinned: boolean;
+  author: UserSummary | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MilestoneDTO {
+  id: string;
+  projectId: string;
+  title: string;
+  description: string | null;
+  dueDate: string | null;
+  status: "OPEN" | "COMPLETED";
+  taskCount: number;
+  completedCount: number;
+  progress: number;
+  createdAt: string;
+}
+
+export interface TaskDependencyDTO {
+  id: string;
+  taskId: string;
+  code: string;
+  title: string;
+  status: TaskStatus;
+}
+
 export interface SubtaskDTO {
   id: string;
   taskId: string;
@@ -167,6 +199,7 @@ export interface TaskDTO {
   workspaceId: string;
   projectId: string;
   sectionId: string | null;
+  milestoneId?: string | null;
   title: string;
   description: string | null;
   status: TaskStatus;
@@ -190,6 +223,7 @@ export interface TaskDTO {
   commentCount: number;
   attachmentCount: number;
   linkCount: number;
+  blockedCount?: number;
 }
 
 export interface TaskDetailDTO extends TaskDTO {
@@ -197,6 +231,8 @@ export interface TaskDetailDTO extends TaskDTO {
   comments: CommentDTO[];
   attachments: AttachmentDTO[];
   links: TaskLinkDTO[];
+  blockedBy: TaskDependencyDTO[];
+  blocking: TaskDependencyDTO[];
   activities: ActivityLogDTO[];
 }
 

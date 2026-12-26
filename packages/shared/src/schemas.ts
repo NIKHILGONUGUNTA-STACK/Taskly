@@ -129,6 +129,7 @@ export const createSectionSchema = z.object({
 export const createTaskSchema = z.object({
   projectId: z.string().cuid(),
   sectionId: z.string().cuid().nullable().optional(),
+  milestoneId: z.string().cuid().nullable().optional(),
   title: z.string().trim().min(1, "Task title is required").max(180),
   description: z.string().trim().max(5000).optional(),
   status: z.enum(TASK_STATUSES).default("TODO"),
@@ -149,6 +150,7 @@ export const updateTaskSchema = z.object({
   status: z.enum(TASK_STATUSES).optional(),
   priority: z.enum(TASK_PRIORITIES).optional(),
   sectionId: z.string().cuid().nullable().optional(),
+  milestoneId: z.string().cuid().nullable().optional(),
   assigneeId: z.string().cuid().nullable().optional(),
   reviewerId: z.string().cuid().nullable().optional(),
   startDate: z.string().nullable().optional(),
@@ -230,6 +232,35 @@ export const updateChannelSchema = z.object({
 export const addProjectMemberSchema = z.object({
   userId: z.string().cuid(),
   role: z.enum(["LEAD", "MEMBER", "VIEWER"]).default("MEMBER"),
+});
+
+export const createDocSchema = z.object({
+  title: z.string().trim().min(1, "Title is required").max(160),
+  content: z.string().max(50000).default(""),
+  isPinned: z.boolean().optional(),
+});
+
+export const updateDocSchema = z.object({
+  title: z.string().trim().min(1).max(160).optional(),
+  content: z.string().max(50000).optional(),
+  isPinned: z.boolean().optional(),
+});
+
+export const createMilestoneSchema = z.object({
+  title: z.string().trim().min(1, "Title is required").max(120),
+  description: z.string().trim().max(400).optional(),
+  dueDate: z.string().nullable().optional(),
+});
+
+export const updateMilestoneSchema = z.object({
+  title: z.string().trim().min(1).max(120).optional(),
+  description: z.string().trim().max(400).nullable().optional(),
+  dueDate: z.string().nullable().optional(),
+  status: z.enum(["OPEN", "COMPLETED"]).optional(),
+});
+
+export const createDependencySchema = z.object({
+  dependsOnTaskId: z.string().cuid(),
 });
 
 export const createMessageSchema = z.object({
