@@ -294,12 +294,16 @@ export function AppShell() {
     const onUpdate = () => {
       qc.invalidateQueries({ queryKey: ["updates", wid] });
     };
+    const onChatActivity = () => {
+      qc.invalidateQueries({ queryKey: ["channels", wid] });
+    };
 
     sock.on("inbox:new", onInbox);
     sock.on("task:created", onTaskChange);
     sock.on("task:updated", onTaskChange);
     sock.on("task:deleted", onTaskChange);
     sock.on("update:created", onUpdate);
+    sock.on("chat:activity", onChatActivity);
 
     return () => {
       sock.off("inbox:new", onInbox);
@@ -307,6 +311,7 @@ export function AppShell() {
       sock.off("task:updated", onTaskChange);
       sock.off("task:deleted", onTaskChange);
       sock.off("update:created", onUpdate);
+      sock.off("chat:activity", onChatActivity);
     };
   }, [wid, qc]);
 

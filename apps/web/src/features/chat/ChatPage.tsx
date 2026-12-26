@@ -8,11 +8,14 @@ import {
   Delete01Icon,
   HashtagIcon,
   LockIcon,
+  Logout01Icon,
   MoreHorizontalCircle01Icon,
   PencilEdit01Icon,
   SentIcon,
   SmileIcon,
   TaskAdd01Icon,
+  UserGroupIcon,
+  UserRemove01Icon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import {
@@ -64,7 +67,7 @@ function HIcon({
 }
 
 export function ChatPage() {
-  const { activeWorkspace, user, can } = useAuth();
+  const { activeWorkspace, user, onlineUserIds, can } = useAuth();
   const { openTask } = useOutletContext<OutletContextValue>();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -85,6 +88,8 @@ export function ChatPage() {
   const [editChOpen, setEditChOpen] = useState(false);
   const [editChName, setEditChName] = useState("");
   const [editChDesc, setEditChDesc] = useState("");
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [addMemberUid, setAddMemberUid] = useState("");
 
   const [convertMsg, setConvertMsg] = useState<MessageDTO | null>(null);
   const [cvProjectId, setCvProjectId] = useState("");
@@ -123,6 +128,21 @@ export function ChatPage() {
   );
 
   const activeChannelId = activeChannel?.id || "";
+
+  const { data: channelMembers = [] } = useQuery({
+    queryKey: ["channel-members", wid, activeChannelId],
+    queryFn: () =>
+      api.get<
+        {
+          id: string;
+          channelId: string;
+          userId: string;
+          lastReadAt: string | null;
+          user: WorkspaceMemberDTO["user"];
+        }[]
+      >(`/workspaces/${wid}/channels/${activeChannelId}/members`),
+    enabled: Boolean(wid && activeChannelId && !isPersonal && activeChannel?.type !== "DM"),
+  });
 
   useEffect(() => {
     if (!channelIdParam && activeChannelId) {
@@ -362,6 +382,34 @@ export function ChatPage() {
       toast.success("Channel deleted");
       qc.invalidateQueries({ queryKey: ["channels", wid] });
       setParams({}, { replace: true });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const addChannelMemberMutation = useMutation({
+    mutationFn: (userId: string) =>
+      api.post(`/workspaces/${wid}/channels/${activeChannelId}/members`, { userId }),
+    onSuccess: () => {
+      toast.success("Added member to channel");
+      setAddMemberUid("");
+      qc.invalidateQueries({ queryKey: ["channel-members", wid, activeChannelId] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const removeChannelMemberMutation = useMutation({
+    mutationFn: (uid: string) =>
+      api.delete(`/workspaces/${wid}/channels/${activeChannelId}/members/${uid}`),
+    onSuccess: (_res, uid) => {
+      if (uid === user?.id) {
+        toast.success(`Left #${activeChannel?.name}`);
+        setMembersOpen(false);
+        qc.invalidateQueries({ queryKey: ["channels", wid] });
+        setParams({}, { replace: true });
+      } else {
+        toast.success("Removed member from channel");
+        qc.invalidateQueries({ queryKey: ["channel-members", wid, activeChannelId] });
+      }
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -626,6 +674,16 @@ export function ChatPage() {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {!isPersonal && activeChannel.type !== "DM" && (
+              <button
+                type="button"
+                onClick={() => setMembersOpen(true)}
+                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#e5e7eb] bg-white px-2.5 text-[11.5px] font-medium text-[#374151] transition hover:bg-[#f2f3f5] dark:border-[#27272c] dark:bg-[#17171b] dark:text-[#d4d4d8]"
+              >
+                <HIcon icon={UserGroupIcon} size={13} className="text-[#71717a]" />
+                <span className="tabular-nums">{channelMembers.length}</span>
+              </button>
+            )}
             {linkedSpace && (
               <button
                 type="button"
@@ -650,7 +708,12 @@ export function ChatPage() {
                     <HIcon icon={MoreHorizontalCircle01Icon} size={15} />
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-40">
+                <DropdownMenuContent align="end" className="w-44">
+                  {!isPersonal && (
+                    <DropdownMenuItem onClick={() => setMembersOpen(true)}>
+                      <HIcon icon={UserGroupIcon} size={13} /> Members
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     onClick={() => {
                       setEditChName(activeChannel.name);
@@ -660,6 +723,13 @@ export function ChatPage() {
                   >
                     <HIcon icon={PencilEdit01Icon} size={13} /> Edit channel
                   </DropdownMenuItem>
+                  {!isPersonal && user?.id && (
+                    <DropdownMenuItem
+                      onClick={() => removeChannelMemberMutation.mutate(user.id)}
+                    >
+                      <HIcon icon={Logout01Icon} size={13} /> Leave channel
+                    </DropdownMenuItem>
+                  )}
                   {can("projects:manage") && (
                     <DropdownMenuItem
                       onClick={() => {
@@ -852,6 +922,108 @@ export function ChatPage() {
               </button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Channel Members Modal */}
+      <Dialog open={membersOpen} onOpenChange={setMembersOpen}>
+        <DialogContent className="max-w-md rounded-[16px] border-[#e5e7eb] shadow-none dark:border-[#27272c] dark:bg-[#111114]">
+          <DialogHeader>
+            <DialogTitle className="text-[16px]">
+              #{activeChannel.name} members
+            </DialogTitle>
+            <DialogDescription className="text-[12.5px]">
+              {activeChannel.isPrivate
+                ? "Private channel — only invited members and workspace admins can read or post."
+                : "Public channel — teammates can join, leave, or be added here."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {(() => {
+            const notInChannel = members.filter(
+              (m) => !channelMembers.some((cm) => cm.userId === m.userId)
+            );
+            const canRemoveOthers = can("projects:manage");
+            return (
+              <div className="space-y-4">
+                {can("chat:send") && notInChannel.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <Select value={addMemberUid} onValueChange={setAddMemberUid}>
+                      <SelectTrigger className="h-9 flex-1 rounded-[9px] text-[12.5px] shadow-none">
+                        <SelectValue placeholder="Add workspace member..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {notInChannel.map((m) => (
+                          <SelectItem key={m.userId} value={m.userId} className="text-[12.5px]">
+                            {m.user.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <button
+                      type="button"
+                      disabled={!addMemberUid || addChannelMemberMutation.isPending}
+                      onClick={() => addChannelMemberMutation.mutate(addMemberUid)}
+                      className="h-9 shrink-0 rounded-[9px] bg-[#0b6ef6] px-3.5 text-[12.5px] font-medium text-white transition hover:bg-[#095bd1] disabled:opacity-50"
+                    >
+                      Add
+                    </button>
+                  </div>
+                )}
+
+                <div className="max-h-64 divide-y divide-[#eceef1] overflow-y-auto rounded-[12px] border border-[#e5e7eb] dark:divide-[#232327] dark:border-[#232327]">
+                  {channelMembers.length === 0 ? (
+                    <p className="px-3.5 py-6 text-center text-[12px] text-[#71717a]">
+                      No explicit members yet. Open messages are visible to the workspace.
+                    </p>
+                  ) : (
+                    channelMembers.map((cm) => {
+                      const isSelf = cm.userId === user?.id;
+                      const isOnline = onlineUserIds.includes(cm.userId);
+                      return (
+                        <div
+                          key={cm.id}
+                          className="flex items-center justify-between gap-2 px-3 py-2.5"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <UserAvatar user={cm.user} size="sm" online={isOnline} />
+                            <div className="min-w-0">
+                              <p className="truncate text-[13px] font-medium text-[#0f172a] dark:text-white">
+                                {cm.user.name}
+                                {isSelf && (
+                                  <span className="ml-1.5 text-[11px] font-normal text-[#8b8f98]">
+                                    (you)
+                                  </span>
+                                )}
+                              </p>
+                              <p className="truncate text-[11.5px] text-[#71717a] dark:text-[#8e8e96]">
+                                {cm.user.email}
+                              </p>
+                            </div>
+                          </div>
+                          {(isSelf || canRemoveOthers) && (
+                            <button
+                              type="button"
+                              disabled={removeChannelMemberMutation.isPending}
+                              onClick={() => removeChannelMemberMutation.mutate(cm.userId)}
+                              title={isSelf ? "Leave channel" : "Remove from channel"}
+                              className="inline-flex h-7 items-center gap-1 rounded-[7px] border border-transparent px-2 text-[11.5px] font-medium text-[#71717a] transition hover:border-[#e5e7eb] hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:border-[#27272c] dark:hover:bg-[#1e1e24]"
+                            >
+                              {isSelf ? (
+                                "Leave"
+                              ) : (
+                                <HIcon icon={UserRemove01Icon} size={13} />
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 

@@ -21,7 +21,7 @@ import {
   requireWorkspaceMember,
   validateBody,
 } from "../../middleware/index.js";
-import { emitToChannel, emitToWorkspace } from "../../realtime/socket.js";
+import { emitToChannel, emitToUser, emitToWorkspace, evictUserFromChannel } from "../../realtime/socket.js";
 
 export const chatRouter = Router();
 chatRouter.use(authenticate);
@@ -61,12 +61,12 @@ chatRouter.get(
     const unreadCounts = await Promise.all(
       channels.map(async (c) => {
         const lastReadAt = c.members[0]?.lastReadAt;
-        if (!lastReadAt) return 0;
         return prisma.message.count({
           where: {
             channelId: c.id,
             authorId: { not: req.user!.id },
-            createdAt: { gt: lastReadAt },
+            isSystem: false,
+            ...(lastReadAt ? { createdAt: { gt: lastReadAt } } : {}),
           },
         });
       })
@@ -224,6 +224,113 @@ chatRouter.delete(
   })
 );
 
+// ---- Channel Members ----
+chatRouter.get(
+  "/:wid/channels/:cid/members",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const channel = await assertChannelAccess(
+      req.workspaceId!,
+      req.params.cid,
+      req.user!.id,
+      req.workspaceRole
+    );
+    const rows = await prisma.channelMember.findMany({
+      where: { channelId: channel.id },
+      include: { user: { select: userSummarySelect } },
+      orderBy: { user: { name: "asc" } },
+    });
+    res.json(
+      rows.map((r) => ({
+        id: r.id,
+        channelId: r.channelId,
+        userId: r.userId,
+        lastReadAt: r.lastReadAt?.toISOString() ?? null,
+        user: r.user,
+      }))
+    );
+  })
+);
+
+chatRouter.post(
+  "/:wid/channels/:cid/members",
+  requireWorkspaceMember,
+  requirePermission("chat:send"),
+  asyncHandler(async (req, res) => {
+    const channel = await assertChannelAccess(
+      req.workspaceId!,
+      req.params.cid,
+      req.user!.id,
+      req.workspaceRole
+    );
+    if (channel.type === "DM") {
+      throw AppError.badRequest("Cannot add members to a direct message");
+    }
+    const userId = typeof req.body?.userId === "string" ? req.body.userId : req.user!.id;
+    const wsMember = await prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId: req.workspaceId!, userId } },
+    });
+    if (!wsMember) {
+      throw AppError.badRequest("User is not a member of this workspace");
+    }
+    const row = await prisma.channelMember.upsert({
+      where: { channelId_userId: { channelId: channel.id, userId } },
+      update: {},
+      create: { channelId: channel.id, userId, lastReadAt: new Date() },
+      include: { user: { select: userSummarySelect } },
+    });
+    if (userId !== req.user!.id) {
+      const item = await prisma.inboxItem.create({
+        data: {
+          workspaceId: req.workspaceId!,
+          recipientId: userId,
+          actorId: req.user!.id,
+          type: "SYSTEM",
+          title: `${req.user!.name} added you to #${channel.name}`,
+          subtitle: channel.isPrivate ? "Private channel" : "Channel",
+          body: channel.description ?? null,
+          channelId: channel.id,
+        },
+        include: { actor: { select: userSummarySelect } },
+      });
+      emitToUser(userId, "inbox:new", item);
+      emitToUser(userId, "chat:activity", { channelId: channel.id, authorId: req.user!.id });
+    }
+    res.status(201).json({
+      id: row.id,
+      channelId: row.channelId,
+      userId: row.userId,
+      lastReadAt: row.lastReadAt?.toISOString() ?? null,
+      user: row.user,
+    });
+  })
+);
+
+chatRouter.delete(
+  "/:wid/channels/:cid/members/:uid",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const channel = await assertChannelAccess(
+      req.workspaceId!,
+      req.params.cid,
+      req.user!.id,
+      req.workspaceRole
+    );
+    if (channel.type === "DM") {
+      throw AppError.badRequest("Cannot leave a direct message");
+    }
+    const targetUid = req.params.uid;
+    if (targetUid !== req.user!.id && !hasPermission(req.workspaceRole!, "projects:manage")) {
+      throw AppError.forbidden("Only Team Leads, Admins, or Owners can remove other members");
+    }
+    await prisma.channelMember.deleteMany({
+      where: { channelId: channel.id, userId: targetUid },
+    });
+    void evictUserFromChannel(channel.id, targetUid);
+    res.json({ ok: true });
+  })
+);
+
 chatRouter.get(
   "/:wid/channels/:cid/messages",
   requireWorkspaceMember,
@@ -307,6 +414,105 @@ chatRouter.post(
     };
 
     emitToChannel(channel.id, "chat:message", dto);
+
+    // Emit lightweight activity signal for live sidebar unread bumps outside this room
+    const activityPayload = { channelId: channel.id, authorId: req.user!.id };
+    if (channel.type === "DM" || channel.isPrivate) {
+      const chMembers = await prisma.channelMember.findMany({
+        where: { channelId: channel.id },
+        select: { userId: true },
+      });
+      const audience = new Set(chMembers.map((m) => m.userId));
+      if (channel.isPrivate && channel.type !== "DM") {
+        const admins = await prisma.workspaceMember.findMany({
+          where: { workspaceId: req.workspaceId!, role: { in: ["OWNER", "ADMIN"] } },
+          select: { userId: true },
+        });
+        for (const a of admins) audience.add(a.userId);
+      }
+      for (const uid of audience) {
+        if (uid !== req.user!.id) emitToUser(uid, "chat:activity", activityPayload);
+      }
+
+      // Notify DM recipient directly in Inbox
+      if (channel.type === "DM") {
+        for (const uid of audience) {
+          if (uid === req.user!.id) continue;
+          const dmInbox = await prisma.inboxItem.create({
+            data: {
+              workspaceId: req.workspaceId!,
+              recipientId: uid,
+              actorId: req.user!.id,
+              type: "COMMENT",
+              title: `${msg.author.name} sent you a direct message`,
+              subtitle: "Direct message",
+              body: msg.body.slice(0, 180),
+              channelId: channel.id,
+            },
+            include: { actor: { select: userSummarySelect } },
+          });
+          emitToUser(uid, "inbox:new", dmInbox);
+        }
+      }
+    } else {
+      emitToWorkspace(req.workspaceId!, "chat:activity", activityPayload);
+    }
+
+    // Parse @mentions inside non-DM channels and create Inbox items for mentioned members
+    if (channel.type !== "DM" && msg.body.includes("@")) {
+      const lowerBody = msg.body.toLowerCase();
+      const wsMembers = await prisma.workspaceMember.findMany({
+        where: { workspaceId: req.workspaceId! },
+        include: { user: { select: { id: true, name: true, email: true } } },
+      });
+      const allowedSet = channel.isPrivate
+        ? new Set(
+            (
+              await prisma.channelMember.findMany({
+                where: { channelId: channel.id },
+                select: { userId: true },
+              })
+            ).map((m) => m.userId)
+          )
+        : null;
+
+      for (const m of wsMembers) {
+        if (m.user.id === req.user!.id) continue;
+        if (
+          allowedSet &&
+          !allowedSet.has(m.user.id) &&
+          m.role !== "OWNER" &&
+          m.role !== "ADMIN"
+        ) {
+          continue;
+        }
+        const firstName = m.user.name.trim().split(/\s+/)[0]?.toLowerCase() || "";
+        const fullName = m.user.name.trim().toLowerCase();
+        const emailPrefix = m.user.email.split("@")[0]?.toLowerCase() || "";
+        const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const candidates = [fullName, firstName, emailPrefix].filter((c) => c.length >= 2);
+        const mentioned = candidates.some((c) =>
+          new RegExp(`(^|\\s)@${escapeRe(c)}(\\b|$)`, "i").test(lowerBody)
+        );
+        if (!mentioned) continue;
+
+        const mentionItem = await prisma.inboxItem.create({
+          data: {
+            workspaceId: req.workspaceId!,
+            recipientId: m.user.id,
+            actorId: req.user!.id,
+            type: "MENTION",
+            title: `${msg.author.name} mentioned you in #${channel.name}`,
+            subtitle: `#${channel.name}`,
+            body: msg.body.slice(0, 180),
+            channelId: channel.id,
+          },
+          include: { actor: { select: userSummarySelect } },
+        });
+        emitToUser(m.user.id, "inbox:new", mentionItem);
+      }
+    }
+
     void dispatchWebhookEvent(req.workspaceId!, "message.created", {
       channelId: channel.id,
       channelName: channel.name,
