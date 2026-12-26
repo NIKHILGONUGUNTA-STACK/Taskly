@@ -154,10 +154,90 @@ export function AppShell() {
   const [searchQuery, setSearchQuery] = useState("");
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
 
+  const [wsSwitcherOpen, setWsSwitcherOpen] = useState(false);
   const [wsDialogOpen, setWsDialogOpen] = useState(false);
   const [wsName, setWsName] = useState("");
   const [wsType, setWsType] = useState<"TEAM" | "PERSONAL">("TEAM");
   const [inviteCode, setInviteCode] = useState("");
+
+  const [pinnedWsIds, setPinnedWsIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem("taskly_pinned_workspaces");
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [renameWs, setRenameWs] = useState<WorkspaceMembership | null>(null);
+  const [renameWsName, setRenameWsName] = useState("");
+  const [deleteWs, setDeleteWs] = useState<WorkspaceMembership | null>(null);
+  const [deleteWsConfirm, setDeleteWsConfirm] = useState("");
+  const [leaveWs, setLeaveWs] = useState<WorkspaceMembership | null>(null);
+
+  const togglePinWs = (wsId: string) => {
+    setPinnedWsIds((prev) => {
+      const exists = prev.includes(wsId);
+      const next = exists ? prev.filter((id) => id !== wsId) : [...prev, wsId];
+      try {
+        localStorage.setItem("taskly_pinned_workspaces", JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      toast.success(exists ? "Unpinned workspace" : "Pinned workspace");
+      return next;
+    });
+  };
+
+  async function handleRenameWs(e: React.FormEvent) {
+    e.preventDefault();
+    if (!renameWs || renameWsName.trim().length < 2) return;
+    try {
+      await api.patch(`/workspaces/${renameWs.workspaceId}`, {
+        name: renameWsName.trim(),
+      });
+      await refreshSession();
+      toast.success("Workspace renamed");
+      setRenameWs(null);
+      setRenameWsName("");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not rename workspace");
+    }
+  }
+
+  async function handleLeaveWs() {
+    if (!leaveWs) return;
+    try {
+      await api.post(`/workspaces/${leaveWs.workspaceId}/leave`);
+      const nextWs = workspaces.find((w) => w.workspaceId !== leaveWs.workspaceId);
+      if (leaveWs.workspaceId === activeWorkspace?.workspaceId && nextWs) {
+        setActiveWorkspaceId(nextWs.workspaceId);
+      }
+      await refreshSession();
+      toast.success(`Left "${leaveWs.name}"`);
+      setLeaveWs(null);
+      navigate("/app");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not leave workspace");
+    }
+  }
+
+  async function handleDeleteWs() {
+    if (!deleteWs || deleteWsConfirm !== deleteWs.name) return;
+    try {
+      await api.delete(`/workspaces/${deleteWs.workspaceId}`);
+      const nextWs = workspaces.find((w) => w.workspaceId !== deleteWs.workspaceId);
+      if (deleteWs.workspaceId === activeWorkspace?.workspaceId && nextWs) {
+        setActiveWorkspaceId(nextWs.workspaceId);
+      }
+      await refreshSession();
+      toast.success(`Deleted "${deleteWs.name}"`);
+      setDeleteWs(null);
+      setDeleteWsConfirm("");
+      navigate("/app");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not delete workspace");
+    }
+  }
 
   const [projOpen, setProjOpen] = useState(false);
   const [pName, setPName] = useState("");
@@ -430,7 +510,7 @@ export function AppShell() {
     onError: (err: Error) => toast.error(err.message),
   });
 
-  async function openDirectMessage(target: WorkspaceMemberDTO) {
+  async function openDirectMessage(target: WorkspaceMemberDTO, keepHomeRail = false) {
     if (!wid) return;
     try {
       const ch = await api.post<ChannelDTO>(`/workspaces/${wid}/channels`, {
@@ -441,7 +521,9 @@ export function AppShell() {
       qc.invalidateQueries({ queryKey: ["channels", wid] });
       setDmOpen(false);
       setMobileOpen(false);
-      navigate(`/app/chat?channel=${ch.id}`);
+      navigate(`/app/chat?channel=${ch.id}`, {
+        state: keepHomeRail ? { keepRail: "home" } : undefined,
+      });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Could not open direct message");
     }
@@ -493,7 +575,9 @@ export function AppShell() {
     | "analytics"
     | "settings";
 
+  const navState = location.state as { keepRail?: RailSection } | null;
   const activeSection: RailSection = (() => {
+    if (navState?.keepRail) return navState.keepRail;
     const p = location.pathname;
     if (p.startsWith("/app/projects")) return "projects";
     if (p.startsWith("/app/chat")) return "chat";
@@ -621,39 +705,307 @@ export function AppShell() {
         onNavigate && "border-r border-[#e6e7eb] dark:border-[#232327]"
       )}
     >
-      {/* Brand Header */}
-      <div className="flex h-[54px] shrink-0 items-center justify-between px-3.5">
-        <button
-          type="button"
-          onClick={() => {
-            navigate("/app");
-            onNavigate?.();
-          }}
-          className="flex w-full items-center rounded-[8px] px-1.5 py-1 text-left transition hover:bg-[#efeeec] dark:hover:bg-[#1b1b20]"
-        >
-          <div className="min-w-0 leading-tight">
-            <p className="truncate text-[14px] font-semibold tracking-[-0.015em] text-[#0a0a0a] dark:text-white">
-              Taskly
-            </p>
-            <p className="truncate text-[10.5px] text-[#8b8f98]">
-              {isPersonal ? "Personal Plan" : "Team Plan"}
-            </p>
-          </div>
-        </button>
+      {/* Brand Header / Plan & Workspace Switcher */}
+      <div className="mt-[6px] shrink-0 px-3">
+        <div className="flex h-[54px] items-center justify-between border-b border-dotted border-[#d4d4d8] dark:border-[#3f3f46]">
+        {activeWorkspace ? (
+          <DropdownMenu open={wsSwitcherOpen} onOpenChange={setWsSwitcherOpen}>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="Switch plan or workspace"
+                className="flex w-full min-w-0 items-center justify-between gap-2 rounded-[8px] px-1.5 py-1 text-left outline-none transition hover:bg-[#efeeec] focus-visible:bg-[#efeeec] dark:hover:bg-[#1b1b20] dark:focus-visible:bg-[#1b1b20]"
+              >
+                <div className="min-w-0 leading-tight">
+                  <p className="truncate text-[13.5px] font-semibold tracking-[-0.015em] text-[#0a0a0a] dark:text-white">
+                    Taskly
+                  </p>
+                  <p className="truncate text-[10.5px] text-[#8b8f98]">
+                    {isPersonal ? "Personal Plan" : activeWorkspace.name}
+                  </p>
+                </div>
+                <HIcon
+                  icon={ArrowDown01Icon}
+                  size={13}
+                  className="shrink-0 text-[#8b8f98]"
+                />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              sideOffset={6}
+              className="w-[var(--radix-dropdown-menu-trigger-width)] min-w-0 rounded-[12px] border border-[#e5e7eb] bg-white p-1.5 shadow-none dark:border-[#27272c] dark:bg-[#111114]"
+            >
+              {(() => {
+                const sortByPin = (list: WorkspaceMembership[]) =>
+                  [...list].sort(
+                    (a, b) =>
+                      Number(pinnedWsIds.includes(b.workspaceId)) -
+                      Number(pinnedWsIds.includes(a.workspaceId))
+                  );
+                const personalList = sortByPin(
+                  workspaces.filter((w) => w.type === "PERSONAL")
+                );
+                const teamList = sortByPin(
+                  workspaces.filter((w) => w.type === "TEAM")
+                );
+                const switchTo = (ws: WorkspaceMembership) => {
+                  setWsSwitcherOpen(false);
+                  if (ws.workspaceId === activeWorkspace.workspaceId) return;
+                  setActiveWorkspaceId(ws.workspaceId);
+                  setSelectedTaskId(null);
+                  const qs = new URLSearchParams(location.search);
+                  if (qs.has("project") || qs.has("channel")) {
+                    navigate(location.pathname);
+                  }
+                  onNavigate?.();
+                  toast.success(`Switched to ${ws.name}`);
+                };
+
+                const renderWsRow = (ws: WorkspaceMembership, isTeamRow: boolean) => {
+                  const active = ws.workspaceId === activeWorkspace.workspaceId;
+                  const pinned = pinnedWsIds.includes(ws.workspaceId);
+                  const canRename = ws.role === "OWNER" || ws.role === "ADMIN";
+                  const canDelete = ws.role === "OWNER" && workspaces.length > 1;
+                  const canLeave = ws.role !== "OWNER";
+
+                  return (
+                    <div
+                      key={ws.workspaceId}
+                      className="group relative flex items-center justify-between gap-1 rounded-[8px] px-2 py-1.5 transition-colors hover:bg-[#f2f3f5] dark:hover:bg-[#1c1c22]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => switchTo(ws)}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none"
+                      >
+                        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border border-[#e5e7eb] bg-[#f9f9f8] text-[#52525b] dark:border-[#27272c] dark:bg-[#1a1a1f] dark:text-[#a1a1aa]">
+                          <HIcon
+                            icon={isTeamRow ? Building02Icon : UserIcon}
+                            size={12.5}
+                          />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1">
+                            <p className="truncate text-[12.5px] font-medium text-[#0f172a] dark:text-white">
+                              {ws.name}
+                            </p>
+                            {pinned && (
+                              <HIcon
+                                icon={PinIcon}
+                                size={10}
+                                className="shrink-0 text-[#8b8f98]"
+                              />
+                            )}
+                          </div>
+                          <p className="truncate text-[10.5px] text-[#8b8f98]">
+                            {isTeamRow
+                              ? `${ws.memberCount} ${ws.memberCount === 1 ? "member" : "members"} · ${ws.projectCount} ${ws.projectCount === 1 ? "space" : "spaces"}`
+                              : `${ws.projectCount} ${ws.projectCount === 1 ? "space" : "spaces"}`}
+                          </p>
+                        </div>
+                      </button>
+
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        {active && (
+                          <HIcon
+                            icon={Tick02Icon}
+                            size={13}
+                            className="text-[#0f172a] group-hover:hidden dark:text-white"
+                          />
+                        )}
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={`${ws.name} options`}
+                              onClick={(e) => e.stopPropagation()}
+                              className={cn(
+                                "flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] outline-none transition hover:bg-[#e5e7eb] hover:text-[#0f172a] dark:hover:bg-[#2a2a32] dark:hover:text-white",
+                                active ? "hidden group-hover:flex" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                              )}
+                            >
+                              <HIcon icon={MoreHorizontalCircle01Icon} size={14} />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent
+                            side="right"
+                            align="start"
+                            sideOffset={6}
+                            className="w-40 rounded-[10px] border border-[#e5e7eb] bg-white p-1 shadow-none dark:border-[#27272c] dark:bg-[#111114]"
+                          >
+                            <DropdownMenuItem
+                              onClick={() => togglePinWs(ws.workspaceId)}
+                              className="rounded-[7px] px-2 py-1.5 text-[12px]"
+                            >
+                              <HIcon
+                                icon={pinned ? PinOffIcon : PinIcon}
+                                size={13}
+                                className="text-[#71717a]"
+                              />
+                              {pinned ? "Unpin" : "Pin"}
+                            </DropdownMenuItem>
+                            {canRename && (
+                              <DropdownMenuItem
+                                onClick={() => {
+                                  setWsSwitcherOpen(false);
+                                  setRenameWs(ws);
+                                  setRenameWsName(ws.name);
+                                }}
+                                className="rounded-[7px] px-2 py-1.5 text-[12px]"
+                              >
+                                <HIcon
+                                  icon={PencilEdit01Icon}
+                                  size={13}
+                                  className="text-[#71717a]"
+                                />
+                                Rename
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem
+                              onClick={() => {
+                                setWsSwitcherOpen(false);
+                                setActiveWorkspaceId(ws.workspaceId);
+                                navigate("/app/settings?tab=workspace");
+                                onNavigate?.();
+                              }}
+                              className="rounded-[7px] px-2 py-1.5 text-[12px]"
+                            >
+                              <HIcon
+                                icon={Settings01Icon}
+                                size={13}
+                                className="text-[#71717a]"
+                              />
+                              Settings
+                            </DropdownMenuItem>
+                            {(canLeave || canDelete) && <DropdownMenuSeparator />}
+                            {canLeave && (
+                              <DropdownMenuItem
+                                onClick={() => {
+                                  setWsSwitcherOpen(false);
+                                  setLeaveWs(ws);
+                                }}
+                                className="rounded-[7px] px-2 py-1.5 text-[12px] text-rose-600 focus:text-rose-600"
+                              >
+                                <HIcon icon={Logout01Icon} size={13} />
+                                Leave
+                              </DropdownMenuItem>
+                            )}
+                            {canDelete && (
+                              <DropdownMenuItem
+                                onClick={() => {
+                                  setWsSwitcherOpen(false);
+                                  setDeleteWs(ws);
+                                  setDeleteWsConfirm("");
+                                }}
+                                className="rounded-[7px] px-2 py-1.5 text-[12px] text-rose-600 focus:text-rose-600"
+                              >
+                                <HIcon icon={Delete01Icon} size={13} />
+                                Delete
+                              </DropdownMenuItem>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </div>
+                  );
+                };
+
+                return (
+                  <>
+                    {personalList.length > 0 && (
+                      <>
+                        <DropdownMenuLabel className="px-2 py-1 text-[11px] font-medium text-[#8b8f98]">
+                          Personal
+                        </DropdownMenuLabel>
+                        {personalList.map((ws) => renderWsRow(ws, false))}
+                      </>
+                    )}
+
+                    {teamList.length > 0 && (
+                      <>
+                        {personalList.length > 0 && <DropdownMenuSeparator />}
+                        <DropdownMenuLabel className="px-2 py-1 text-[11px] font-medium text-[#8b8f98]">
+                          Teams
+                        </DropdownMenuLabel>
+                        {teamList.map((ws) => renderWsRow(ws, true))}
+                      </>
+                    )}
+
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setWsSwitcherOpen(false);
+                        setWsType("TEAM");
+                        setWsDialogOpen(true);
+                        onNavigate?.();
+                      }}
+                      className="rounded-[8px] px-2 py-1.5 text-[12px]"
+                    >
+                      <HIcon icon={PlusSignIcon} size={13} className="text-[#71717a]" />
+                      Create team workspace
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setWsSwitcherOpen(false);
+                        setWsDialogOpen(true);
+                        onNavigate?.();
+                      }}
+                      className="rounded-[8px] px-2 py-1.5 text-[12px]"
+                    >
+                      <HIcon icon={UserAdd01Icon} size={13} className="text-[#71717a]" />
+                      Join with invite code
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setWsSwitcherOpen(false);
+                        navigate("/app/teams");
+                        onNavigate?.();
+                      }}
+                      className="rounded-[8px] px-2 py-1.5 text-[12px]"
+                    >
+                      <HIcon icon={UserGroupIcon} size={13} className="text-[#71717a]" />
+                      Manage accounts
+                    </DropdownMenuItem>
+                  </>
+                );
+              })()}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              navigate("/app");
+              onNavigate?.();
+            }}
+            className="flex w-full items-center rounded-[8px] px-1.5 py-1 text-left transition hover:bg-[#efeeec] dark:hover:bg-[#1b1b20]"
+          >
+            <div className="min-w-0 leading-tight">
+              <p className="truncate text-[14px] font-semibold tracking-[-0.015em] text-[#0a0a0a] dark:text-white">
+                Taskly
+              </p>
+              <p className="truncate text-[10.5px] text-[#8b8f98]">
+                {isPersonal ? "Personal Plan" : "Team Plan"}
+              </p>
+            </div>
+          </button>
+        )}
 
         {onNavigate && (
           <button
             type="button"
             onClick={() => setMobileOpen(false)}
-            className="ml-1 flex h-7 w-7 items-center justify-center rounded-[7px] text-[#71717a]"
+            className="ml-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-[#71717a]"
           >
             <HIcon icon={Cancel01Icon} size={15} />
           </button>
         )}
+        </div>
       </div>
 
       {/* Scrollable Context-Aware Panel Sections */}
-      <div className="flex-1 overflow-y-auto px-2.5 pb-4 space-y-5">
+      <div className="flex-1 overflow-y-auto px-2.5 pt-2 pb-4 space-y-5">
         {activeSection === "home" && (
           <>
             <div className="space-y-0.5 pt-1">
@@ -956,7 +1308,9 @@ export function AppShell() {
                   key={ch.id}
                   type="button"
                   onClick={() => {
-                    navigate(`/app/chat?channel=${ch.id}`);
+                    navigate(`/app/chat?channel=${ch.id}`, {
+                      state: { keepRail: "home" },
+                    });
                     onNavigate?.();
                   }}
                   className={cn(
@@ -1003,7 +1357,7 @@ export function AppShell() {
                   <button
                     key={m.id}
                     type="button"
-                    onClick={() => openDirectMessage(m)}
+                    onClick={() => openDirectMessage(m, true)}
                     className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
                   >
                     <UserAvatar
@@ -1454,7 +1808,7 @@ export function AppShell() {
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[16px] border border-[#e6e7eb] bg-white dark:border-[#232327] dark:bg-[#111114]">
           {/* Crisp Header with single grey bottom divider */}
           <header className="flex h-[54px] shrink-0 items-center justify-between gap-3 border-b border-[#e6e7eb] px-4 lg:px-5 dark:border-[#232327]">
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
@@ -1466,171 +1820,6 @@ export function AppShell() {
             <span className="shrink-0 text-[13.5px] font-medium text-[#52525b] dark:text-[#a1a1aa]">
               {pageTitle}
             </span>
-
-            {activeWorkspace && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label="Switch plan or workspace"
-                    className="inline-flex h-7 max-w-[230px] items-center gap-1.5 rounded-full border border-dotted border-[#c9cdd4] bg-white px-2.5 text-[12px] text-[#374151] outline-none transition hover:border-[#9ca3af] hover:bg-[#f9f9f8] focus-visible:border-[#a1a1aa] focus-visible:ring-1 focus-visible:ring-[#a1a1aa]/30 dark:border-[#3f3f46] dark:bg-[#141418] dark:text-[#d4d4d8] dark:hover:border-[#52525b] dark:hover:bg-[#1b1b20]"
-                  >
-                    <HIcon
-                      icon={isPersonal ? UserIcon : Building02Icon}
-                      size={12}
-                      className="shrink-0 text-[#71717a] dark:text-[#a1a1aa]"
-                    />
-                    <span className="truncate font-medium text-[#111827] dark:text-white">
-                      {isPersonal ? "Personal" : activeWorkspace.name}
-                    </span>
-                    {!isPersonal && (
-                      <span className="hidden shrink-0 text-[11px] text-[#8b8f98] sm:inline dark:text-[#71717a]">
-                        · Team
-                      </span>
-                    )}
-                    <HIcon
-                      icon={ArrowDown01Icon}
-                      size={12}
-                      className="shrink-0 text-[#8b8f98]"
-                    />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="start"
-                  sideOffset={8}
-                  className="w-[260px] rounded-[12px] border border-[#e5e7eb] bg-white p-1.5 shadow-none dark:border-[#27272c] dark:bg-[#111114]"
-                >
-                  {(() => {
-                    const personalList = workspaces.filter((w) => w.type === "PERSONAL");
-                    const teamList = workspaces.filter((w) => w.type === "TEAM");
-                    const switchTo = (ws: WorkspaceMembership) => {
-                      if (ws.workspaceId === activeWorkspace.workspaceId) return;
-                      setActiveWorkspaceId(ws.workspaceId);
-                      setSelectedTaskId(null);
-                      const qs = new URLSearchParams(location.search);
-                      if (qs.has("project") || qs.has("channel")) {
-                        navigate(location.pathname);
-                      }
-                      toast.success(`Switched to ${ws.name}`);
-                    };
-                    return (
-                      <>
-                        {personalList.length > 0 && (
-                          <>
-                            <DropdownMenuLabel className="px-2 py-1 text-[11px] font-medium text-[#8b8f98]">
-                              Personal
-                            </DropdownMenuLabel>
-                            {personalList.map((ws) => {
-                              const active = ws.workspaceId === activeWorkspace.workspaceId;
-                              return (
-                                <DropdownMenuItem
-                                  key={ws.workspaceId}
-                                  onClick={() => switchTo(ws)}
-                                  className="justify-between rounded-[8px] px-2 py-1.5"
-                                >
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border border-[#e5e7eb] bg-[#f9f9f8] text-[#52525b] dark:border-[#27272c] dark:bg-[#1a1a1f] dark:text-[#a1a1aa]">
-                                      <HIcon icon={UserIcon} size={12.5} />
-                                    </span>
-                                    <div className="min-w-0">
-                                      <p className="truncate text-[12.5px] font-medium text-[#0f172a] dark:text-white">
-                                        {ws.name}
-                                      </p>
-                                      <p className="text-[11px] text-[#8b8f98]">
-                                        {ws.projectCount}{" "}
-                                        {ws.projectCount === 1 ? "space" : "spaces"}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  {active && (
-                                    <HIcon
-                                      icon={Tick02Icon}
-                                      size={14}
-                                      className="shrink-0 text-[#0f172a] dark:text-white"
-                                    />
-                                  )}
-                                </DropdownMenuItem>
-                              );
-                            })}
-                          </>
-                        )}
-
-                        {teamList.length > 0 && (
-                          <>
-                            {personalList.length > 0 && <DropdownMenuSeparator />}
-                            <DropdownMenuLabel className="px-2 py-1 text-[11px] font-medium text-[#8b8f98]">
-                              Teams
-                            </DropdownMenuLabel>
-                            {teamList.map((ws) => {
-                              const active = ws.workspaceId === activeWorkspace.workspaceId;
-                              return (
-                                <DropdownMenuItem
-                                  key={ws.workspaceId}
-                                  onClick={() => switchTo(ws)}
-                                  className="justify-between rounded-[8px] px-2 py-1.5"
-                                >
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border border-[#e5e7eb] bg-[#f9f9f8] text-[#52525b] dark:border-[#27272c] dark:bg-[#1a1a1f] dark:text-[#a1a1aa]">
-                                      <HIcon icon={Building02Icon} size={12.5} />
-                                    </span>
-                                    <div className="min-w-0">
-                                      <p className="truncate text-[12.5px] font-medium text-[#0f172a] dark:text-white">
-                                        {ws.name}
-                                      </p>
-                                      <p className="text-[11px] text-[#8b8f98]">
-                                        {ws.memberCount}{" "}
-                                        {ws.memberCount === 1 ? "member" : "members"} ·{" "}
-                                        {ws.projectCount}{" "}
-                                        {ws.projectCount === 1 ? "space" : "spaces"}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  {active && (
-                                    <HIcon
-                                      icon={Tick02Icon}
-                                      size={14}
-                                      className="shrink-0 text-[#0f172a] dark:text-white"
-                                    />
-                                  )}
-                                </DropdownMenuItem>
-                              );
-                            })}
-                          </>
-                        )}
-
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onClick={() => {
-                            setWsType("TEAM");
-                            setWsDialogOpen(true);
-                          }}
-                          className="rounded-[8px] px-2 py-1.5 text-[12.5px]"
-                        >
-                          <HIcon icon={PlusSignIcon} size={13.5} className="text-[#71717a]" />
-                          Create team workspace
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => {
-                            setWsDialogOpen(true);
-                          }}
-                          className="rounded-[8px] px-2 py-1.5 text-[12.5px]"
-                        >
-                          <HIcon icon={UserAdd01Icon} size={13.5} className="text-[#71717a]" />
-                          Join with invite code
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => navigate("/app/teams")}
-                          className="rounded-[8px] px-2 py-1.5 text-[12.5px]"
-                        >
-                          <HIcon icon={UserGroupIcon} size={13.5} className="text-[#71717a]" />
-                          Manage accounts
-                        </DropdownMenuItem>
-                      </>
-                    );
-                  })()}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -2278,6 +2467,129 @@ export function AppShell() {
               </div>
             </form>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rename Workspace Modal */}
+      <Dialog
+        open={Boolean(renameWs)}
+        onOpenChange={(open) => {
+          if (!open) setRenameWs(null);
+        }}
+      >
+        <DialogContent className="max-w-sm rounded-[16px] border-[#e5e7eb] shadow-none dark:border-[#27272c] dark:bg-[#111114]">
+          <DialogHeader>
+            <DialogTitle className="text-[16px]">Rename workspace</DialogTitle>
+            <DialogDescription className="text-[12.5px]">
+              Update the display name for {renameWs?.name}.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleRenameWs} className="space-y-3">
+            <div>
+              <Label>Workspace name</Label>
+              <Input
+                value={renameWsName}
+                onChange={(e) => setRenameWsName(e.target.value)}
+                maxLength={80}
+                autoFocus
+                className="mt-1.5 h-9 rounded-[9px]"
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setRenameWs(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" size="sm" disabled={renameWsName.trim().length < 2}>
+                Save name
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Leave Workspace Modal */}
+      <Dialog
+        open={Boolean(leaveWs)}
+        onOpenChange={(open) => {
+          if (!open) setLeaveWs(null);
+        }}
+      >
+        <DialogContent className="max-w-sm rounded-[16px] border-[#e5e7eb] shadow-none dark:border-[#27272c] dark:bg-[#111114]">
+          <DialogHeader>
+            <DialogTitle className="text-[16px]">Leave {leaveWs?.name}</DialogTitle>
+            <DialogDescription className="text-[12.5px]">
+              You will lose access to all spaces and channels here, and your open tasks will be unassigned.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setLeaveWs(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={handleLeaveWs}
+            >
+              Leave workspace
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Workspace Modal */}
+      <Dialog
+        open={Boolean(deleteWs)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteWs(null);
+        }}
+      >
+        <DialogContent className="max-w-sm rounded-[16px] border-[#e5e7eb] shadow-none dark:border-[#27272c] dark:bg-[#111114]">
+          <DialogHeader>
+            <DialogTitle className="text-[16px]">Delete workspace</DialogTitle>
+            <DialogDescription className="text-[12.5px]">
+              Type{" "}
+              <span className="font-semibold text-[#0f172a] dark:text-white">
+                {deleteWs?.name}
+              </span>{" "}
+              to permanently delete it and all its data.
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            value={deleteWsConfirm}
+            onChange={(e) => setDeleteWsConfirm(e.target.value)}
+            placeholder={deleteWs?.name}
+            className="h-9 rounded-[9px]"
+          />
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setDeleteWs(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={deleteWsConfirm !== deleteWs?.name}
+              onClick={handleDeleteWs}
+            >
+              Delete permanently
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
