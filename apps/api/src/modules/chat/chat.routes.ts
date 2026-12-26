@@ -29,16 +29,25 @@ chatRouter.get(
   "/:wid/channels",
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
+    const isAdminOrOwner = req.workspaceRole === "OWNER" || req.workspaceRole === "ADMIN";
     const channels = await prisma.channel.findMany({
       where: {
         workspaceId: req.workspaceId!,
         OR: [
-          { type: { not: "DM" } },
-          { members: { some: { userId: req.user!.id } } },
+          { type: { not: "DM" }, isPrivate: false },
+          { type: "DM", members: { some: { userId: req.user!.id } } },
+          ...(isAdminOrOwner
+            ? [{ type: { not: "DM" as const }, isPrivate: true }]
+            : [{ type: { not: "DM" as const }, isPrivate: true, members: { some: { userId: req.user!.id } } }]),
         ],
       },
       include: {
         _count: { select: { messages: true } },
+        members: {
+          where: { userId: req.user!.id },
+          select: { lastReadAt: true },
+          take: 1,
+        },
         messages: {
           orderBy: { createdAt: "desc" },
           take: 1,
@@ -47,16 +56,33 @@ chatRouter.get(
       },
       orderBy: [{ type: "asc" }, { name: "asc" }],
     });
+
+    const unreadCounts = await Promise.all(
+      channels.map(async (c) => {
+        const lastReadAt = c.members[0]?.lastReadAt;
+        if (!lastReadAt) return 0;
+        return prisma.message.count({
+          where: {
+            channelId: c.id,
+            authorId: { not: req.user!.id },
+            createdAt: { gt: lastReadAt },
+          },
+        });
+      })
+    );
+
     res.json(
-      channels.map((c) => ({
+      channels.map((c, idx) => ({
         id: c.id,
         workspaceId: c.workspaceId,
         name: c.name,
         description: c.description,
         type: c.type,
+        isPrivate: c.isPrivate,
         projectId: c.projectId,
         teamId: c.teamId,
         messageCount: c._count.messages,
+        unreadCount: unreadCounts[idx],
         lastMessageAt: c.messages[0]?.createdAt.toISOString() ?? null,
         lastMessagePreview: c.messages[0]?.body.slice(0, 80) ?? null,
       }))
@@ -70,7 +96,7 @@ chatRouter.post(
   requirePermission("chat:send"),
   validateBody(createChannelSchema),
   asyncHandler(async (req, res) => {
-    const { name, description, type, projectId, teamId, memberIds } = req.body;
+    const { name, description, type, isPrivate, projectId, teamId, memberIds } = req.body;
     const members = Array.from(new Set([req.user!.id, ...(memberIds ?? [])]));
 
     // Reuse existing 1:1 DM channel between the same two users
@@ -90,9 +116,11 @@ chatRouter.post(
           name: existing.name,
           description: existing.description,
           type: existing.type,
+          isPrivate: existing.isPrivate,
           projectId: existing.projectId,
           teamId: existing.teamId,
           messageCount: existing._count.messages,
+          unreadCount: 0,
           lastMessageAt: null,
           lastMessagePreview: null,
         });
@@ -105,6 +133,7 @@ chatRouter.post(
         name: slugify(name) || name.toLowerCase(),
         description: description ?? null,
         type,
+        isPrivate: type === "DM" ? false : Boolean(isPrivate),
         projectId: projectId ?? null,
         teamId: teamId ?? null,
         members: { create: members.map((userId) => ({ userId })) },
@@ -116,9 +145,11 @@ chatRouter.post(
       name: channel.name,
       description: channel.description,
       type: channel.type,
+      isPrivate: channel.isPrivate,
       projectId: channel.projectId,
       teamId: channel.teamId,
       messageCount: 0,
+      unreadCount: 0,
       lastMessageAt: null,
       lastMessagePreview: null,
     });
@@ -148,6 +179,8 @@ chatRouter.patch(
             : undefined,
         description:
           req.body.description !== undefined ? req.body.description : undefined,
+        isPrivate:
+          req.body.isPrivate !== undefined ? Boolean(req.body.isPrivate) : undefined,
       },
       include: { _count: { select: { messages: true } } },
     });
@@ -158,9 +191,11 @@ chatRouter.patch(
       name: updated.name,
       description: updated.description,
       type: updated.type,
+      isPrivate: updated.isPrivate,
       projectId: updated.projectId,
       teamId: updated.teamId,
       messageCount: updated._count.messages,
+      unreadCount: 0,
       lastMessageAt: null,
       lastMessagePreview: null,
     });
@@ -192,11 +227,12 @@ chatRouter.get(
       where: { id: req.params.cid, workspaceId: req.workspaceId! },
     });
     if (!channel) throw AppError.notFound("Channel not found");
-    if (channel.type === "DM") {
-      const dmMember = await prisma.channelMember.findUnique({
+    const isAdminOrOwner = req.workspaceRole === "OWNER" || req.workspaceRole === "ADMIN";
+    if (channel.type === "DM" || (channel.isPrivate && !isAdminOrOwner)) {
+      const chMember = await prisma.channelMember.findUnique({
         where: { channelId_userId: { channelId: channel.id, userId: req.user!.id } },
       });
-      if (!dmMember) throw AppError.forbidden("You do not have access to this direct message");
+      if (!chMember) throw AppError.forbidden("You do not have access to this channel");
     }
 
     const messages = await prisma.message.findMany({
@@ -238,11 +274,12 @@ chatRouter.post(
       where: { id: req.params.cid, workspaceId: req.workspaceId! },
     });
     if (!channel) throw AppError.notFound("Channel not found");
-    if (channel.type === "DM") {
-      const dmMember = await prisma.channelMember.findUnique({
+    const isAdminOrOwner = req.workspaceRole === "OWNER" || req.workspaceRole === "ADMIN";
+    if (channel.type === "DM" || (channel.isPrivate && !isAdminOrOwner)) {
+      const chMember = await prisma.channelMember.findUnique({
         where: { channelId_userId: { channelId: channel.id, userId: req.user!.id } },
       });
-      if (!dmMember) throw AppError.forbidden("You do not have access to this direct message");
+      if (!chMember) throw AppError.forbidden("You do not have access to this channel");
     }
 
     const msg = await prisma.message.create({
@@ -369,6 +406,23 @@ chatRouter.post(
     await prisma.message.update({ where: { id: msg.id }, data: { reactions } });
     emitToChannel(msg.channelId, "chat:reaction", { messageId: msg.id, reactions });
     res.json({ messageId: msg.id, reactions });
+  })
+);
+
+chatRouter.post(
+  "/:wid/channels/:cid/read",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const channel = await prisma.channel.findFirst({
+      where: { id: req.params.cid, workspaceId: req.workspaceId! },
+    });
+    if (!channel) throw AppError.notFound("Channel not found");
+    await prisma.channelMember.upsert({
+      where: { channelId_userId: { channelId: channel.id, userId: req.user!.id } },
+      update: { lastReadAt: new Date() },
+      create: { channelId: channel.id, userId: req.user!.id, lastReadAt: new Date() },
+    });
+    res.json({ ok: true });
   })
 );
 

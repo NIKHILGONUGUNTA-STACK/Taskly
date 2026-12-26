@@ -215,6 +215,7 @@ export const createChannelSchema = z.object({
   name: z.string().trim().min(1).max(60),
   description: z.string().trim().max(240).optional(),
   type: z.enum(CHANNEL_TYPES).default("PUBLIC"),
+  isPrivate: z.boolean().optional(),
   projectId: z.string().cuid().nullable().optional(),
   teamId: z.string().cuid().nullable().optional(),
   memberIds: z.array(z.string().cuid()).optional(),
@@ -223,6 +224,12 @@ export const createChannelSchema = z.object({
 export const updateChannelSchema = z.object({
   name: z.string().trim().min(1).max(60).optional(),
   description: z.string().trim().max(240).nullable().optional(),
+  isPrivate: z.boolean().optional(),
+});
+
+export const addProjectMemberSchema = z.object({
+  userId: z.string().cuid(),
+  role: z.enum(["LEAD", "MEMBER", "VIEWER"]).default("MEMBER"),
 });
 
 export const createMessageSchema = z.object({

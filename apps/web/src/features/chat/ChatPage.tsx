@@ -7,6 +7,7 @@ import {
   Cancel01Icon,
   Delete01Icon,
   HashtagIcon,
+  LockIcon,
   MoreHorizontalCircle01Icon,
   PencilEdit01Icon,
   SentIcon,
@@ -134,7 +135,12 @@ export function ChatPage() {
     setEditingMsgId(null);
     setReactOpenFor(null);
     setTypingUsers({});
-  }, [activeChannelId]);
+    if (wid && activeChannelId) {
+      api.post(`/workspaces/${wid}/channels/${activeChannelId}/read`, {}).then(() => {
+        qc.invalidateQueries({ queryKey: ["channels", wid] });
+      }).catch(() => {});
+    }
+  }, [activeChannelId, wid, qc]);
 
   const { data: messages = [], isLoading: messagesLoading } = useQuery({
     queryKey: ["messages", wid, activeChannelId],
@@ -604,7 +610,11 @@ export function ChatPage() {
         {/* Header */}
         <div className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[#eceef1] px-4 dark:border-[#232327]">
           <div className="flex min-w-0 items-center gap-2">
-            <HIcon icon={HashtagIcon} size={15} className="shrink-0 text-[#71717a]" />
+            <HIcon
+              icon={activeChannel.isPrivate ? LockIcon : HashtagIcon}
+              size={15}
+              className="shrink-0 text-[#71717a]"
+            />
             <h1 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-[#0f172a] dark:text-white">
               {activeChannel.name}
             </h1>

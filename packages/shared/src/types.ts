@@ -106,6 +106,16 @@ export interface ProjectDTO {
   folder: { id: string; name: string; color: string } | null;
   sections: SectionDTO[];
   linkedChannelId: string | null;
+  memberCount?: number;
+}
+
+export interface ProjectMemberDTO {
+  id: string;
+  projectId: string;
+  userId: string;
+  role: "LEAD" | "MEMBER" | "VIEWER";
+  user: UserSummary;
+  createdAt: string;
 }
 
 export interface SubtaskDTO {
@@ -225,9 +235,11 @@ export interface ChannelDTO {
   name: string;
   description: string | null;
   type: ChannelType;
+  isPrivate: boolean;
   projectId: string | null;
   teamId: string | null;
   messageCount: number;
+  unreadCount?: number;
   lastMessageAt: string | null;
   lastMessagePreview: string | null;
 }

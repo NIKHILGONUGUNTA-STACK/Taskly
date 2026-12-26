@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  addProjectMemberSchema,
   createFolderSchema,
   createProjectSchema,
   createSectionSchema,
@@ -100,8 +101,20 @@ projectRouter.get(
   "/:wid/projects",
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
+    const isAdminOrOwner = req.workspaceRole === "OWNER" || req.workspaceRole === "ADMIN";
     const projects = await prisma.project.findMany({
-      where: { workspaceId: req.workspaceId! },
+      where: {
+        workspaceId: req.workspaceId!,
+        ...(isAdminOrOwner
+          ? {}
+          : {
+              OR: [
+                { isPrivate: false },
+                { leadId: req.user!.id },
+                { members: { some: { userId: req.user!.id } } },
+              ],
+            }),
+      },
       include: {
         lead: { select: userSummarySelect },
         team: { select: { id: true, name: true, color: true } },
@@ -109,6 +122,7 @@ projectRouter.get(
         sections: { orderBy: { position: "asc" } },
         tasks: { select: { status: true, dueDate: true } },
         channels: { select: { id: true }, take: 1 },
+        _count: { select: { members: true } },
       },
       orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
     });
@@ -142,6 +156,7 @@ projectRouter.get(
           folder: p.folder,
           sections: p.sections,
           linkedChannelId: p.channels[0]?.id ?? null,
+          memberCount: p._count.members,
         };
       })
     );
@@ -170,6 +185,9 @@ projectRouter.post(
         leadId: data.leadId ?? req.user!.id,
         startDate: parseOptionalDate(data.startDate),
         dueDate: parseOptionalDate(data.dueDate),
+        members: {
+          create: [{ userId: req.user!.id, role: "LEAD" }],
+        },
         sections: {
           create: [
             { name: "Backlog", position: 0 },
@@ -197,6 +215,7 @@ projectRouter.post(
         name: slugify(data.name) || data.key.toLowerCase(),
         description: `Project discussion for ${data.name}`,
         type: "PROJECT",
+        isPrivate: data.isPrivate ?? false,
         members: { create: { userId: req.user!.id } },
         messages: {
           create: {
@@ -321,5 +340,95 @@ projectRouter.post(
       },
     });
     res.status(201).json(sec);
+  })
+);
+
+// ---- Space Members & Private ACLs ----
+projectRouter.get(
+  "/:wid/projects/:pid/members",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const project = await prisma.project.findFirst({
+      where: { id: req.params.pid, workspaceId: req.workspaceId! },
+    });
+    if (!project) throw AppError.notFound("Space not found");
+
+    const rows = await prisma.projectMember.findMany({
+      where: { projectId: project.id },
+      include: { user: { select: userSummarySelect } },
+      orderBy: { createdAt: "asc" },
+    });
+
+    res.json(
+      rows.map((r) => ({
+        id: r.id,
+        projectId: r.projectId,
+        userId: r.userId,
+        role: r.role,
+        user: r.user,
+        createdAt: r.createdAt.toISOString(),
+      }))
+    );
+  })
+);
+
+projectRouter.post(
+  "/:wid/projects/:pid/members",
+  requireWorkspaceMember,
+  requirePermission("projects:manage"),
+  validateBody(addProjectMemberSchema),
+  asyncHandler(async (req, res) => {
+    const project = await prisma.project.findFirst({
+      where: { id: req.params.pid, workspaceId: req.workspaceId! },
+    });
+    if (!project) throw AppError.notFound("Space not found");
+
+    const wsMember = await prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId: req.workspaceId!, userId: req.body.userId } },
+    });
+    if (!wsMember) throw AppError.badRequest("User is not a member of this workspace");
+
+    const row = await prisma.projectMember.upsert({
+      where: { projectId_userId: { projectId: project.id, userId: req.body.userId } },
+      update: { role: req.body.role },
+      create: { projectId: project.id, userId: req.body.userId, role: req.body.role },
+      include: { user: { select: userSummarySelect } },
+    });
+
+    // Also add member to linked private channel if one exists
+    const linked = await prisma.channel.findFirst({ where: { projectId: project.id } });
+    if (linked) {
+      await prisma.channelMember.upsert({
+        where: { channelId_userId: { channelId: linked.id, userId: req.body.userId } },
+        update: {},
+        create: { channelId: linked.id, userId: req.body.userId },
+      });
+    }
+
+    res.status(201).json({
+      id: row.id,
+      projectId: row.projectId,
+      userId: row.userId,
+      role: row.role,
+      user: row.user,
+      createdAt: row.createdAt.toISOString(),
+    });
+  })
+);
+
+projectRouter.delete(
+  "/:wid/projects/:pid/members/:uid",
+  requireWorkspaceMember,
+  requirePermission("projects:manage"),
+  asyncHandler(async (req, res) => {
+    const project = await prisma.project.findFirst({
+      where: { id: req.params.pid, workspaceId: req.workspaceId! },
+    });
+    if (!project) throw AppError.notFound("Space not found");
+
+    await prisma.projectMember.deleteMany({
+      where: { projectId: project.id, userId: req.params.uid },
+    });
+    res.json({ ok: true });
   })
 );

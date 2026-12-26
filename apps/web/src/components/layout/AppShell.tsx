@@ -178,6 +178,8 @@ export function AppShell() {
   const [chOpen, setChOpen] = useState(false);
   const [chName, setChName] = useState("");
   const [chDesc, setChDesc] = useState("");
+  const [chIsPrivate, setChIsPrivate] = useState(false);
+  const [chMemberIds, setChMemberIds] = useState<string[]>([]);
 
   const [dmOpen, setDmOpen] = useState(false);
 
@@ -402,11 +404,15 @@ export function AppShell() {
         name: chName.trim(),
         description: chDesc.trim() || undefined,
         type: "PUBLIC",
+        isPrivate: isPersonal ? false : chIsPrivate,
+        memberIds: !isPersonal && chIsPrivate ? chMemberIds : undefined,
       }),
     onSuccess: (created) => {
       toast.success(`#${created.name} created`);
       setChName("");
       setChDesc("");
+      setChIsPrivate(false);
+      setChMemberIds([]);
       setChOpen(false);
       qc.invalidateQueries({ queryKey: ["channels", wid] });
       navigate(`/app/chat?channel=${created.id}`);
@@ -942,14 +948,25 @@ export function AppShell() {
                     onNavigate?.();
                   }}
                   className={cn(
-                    "flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
+                    "flex h-[30px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
                     location.pathname === "/app/chat" && searchParams.get("channel") === ch.id
                       ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
                       : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
                   )}
                 >
-                  <HIcon icon={HashtagIcon} size={13} className="shrink-0 text-[#9ca3af]" />
-                  <span className="truncate">{ch.name}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <HIcon
+                      icon={ch.isPrivate ? LockIcon : HashtagIcon}
+                      size={13}
+                      className="shrink-0 text-[#9ca3af]"
+                    />
+                    <span className="truncate">{ch.name}</span>
+                  </span>
+                  {Boolean(ch.unreadCount && ch.unreadCount > 0) && (
+                    <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
+                      {ch.unreadCount}
+                    </span>
+                  )}
                 </button>
               ))}
               {can("chat:send") && (
@@ -1091,14 +1108,25 @@ export function AppShell() {
                     onNavigate?.();
                   }}
                   className={cn(
-                    "flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
+                    "flex h-[30px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
                     searchParams.get("channel") === ch.id
                       ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
                       : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
                   )}
                 >
-                  <HIcon icon={HashtagIcon} size={13} className="shrink-0 text-[#9ca3af]" />
-                  <span className="truncate">{ch.name}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <HIcon
+                      icon={ch.isPrivate ? LockIcon : HashtagIcon}
+                      size={13}
+                      className="shrink-0 text-[#9ca3af]"
+                    />
+                    <span className="truncate">{ch.name}</span>
+                  </span>
+                  {Boolean(ch.unreadCount && ch.unreadCount > 0) && (
+                    <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
+                      {ch.unreadCount}
+                    </span>
+                  )}
                 </button>
               ))}
               {can("chat:send") && (
@@ -1931,6 +1959,55 @@ export function AppShell() {
                 className="mt-1.5"
               />
             </div>
+            {!isPersonal && (
+              <>
+                <div className="flex items-center justify-between rounded-[10px] border border-[#eceef1] bg-[#f9f9f8] px-3 py-2 dark:border-[#232327] dark:bg-[#16161b]">
+                  <div className="flex items-center gap-2">
+                    <HIcon icon={LockIcon} size={14} className="text-[#71717a]" />
+                    <div>
+                      <p className="text-[12.5px] font-medium text-[#0f172a] dark:text-white">
+                        Private channel
+                      </p>
+                      <p className="text-[11px] text-[#8b8f98]">
+                        Only invited members can view and message
+                      </p>
+                    </div>
+                  </div>
+                  <Switch checked={chIsPrivate} onCheckedChange={setChIsPrivate} />
+                </div>
+                {chIsPrivate && dmMembers.length > 0 && (
+                  <div className="max-h-36 space-y-1 overflow-y-auto rounded-[10px] border border-[#eceef1] p-2 dark:border-[#232327]">
+                    <p className="px-1 text-[10.5px] font-medium text-[#8b8f98]">
+                      Invite members
+                    </p>
+                    {dmMembers.map((m) => {
+                      const checked = chMemberIds.includes(m.userId);
+                      return (
+                        <label
+                          key={m.userId}
+                          className="flex cursor-pointer items-center gap-2 rounded-[7px] px-1.5 py-1 text-[12px] hover:bg-[#f2f3f5] dark:hover:bg-[#1c1c22]"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setChMemberIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, m.userId]
+                                  : prev.filter((id) => id !== m.userId)
+                              )
+                            }
+                            className="h-3.5 w-3.5 accent-[#111113]"
+                          />
+                          <UserAvatar user={m.user} size="xs" className="h-5 w-5" />
+                          <span className="truncate">{m.user.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
             <DialogFooter>
               <Button type="submit" disabled={createChannelMutation.isPending}>
                 Create Channel

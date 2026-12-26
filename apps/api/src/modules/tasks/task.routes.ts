@@ -74,6 +74,17 @@ taskRouter.get(
       ];
     }
 
+    const isAdminOrOwner = req.workspaceRole === "OWNER" || req.workspaceRole === "ADMIN";
+    if (!isAdminOrOwner) {
+      where.project = {
+        OR: [
+          { isPrivate: false },
+          { leadId: req.user!.id },
+          { members: { some: { userId: req.user!.id } } },
+        ],
+      };
+    }
+
     const tasks = await prisma.task.findMany({
       where,
       include: taskInclude,
