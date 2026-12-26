@@ -37,7 +37,9 @@ inboxRouter.get(
       isArchived: rawFilter === "archived",
     };
     if (rawFilter === "unread") where.isRead = false;
-    else if (typeMap[rawFilter]) {
+    else if (rawFilter === "assigned_mentions" || rawFilter === "assigned-mentions") {
+      where.type = { in: ["ASSIGNMENT", "MENTION"] };
+    } else if (typeMap[rawFilter]) {
       where.type = typeMap[rawFilter];
     }
 

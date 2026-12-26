@@ -68,6 +68,7 @@ function serializeUser(u: {
   email: string;
   jobTitle: string | null;
   bio: string | null;
+  githubUsername: string | null;
   avatarUrl: string | null;
   avatarColor: string;
   timezone: string;
@@ -80,6 +81,7 @@ function serializeUser(u: {
     email: u.email,
     jobTitle: u.jobTitle,
     bio: u.bio,
+    githubUsername: u.githubUsername,
     avatarUrl: u.avatarUrl,
     avatarColor: u.avatarColor,
     timezone: u.timezone,
@@ -692,7 +694,15 @@ authRouter.patch(
   asyncHandler(async (req, res) => {
     const userRow = await prisma.user.update({
       where: { id: req.user!.id },
-      data: req.body,
+      data: {
+        ...req.body,
+        githubUsername:
+          req.body.githubUsername !== undefined
+            ? req.body.githubUsername?.trim()
+              ? req.body.githubUsername.trim().toLowerCase()
+              : null
+            : undefined,
+      },
       select: userSummarySelect,
     });
     res.json({ user: serializeUser(userRow) });

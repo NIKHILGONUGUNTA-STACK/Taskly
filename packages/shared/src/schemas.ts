@@ -32,6 +32,13 @@ export const updateProfileSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
   jobTitle: z.string().trim().max(80).nullable().optional(),
   bio: z.string().trim().max(400).nullable().optional(),
+  githubUsername: z
+    .string()
+    .trim()
+    .max(39)
+    .regex(/^[a-zA-Z0-9-]*$/, "GitHub username can only contain letters, numbers, and hyphens")
+    .nullable()
+    .optional(),
   avatarColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   timezone: z.string().trim().max(64).optional(),
 });
@@ -110,6 +117,15 @@ export const createProjectSchema = z.object({
   status: z.enum(PROJECT_STATUSES).default("ACTIVE"),
   isPinned: z.boolean().optional(),
   isPrivate: z.boolean().optional(),
+  githubRepo: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "Use owner/repo format (e.g. acme/web)")
+    .or(z.literal(""))
+    .nullable()
+    .optional(),
+  githubAutoComplete: z.boolean().optional(),
+  githubPostToChannel: z.boolean().optional(),
   folderId: z.string().cuid().nullable().optional(),
   teamId: z.string().cuid().nullable().optional(),
   leadId: z.string().cuid().nullable().optional(),
@@ -129,6 +145,7 @@ export const createSectionSchema = z.object({
 export const createTaskSchema = z.object({
   projectId: z.string().cuid(),
   sectionId: z.string().cuid().nullable().optional(),
+  milestoneId: z.string().cuid().nullable().optional(),
   title: z.string().trim().min(1, "Task title is required").max(180),
   description: z.string().trim().max(5000).optional(),
   status: z.enum(TASK_STATUSES).default("TODO"),
@@ -149,6 +166,7 @@ export const updateTaskSchema = z.object({
   status: z.enum(TASK_STATUSES).optional(),
   priority: z.enum(TASK_PRIORITIES).optional(),
   sectionId: z.string().cuid().nullable().optional(),
+  milestoneId: z.string().cuid().nullable().optional(),
   assigneeId: z.string().cuid().nullable().optional(),
   reviewerId: z.string().cuid().nullable().optional(),
   startDate: z.string().nullable().optional(),
@@ -215,6 +233,7 @@ export const createChannelSchema = z.object({
   name: z.string().trim().min(1).max(60),
   description: z.string().trim().max(240).optional(),
   type: z.enum(CHANNEL_TYPES).default("PUBLIC"),
+  isPrivate: z.boolean().optional(),
   projectId: z.string().cuid().nullable().optional(),
   teamId: z.string().cuid().nullable().optional(),
   memberIds: z.array(z.string().cuid()).optional(),
@@ -223,6 +242,41 @@ export const createChannelSchema = z.object({
 export const updateChannelSchema = z.object({
   name: z.string().trim().min(1).max(60).optional(),
   description: z.string().trim().max(240).nullable().optional(),
+  isPrivate: z.boolean().optional(),
+});
+
+export const addProjectMemberSchema = z.object({
+  userId: z.string().cuid(),
+  role: z.enum(["LEAD", "MEMBER", "VIEWER"]).default("MEMBER"),
+});
+
+export const createDocSchema = z.object({
+  title: z.string().trim().min(1, "Title is required").max(160),
+  content: z.string().max(50000).default(""),
+  isPinned: z.boolean().optional(),
+});
+
+export const updateDocSchema = z.object({
+  title: z.string().trim().min(1).max(160).optional(),
+  content: z.string().max(50000).optional(),
+  isPinned: z.boolean().optional(),
+});
+
+export const createMilestoneSchema = z.object({
+  title: z.string().trim().min(1, "Title is required").max(120),
+  description: z.string().trim().max(400).optional(),
+  dueDate: z.string().nullable().optional(),
+});
+
+export const updateMilestoneSchema = z.object({
+  title: z.string().trim().min(1).max(120).optional(),
+  description: z.string().trim().max(400).nullable().optional(),
+  dueDate: z.string().nullable().optional(),
+  status: z.enum(["OPEN", "COMPLETED"]).optional(),
+});
+
+export const createDependencySchema = z.object({
+  dependsOnTaskId: z.string().cuid(),
 });
 
 export const createMessageSchema = z.object({

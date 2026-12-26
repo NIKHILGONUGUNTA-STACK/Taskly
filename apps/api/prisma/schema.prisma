@@ -104,6 +104,7 @@ model User {
   emailVerifiedAt DateTime?
   jobTitle        String?
   bio             String?
+  githubUsername  String?
   avatarUrl       String?
   avatarColor     String    @default("#2563EB")
   timezone        String    @default("Asia/Kolkata")
@@ -118,6 +119,8 @@ model User {
   ledTeams            Team[]                @relation("TeamLead")
   teamMemberships     TeamMember[]
   ledProjects         Project[]             @relation("ProjectLead")
+  projectMemberships  ProjectMember[]
+  authoredDocs        ProjectDoc[]
   assignedTasks       Task[]                @relation("TaskAssignee")
   tasksAssignedByMe   Task[]                @relation("TaskAssigner")
   reviewTasks         Task[]                @relation("TaskReviewer")
@@ -302,10 +305,13 @@ model Project {
   key         String
   description String?
   color       String        @default("#2563EB")
-  status      ProjectStatus @default(ACTIVE)
-  isPinned    Boolean       @default(false)
-  isPrivate   Boolean       @default(false)
-  startDate   DateTime?
+  status              ProjectStatus @default(ACTIVE)
+  isPinned            Boolean       @default(false)
+  isPrivate           Boolean       @default(false)
+  githubRepo          String?
+  githubAutoComplete  Boolean       @default(false)
+  githubPostToChannel Boolean       @default(true)
+  startDate           DateTime?
   dueDate     DateTime?
   taskSeq     Int           @default(0)
   createdAt   DateTime      @default(now())
@@ -315,13 +321,76 @@ model Project {
   folder    Folder?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
   team      Team?     @relation(fields: [teamId], references: [id], onDelete: SetNull)
   lead      User?     @relation("ProjectLead", fields: [leadId], references: [id], onDelete: SetNull)
-  sections  Section[]
-  tasks     Task[]
+  sections   Section[]
+  members    ProjectMember[]
+  docs       ProjectDoc[]
+  milestones Milestone[]
+  tasks      Task[]
   channels  Channel[]
   meetings  Meeting[]
 
   @@unique([workspaceId, key])
   @@index([workspaceId])
+}
+
+model ProjectMember {
+  id        String   @id @default(cuid())
+  projectId String
+  userId    String
+  role      String   @default("MEMBER")
+  createdAt DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId])
+}
+
+model ProjectDoc {
+  id        String   @id @default(cuid())
+  projectId String
+  authorId  String?
+  title     String
+  content   String   @default("")
+  isPinned  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  author  User?   @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, updatedAt])
+}
+
+model Milestone {
+  id          String    @id @default(cuid())
+  projectId   String
+  title       String
+  description String?
+  dueDate     DateTime?
+  status      String    @default("OPEN")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks   Task[]
+
+  @@index([projectId])
+}
+
+model TaskDependency {
+  id              String   @id @default(cuid())
+  taskId          String
+  dependsOnTaskId String
+  createdAt       DateTime @default(now())
+
+  task      Task @relation("TaskBlockedBy", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOn Task @relation("TaskBlocking", fields: [dependsOnTaskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, dependsOnTaskId])
+  @@index([taskId])
+  @@index([dependsOnTaskId])
 }
 
 model Section {
@@ -343,6 +412,7 @@ model Task {
   workspaceId   String
   projectId     String
   sectionId     String?
+  milestoneId   String?
   code          String
   title         String
   description   String?
@@ -365,6 +435,7 @@ model Task {
   workspace    Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   project      Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
   section      Section?            @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  milestone    Milestone?          @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
   assignee     User?               @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
   assignedBy   User?               @relation("TaskAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
   reviewer     User?               @relation("TaskReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
@@ -372,6 +443,8 @@ model Task {
   comments     Comment[]
   attachments  Attachment[]
   links        TaskLink[]
+  blockedBy    TaskDependency[]    @relation("TaskBlockedBy")
+  blocking     TaskDependency[]    @relation("TaskBlocking")
   activities   ActivityLog[]
   inboxItems   InboxItem[]
   chatMessages Message[]
@@ -519,6 +592,7 @@ model Channel {
   name        String
   description String?
   type        ChannelType @default(PUBLIC)
+  isPrivate   Boolean     @default(false)
   createdAt   DateTime    @default(now())
 
   workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)

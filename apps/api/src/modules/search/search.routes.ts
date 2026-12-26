@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { prisma } from "../../config/prisma.js";
+import { getAccessibleChannelIds, getAccessibleProjectIds } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { userSummarySelect } from "../../core/serializers.js";
 import { authenticate, requireWorkspaceMember } from "../../middleware/index.js";
@@ -16,10 +17,16 @@ searchRouter.get(
       return res.json({ tasks: [], projects: [], members: [], meetings: [], messages: [] });
     }
     const wid = req.workspaceId!;
+    const [accessibleProjectIds, accessibleChannelIds] = await Promise.all([
+      getAccessibleProjectIds(wid, req.user!.id, req.workspaceRole),
+      getAccessibleChannelIds(wid, req.user!.id, req.workspaceRole),
+    ]);
+
     const [tasks, projects, members, meetings, messages] = await Promise.all([
       prisma.task.findMany({
         where: {
           workspaceId: wid,
+          projectId: { in: accessibleProjectIds },
           OR: [
             { title: { contains: q, mode: "insensitive" } },
             { code: { contains: q, mode: "insensitive" } },
@@ -31,6 +38,7 @@ searchRouter.get(
       prisma.project.findMany({
         where: {
           workspaceId: wid,
+          id: { in: accessibleProjectIds },
           OR: [
             { name: { contains: q, mode: "insensitive" } },
             { key: { contains: q, mode: "insensitive" } },
@@ -55,12 +63,13 @@ searchRouter.get(
         where: {
           workspaceId: wid,
           title: { contains: q, mode: "insensitive" },
+          OR: [{ projectId: null }, { projectId: { in: accessibleProjectIds } }],
         },
         take: 5,
       }),
       prisma.message.findMany({
         where: {
-          channel: { workspaceId: wid },
+          channelId: { in: accessibleChannelIds },
           body: { contains: q, mode: "insensitive" },
         },
         include: {

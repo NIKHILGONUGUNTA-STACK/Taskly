@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -39,8 +39,10 @@ import {
   Clock01Icon,
   Comment01Icon,
   Copy01Icon,
+  CopyLinkIcon,
   Delete01Icon,
   Download01Icon,
+  File01Icon,
   FilterHorizontalIcon,
   Flag02Icon,
   GridViewIcon,
@@ -51,8 +53,10 @@ import {
   LockIcon,
   MoreHorizontalCircle01Icon,
   PencilEdit01Icon,
+  Plug01Icon,
   PlusSignIcon,
   SlidersHorizontalIcon,
+  Target02Icon,
   TimeScheduleIcon,
   UserGroupIcon,
   ViewOffIcon,
@@ -95,6 +99,9 @@ import {
 } from "@/components/ui/primitives";
 import { UserAvatar } from "@/components/shared";
 import { BoardTaskModal } from "@/components/tasks/BoardTaskModal";
+import { SpaceDocsView } from "@/components/tasks/SpaceDocsView";
+import { SpaceMilestonesView } from "@/components/tasks/SpaceMilestonesView";
+import { SpacePluginsView } from "@/components/tasks/SpacePluginsView";
 
 interface ActivityEntry {
   id: string;
@@ -105,7 +112,7 @@ interface ActivityEntry {
   createdAt: string;
 }
 
-type ViewMode = "board" | "list" | "calendar" | "timeline";
+type ViewMode = "board" | "list" | "calendar" | "timeline" | "docs" | "milestones" | "plugins";
 
 const STATUS_GROUPS: {
   status: TaskStatus;
@@ -333,6 +340,12 @@ function BoardCard({
           {task.description}
         </p>
       )}
+      {Boolean(task.blockedCount && task.blockedCount > 0) && (
+        <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-[#fdecec] px-2 py-0.5 text-[10px] font-medium text-[#b91c1c] dark:bg-rose-950/50 dark:text-rose-300">
+          <HIcon icon={AlertCircleIcon} size={10} />
+          Blocked ({task.blockedCount})
+        </span>
+      )}
 
       {/* Checklist Progress Bar */}
       <div className="mt-4 space-y-1.5">
@@ -498,12 +511,40 @@ export function TasksWorkspace() {
   const wid = activeWorkspace?.workspaceId;
   const projectId = params.get("project") || "";
   const scope = params.get("scope") || "";
+  const viewParam = params.get("view") || "";
 
-  const [view, setView] = useState<ViewMode>("board");
+  const [view, setView] = useState<ViewMode>(() => {
+    const allowed: ViewMode[] = [
+      "board",
+      "list",
+      "calendar",
+      "timeline",
+      "docs",
+      "milestones",
+      "plugins",
+    ];
+    return allowed.includes(viewParam as ViewMode) ? (viewParam as ViewMode) : "board";
+  });
+
+  useEffect(() => {
+    const allowed: ViewMode[] = [
+      "board",
+      "list",
+      "calendar",
+      "timeline",
+      "docs",
+      "milestones",
+      "plugins",
+    ];
+    if (viewParam && allowed.includes(viewParam as ViewMode)) {
+      setView(viewParam as ViewMode);
+    }
+  }, [viewParam]);
   const [ownerFilter, setOwnerFilter] = useState<"mine" | "all">("mine");
   const [priorityFilter, setPriorityFilter] = useState<TaskPriority | "ALL">("ALL");
   const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
   const [overdueOnly, setOverdueOnly] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [boardModalOpen, setBoardModalOpen] = useState(false);
   const [boardModalStatus, setBoardModalStatus] = useState<TaskStatus>("TODO");
   const [expanded, setExpanded] = useState<Record<TaskStatus, boolean>>({
@@ -527,6 +568,7 @@ export function TasksWorkspace() {
   const [activityOpen, setActivityOpen] = useState(false);
   const [memberOpen, setMemberOpen] = useState(false);
   const [inviteRole, setInviteRole] = useState<WorkspaceRole>("MEMBER");
+  const [inviteEmail, setInviteEmail] = useState("");
   const [generatedCode, setGeneratedCode] = useState<string | null>(null);
   const [calendarMonth, setCalendarMonth] = useState(new Date());
 
@@ -671,10 +713,20 @@ export function TasksWorkspace() {
 
   const inviteMutation = useMutation({
     mutationFn: () =>
-      api.post<{ code: string }>(`/workspaces/${wid}/invites`, { role: inviteRole }),
+      api.post<{ code: string }>(`/workspaces/${wid}/invites`, {
+        role: inviteRole,
+        email: inviteEmail.trim() || undefined,
+      }),
     onSuccess: (res) => {
       setGeneratedCode(res.code);
-      toast.success("Invite code generated");
+      const sentEmail = Boolean(inviteEmail.trim());
+      setInviteEmail("");
+      toast.success(
+        sentEmail
+          ? "Invite created and link ready to share"
+          : "Invite code generated"
+      );
+      qc.invalidateQueries({ queryKey: ["invites", wid] });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -689,6 +741,31 @@ export function TasksWorkspace() {
     },
     onError: (err: Error) => toast.error(err.message),
   });
+
+  const bulkMutation = useMutation({
+    mutationFn: (payload: { action: "status" | "delete"; status?: TaskStatus }) =>
+      api.post<{ count: number }>(`/workspaces/${wid}/tasks/bulk`, {
+        taskIds: selectedIds,
+        ...payload,
+      }),
+    onSuccess: (res, vars) => {
+      toast.success(
+        vars.action === "delete"
+          ? `Deleted ${res.count} task(s)`
+          : `Updated ${res.count} task(s)`
+      );
+      setSelectedIds([]);
+      qc.invalidateQueries({ queryKey: ["tasks", wid] });
+      qc.invalidateQueries({ queryKey: ["projects", wid] });
+      qc.invalidateQueries({ queryKey: ["activities", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const effectiveView: ViewMode =
+    !activeProject && (view === "docs" || view === "milestones" || view === "plugins")
+      ? "board"
+      : view;
 
   const onDragEnd = (e: DragEndEvent) => {
     const id = String(e.active.id);
@@ -927,13 +1004,20 @@ export function TasksWorkspace() {
         <div className="flex items-center gap-1">
           {(
             [
-              { id: "board", label: "Board view", icon: GridViewIcon },
-              { id: "list", label: "List view", icon: LeftToRightListBulletIcon },
-              { id: "calendar", label: "Calendar view", icon: Calendar03Icon },
-              { id: "timeline", label: "Timeline view", icon: TimeScheduleIcon },
-            ] as const
+              { id: "board" as ViewMode, label: "Board view", icon: GridViewIcon },
+              { id: "list" as ViewMode, label: "List view", icon: LeftToRightListBulletIcon },
+              { id: "calendar" as ViewMode, label: "Calendar view", icon: Calendar03Icon },
+              { id: "timeline" as ViewMode, label: "Timeline view", icon: TimeScheduleIcon },
+              ...(activeProject
+                ? [
+                    { id: "milestones" as ViewMode, label: "Milestones", icon: Target02Icon },
+                    { id: "docs" as ViewMode, label: "Docs", icon: File01Icon },
+                    { id: "plugins" as ViewMode, label: "Plugins", icon: Plug01Icon },
+                  ]
+                : []),
+            ]
           ).map((t) => {
-            const active = view === t.id;
+            const active = effectiveView === t.id;
             return (
               <button
                 key={t.id}
@@ -1124,9 +1208,56 @@ export function TasksWorkspace() {
             </button>
           )}
         </div>
-      ) : view === "list" ? (
-        /* ---------- LIST VIEW (exact Oripio grouped collapsible cards) ---------- */
+      ) : effectiveView === "docs" && activeProject ? (
+        <SpaceDocsView projectId={activeProject.id} />
+      ) : effectiveView === "milestones" && activeProject ? (
+        <SpaceMilestonesView projectId={activeProject.id} />
+      ) : effectiveView === "plugins" && activeProject ? (
+        <SpacePluginsView project={activeProject} />
+      ) : effectiveView === "list" ? (
+        /* ---------- LIST VIEW (exact Oripio grouped collapsible cards + bulk actions) ---------- */
         <div className="space-y-4">
+          {selectedIds.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#e5e7eb] bg-[#f9f9f8] px-3.5 py-2 dark:border-[#27272c] dark:bg-[#16161b]">
+              <span className="text-[12.5px] font-medium text-[#0f172a] dark:text-white">
+                {selectedIds.length} selected
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {BOARD_COLUMNS.map((c) => (
+                  <button
+                    key={c.status}
+                    type="button"
+                    disabled={bulkMutation.isPending}
+                    onClick={() => bulkMutation.mutate({ action: "status", status: c.status })}
+                    className="h-7 rounded-[7px] border border-[#e5e7eb] bg-white px-2.5 text-[11.5px] font-medium text-[#374151] hover:bg-[#f2f3f5] dark:border-[#2a2a30] dark:bg-[#111114] dark:text-[#d4d4d8]"
+                  >
+                    {c.label}
+                  </button>
+                ))}
+                {can("tasks:delete_any") && (
+                  <button
+                    type="button"
+                    disabled={bulkMutation.isPending}
+                    onClick={() => {
+                      if (confirm(`Delete ${selectedIds.length} selected task(s)?`)) {
+                        bulkMutation.mutate({ action: "delete" });
+                      }
+                    }}
+                    className="h-7 rounded-[7px] border border-rose-200 bg-white px-2.5 text-[11.5px] font-medium text-rose-600 hover:bg-rose-50 dark:border-rose-900/50 dark:bg-[#111114]"
+                  >
+                    Delete
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="h-7 px-2 text-[11.5px] text-[#71717a] hover:text-[#0f172a]"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
           {visibleGroups.map((group) => {
             const groupTasks = filteredTasks.filter((t) => t.status === group.status);
             const isOpen = expanded[group.status];
@@ -1240,17 +1371,39 @@ export function TasksWorkspace() {
                       <tbody>
                         {groupTasks.map((task) => {
                           const pUi = PRIORITY_UI[task.priority];
+                          const checked = selectedIds.includes(task.id);
                           return (
                             <tr
                               key={task.id}
                               onClick={() => openTask(task.id)}
-                              className="cursor-pointer border-b border-[#f1f3f5] transition last:border-b-0 hover:bg-[#fafafa] dark:border-[#1e1e23] dark:hover:bg-[#17171c]"
+                              className={cn(
+                                "cursor-pointer border-b border-[#f1f3f5] transition last:border-b-0 hover:bg-[#fafafa] dark:border-[#1e1e23] dark:hover:bg-[#17171c]",
+                                checked && "bg-[#f6f6f5] dark:bg-[#1a1a20]"
+                              )}
                             >
                               <td className="px-4 py-2.5">
                                 <div className="flex flex-wrap items-center gap-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onClick={(e) => e.stopPropagation()}
+                                    onChange={(e) =>
+                                      setSelectedIds((prev) =>
+                                        e.target.checked
+                                          ? [...prev, task.id]
+                                          : prev.filter((id) => id !== task.id)
+                                      )
+                                    }
+                                    className="h-3.5 w-3.5 shrink-0 accent-[#111113]"
+                                  />
                                   <span className="text-[13px] font-medium text-[#0f172a] dark:text-[#f4f4f5]">
                                     {task.title}
                                   </span>
+                                  {Boolean(task.blockedCount && task.blockedCount > 0) && (
+                                    <span className="rounded-full bg-[#fdecec] px-1.5 py-0.5 text-[10px] font-medium text-[#b91c1c] dark:bg-rose-950/50 dark:text-rose-300">
+                                      Blocked
+                                    </span>
+                                  )}
                                   {columns.tags &&
                                     task.tags.slice(0, 2).map((tag) => (
                                       <span
@@ -1368,7 +1521,7 @@ export function TasksWorkspace() {
             );
           })}
         </div>
-      ) : view === "board" ? (
+      ) : effectiveView === "board" ? (
         /* ---------- BOARD VIEW (exact 4-column Oripio layout, side by side) ---------- */
         <DndContext sensors={sensors} onDragEnd={onDragEnd}>
           <div className="w-full overflow-x-auto pb-2">
@@ -1393,7 +1546,7 @@ export function TasksWorkspace() {
             </div>
           </div>
         </DndContext>
-      ) : view === "calendar" ? (
+      ) : effectiveView === "calendar" ? (
         /* ---------- CALENDAR VIEW ---------- */
         <div className="space-y-3">
           <div className="flex items-center justify-between">
@@ -1610,7 +1763,20 @@ export function TasksWorkspace() {
           </div>
 
           {can("members:invite") && (
-            <div className="space-y-2.5 border-t pt-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                inviteMutation.mutate();
+              }}
+              className="space-y-2.5 border-t pt-4"
+            >
+              <input
+                type="email"
+                value={inviteEmail}
+                onChange={(e) => setInviteEmail(e.target.value)}
+                placeholder="Teammate email (optional — locks invite to email)"
+                className="h-9 w-full rounded-[9px] border border-[#e2e5ea] bg-background px-3 text-[12.5px] outline-none placeholder:text-muted-foreground focus:border-[#a1a1aa] focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c]"
+              />
               <div className="flex gap-2">
                 <Select
                   value={inviteRole}
@@ -1627,28 +1793,46 @@ export function TasksWorkspace() {
                     ))}
                   </SelectContent>
                 </Select>
-                <Button size="sm" className="h-9" onClick={() => inviteMutation.mutate()}>
-                  Generate Invite
+                <Button
+                  type="submit"
+                  size="sm"
+                  className="h-9"
+                  disabled={inviteMutation.isPending}
+                >
+                  {inviteMutation.isPending ? "Creating..." : "Invite"}
                 </Button>
               </div>
               {generatedCode && (
-                <div className="flex items-center justify-between rounded-[9px] border border-[#e5e7eb] bg-[#fafafa] px-3 py-2 dark:border-[#27272c] dark:bg-[#17171b]">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[#e5e7eb] bg-[#fafafa] px-3 py-2 dark:border-[#27272c] dark:bg-[#17171b]">
                   <span className="font-mono text-[13px] font-semibold tracking-wider">
                     {generatedCode}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(generatedCode);
-                      toast.success("Copied invite code");
-                    }}
-                    className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#0b6ef6]"
-                  >
-                    <HIcon icon={Copy01Icon} size={13} /> Copy
-                  </button>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = `${window.location.origin}/join/${encodeURIComponent(generatedCode)}`;
+                        navigator.clipboard.writeText(url);
+                        toast.success("Invite link copied");
+                      }}
+                      className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#0f172a] hover:underline dark:text-white"
+                    >
+                      <HIcon icon={CopyLinkIcon} size={13} /> Copy link
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(generatedCode);
+                        toast.success("Copied invite code");
+                      }}
+                      className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#52525b] hover:text-[#0f172a] dark:text-[#a1a1aa]"
+                    >
+                      <HIcon icon={Copy01Icon} size={13} /> Code
+                    </button>
+                  </div>
                 </div>
               )}
-            </div>
+            </form>
           )}
           <DialogFooter>
             <Button variant="outline" size="sm" onClick={() => setMemberOpen(false)}>

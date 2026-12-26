@@ -168,7 +168,11 @@ export function LoginPage() {
     try {
       await login(email.trim(), password);
       toast.success("Welcome back!");
-      navigate("/app");
+      const next = searchParams.get("next");
+      const pendingInvite = sessionStorage.getItem("taskly_pending_invite");
+      if (next && next.startsWith("/join/")) navigate(next);
+      else if (pendingInvite) navigate(`/join/${encodeURIComponent(pendingInvite)}`);
+      else navigate("/app");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Invalid email or password";
       setFormError(msg);
@@ -396,7 +400,9 @@ export function RegisterPage() {
     try {
       await register(name.trim(), email.trim(), password);
       toast.success("Account created! Welcome to Taskly.");
-      navigate("/app");
+      const pendingInvite = sessionStorage.getItem("taskly_pending_invite");
+      if (pendingInvite) navigate(`/join/${encodeURIComponent(pendingInvite)}`);
+      else navigate("/app");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Registration failed";
       setFormError(msg);

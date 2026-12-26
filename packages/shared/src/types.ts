@@ -18,6 +18,7 @@ export interface UserSummary {
   email: string;
   jobTitle: string | null;
   bio?: string | null;
+  githubUsername?: string | null;
   avatarUrl?: string | null;
   avatarColor: string;
   timezone?: string;
@@ -51,6 +52,9 @@ export interface WorkspaceMemberDTO {
   role: WorkspaceRole;
   joinedAt: string;
   user: UserSummary;
+  assignedCount?: number;
+  completedCount?: number;
+  overdueCount?: number;
 }
 
 export interface TeamDTO {
@@ -95,6 +99,9 @@ export interface ProjectDTO {
   status: ProjectStatus;
   isPinned: boolean;
   isPrivate: boolean;
+  githubRepo?: string | null;
+  githubAutoComplete?: boolean;
+  githubPostToChannel?: boolean;
   startDate: string | null;
   dueDate: string | null;
   progress: number;
@@ -106,6 +113,48 @@ export interface ProjectDTO {
   folder: { id: string; name: string; color: string } | null;
   sections: SectionDTO[];
   linkedChannelId: string | null;
+  memberCount?: number;
+}
+
+export interface ProjectMemberDTO {
+  id: string;
+  projectId: string;
+  userId: string;
+  role: "LEAD" | "MEMBER" | "VIEWER";
+  user: UserSummary;
+  createdAt: string;
+}
+
+export interface ProjectDocDTO {
+  id: string;
+  projectId: string;
+  title: string;
+  content: string;
+  isPinned: boolean;
+  author: UserSummary | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MilestoneDTO {
+  id: string;
+  projectId: string;
+  title: string;
+  description: string | null;
+  dueDate: string | null;
+  status: "OPEN" | "COMPLETED";
+  taskCount: number;
+  completedCount: number;
+  progress: number;
+  createdAt: string;
+}
+
+export interface TaskDependencyDTO {
+  id: string;
+  taskId: string;
+  code: string;
+  title: string;
+  status: TaskStatus;
 }
 
 export interface SubtaskDTO {
@@ -157,6 +206,7 @@ export interface TaskDTO {
   workspaceId: string;
   projectId: string;
   sectionId: string | null;
+  milestoneId?: string | null;
   title: string;
   description: string | null;
   status: TaskStatus;
@@ -180,6 +230,7 @@ export interface TaskDTO {
   commentCount: number;
   attachmentCount: number;
   linkCount: number;
+  blockedCount?: number;
 }
 
 export interface TaskDetailDTO extends TaskDTO {
@@ -187,6 +238,8 @@ export interface TaskDetailDTO extends TaskDTO {
   comments: CommentDTO[];
   attachments: AttachmentDTO[];
   links: TaskLinkDTO[];
+  blockedBy: TaskDependencyDTO[];
+  blocking: TaskDependencyDTO[];
   activities: ActivityLogDTO[];
 }
 
@@ -225,9 +278,11 @@ export interface ChannelDTO {
   name: string;
   description: string | null;
   type: ChannelType;
+  isPrivate: boolean;
   projectId: string | null;
   teamId: string | null;
   messageCount: number;
+  unreadCount?: number;
   lastMessageAt: string | null;
   lastMessagePreview: string | null;
 }
@@ -346,6 +401,7 @@ export interface IntegrationDTO {
   status: "CONNECTED" | "AVAILABLE" | "ERROR";
   config: Record<string, unknown>;
   lastSyncAt: string | null;
+  hasWebhookToken?: boolean;
 }
 
 export interface WebhookDTO {

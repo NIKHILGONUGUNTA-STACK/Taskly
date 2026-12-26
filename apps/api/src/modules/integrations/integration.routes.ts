@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import type { Request } from "express";
 import { Router } from "express";
 import {
   createApiKeySchema,
@@ -6,6 +7,7 @@ import {
   INTEGRATION_PROVIDERS,
   upsertIntegrationSchema,
 } from "@taskly/shared";
+import { env } from "../../config/env.js";
 import { prisma } from "../../config/prisma.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
@@ -17,10 +19,15 @@ import {
   requireWorkspaceMember,
   validateBody,
 } from "../../middleware/index.js";
+import {
+  handleGithubEvent,
+  timingSafeTokenEqual,
+  verifyGithubSignature,
+} from "./github.automation.js";
 
 export const inboundWebhookRouter = Router();
 
-// Inbound webhook receiver (token-authenticated, no Bearer needed)
+// Inbound webhook receiver (HMAC-SHA256 for GitHub or timing-safe token for other providers)
 inboundWebhookRouter.post(
   "/inbound/:provider/:wid",
   asyncHandler(async (req, res) => {
@@ -37,18 +44,50 @@ inboundWebhookRouter.post(
       throw AppError.notFound("Integration not active for this workspace");
     }
 
-    const token =
-      req.headers["x-taskly-token"] ||
-      req.headers["x-hub-signature-256"] ||
-      req.query.token;
-    if (integration.webhookToken && token !== integration.webhookToken) {
-      throw AppError.unauthorized("Invalid inbound webhook token");
+    if (integration.webhookToken) {
+      const ghSig = req.headers["x-hub-signature-256"];
+      const tokenHeader = req.headers["x-taskly-token"];
+      const tokenQuery = req.query.token;
+      const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+
+      if (provider === "GITHUB" && typeof ghSig === "string") {
+        if (!verifyGithubSignature(rawBody, ghSig, integration.webhookToken)) {
+          throw AppError.unauthorized("Invalid GitHub HMAC signature");
+        }
+      } else {
+        const provided =
+          typeof tokenHeader === "string"
+            ? tokenHeader
+            : typeof tokenQuery === "string"
+            ? tokenQuery
+            : "";
+        if (!provided || !timingSafeTokenEqual(provided, integration.webhookToken)) {
+          throw AppError.unauthorized("Invalid inbound webhook token");
+        }
+      }
     }
 
     await prisma.integration.update({
       where: { id: integration.id },
       data: { lastSyncAt: new Date() },
     });
+
+    if (provider === "GITHUB") {
+      const ghEvent =
+        typeof req.headers["x-github-event"] === "string"
+          ? req.headers["x-github-event"]
+          : "unknown";
+      const result = await handleGithubEvent(
+        wid,
+        ghEvent,
+        (req.body ?? {}) as Record<string, unknown>
+      );
+      return res.json({
+        ok: true,
+        receivedAt: new Date().toISOString(),
+        ...result,
+      });
+    }
 
     await prisma.activityLog.create({
       data: {
@@ -86,9 +125,94 @@ integrationRouter.get(
           status: row?.enabled ? "CONNECTED" : "AVAILABLE",
           config: (row?.config as Record<string, unknown>) ?? {},
           lastSyncAt: row?.lastSyncAt?.toISOString() ?? null,
+          hasWebhookToken: Boolean(row?.webhookToken),
         };
       })
     );
+  })
+);
+
+integrationRouter.get(
+  "/:wid/integrations/github/status",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const wid = req.workspaceId!;
+    const canManage =
+      req.workspaceRole === "OWNER" || req.workspaceRole === "ADMIN";
+    const [integration, mappedSpaces, recentEvents] = await Promise.all([
+      prisma.integration.findUnique({
+        where: { workspaceId_provider: { workspaceId: wid, provider: "GITHUB" } },
+      }),
+      prisma.project.findMany({
+        where: { workspaceId: wid, githubRepo: { not: null } },
+        select: {
+          id: true,
+          name: true,
+          key: true,
+          color: true,
+          githubRepo: true,
+          githubAutoComplete: true,
+          githubPostToChannel: true,
+        },
+        orderBy: { name: "asc" },
+      }),
+      prisma.activityLog.findMany({
+        where: {
+          workspaceId: wid,
+          OR: [
+            { action: { startsWith: "github." } },
+            { action: { startsWith: "integration.github" } },
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        take: 15,
+      }),
+    ]);
+
+    const protocol = req.protocol;
+    const host = req.get("host") || `localhost:${env.PORT}`;
+    const webhookUrl = `${protocol}://${host}/api/v1/webhooks/inbound/github/${wid}`;
+
+    res.json({
+      enabled: integration?.enabled ?? false,
+      lastSyncAt: integration?.lastSyncAt?.toISOString() ?? null,
+      webhookUrl,
+      webhookSecret: canManage ? integration?.webhookToken ?? null : null,
+      mappedSpaces,
+      recentEvents: recentEvents.map((e) => ({
+        id: e.id,
+        action: e.action,
+        summary: e.summary,
+        createdAt: e.createdAt.toISOString(),
+      })),
+    });
+  })
+);
+
+integrationRouter.post(
+  "/:wid/integrations/:provider/rotate-secret",
+  requireWorkspaceMember,
+  requirePermission("integrations:manage"),
+  asyncHandler(async (req, res) => {
+    const provider = req.params.provider.toUpperCase();
+    const webhookToken = crypto.randomBytes(24).toString("hex");
+    const row = await prisma.integration.upsert({
+      where: {
+        workspaceId_provider: {
+          workspaceId: req.workspaceId!,
+          provider: provider as never,
+        },
+      },
+      update: { webhookToken },
+      create: {
+        workspaceId: req.workspaceId!,
+        provider: provider as never,
+        enabled: true,
+        config: {},
+        webhookToken,
+      },
+    });
+    res.json({ ok: true, provider: row.provider, webhookSecret: row.webhookToken });
   })
 );
 

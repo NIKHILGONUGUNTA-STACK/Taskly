@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { createDailyUpdateSchema } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
+import { getAccessibleProjectIds } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { userSummarySelect } from "../../core/serializers.js";
 import { dispatchWebhookEvent } from "../../core/webhooks.js";
@@ -30,11 +31,20 @@ updateRouter.get(
       take: 60,
     });
 
+    const accessibleProjectIds = await getAccessibleProjectIds(
+      req.workspaceId!,
+      req.user!.id,
+      req.workspaceRole
+    );
     const allTaskIds = Array.from(new Set(updates.flatMap((u) => u.linkedTaskIds)));
     const linkedTasksMap = new Map(
       (
         await prisma.task.findMany({
-          where: { id: { in: allTaskIds } },
+          where: {
+            id: { in: allTaskIds },
+            workspaceId: req.workspaceId!,
+            projectId: { in: accessibleProjectIds },
+          },
           select: { id: true, code: true, title: true, status: true },
         })
       ).map((t) => [t.id, t])

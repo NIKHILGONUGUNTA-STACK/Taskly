@@ -12,18 +12,22 @@ import {
   Delete01Icon,
   Download01Icon,
   Flag02Icon,
+  GitBranchIcon,
   Link01Icon,
   LinkSquare01Icon,
   SentIcon,
   Shield01Icon,
+  Target02Icon,
   Upload01Icon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import {
   TASK_PRIORITIES,
   TASK_STATUSES,
+  type MilestoneDTO,
   type ProjectDTO,
   type TaskDetailDTO,
+  type TaskDTO,
   type TaskPriority,
   type TaskStatus,
   type WorkspaceMemberDTO,
@@ -42,7 +46,7 @@ import {
 } from "@/components/ui/primitives";
 import { UserAvatar } from "@/components/shared";
 
-type DrawerTab = "checklist" | "comments" | "files" | "review" | "activity";
+type DrawerTab = "checklist" | "comments" | "files" | "deps" | "review" | "activity";
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
   BACKLOG: "Backlog",
@@ -91,6 +95,7 @@ export function TaskDetailDrawer({
   const [reviewNote, setReviewNote] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
   const [linkTitle, setLinkTitle] = useState("");
+  const [depTaskId, setDepTaskId] = useState("");
 
   useEffect(() => {
     setTab("checklist");
@@ -99,6 +104,7 @@ export function TaskDetailDrawer({
     setReviewNote("");
     setLinkUrl("");
     setLinkTitle("");
+    setDepTaskId("");
   }, [taskId]);
 
   const { data: task, isLoading } = useQuery({
@@ -117,6 +123,19 @@ export function TaskDetailDrawer({
     queryKey: ["members", wid],
     queryFn: () => api.get<WorkspaceMemberDTO[]>(`/workspaces/${wid}/members`),
     enabled: Boolean(wid && taskId && isTeam),
+  });
+
+  const { data: milestones = [] } = useQuery({
+    queryKey: ["milestones", wid, task?.projectId],
+    queryFn: () =>
+      api.get<MilestoneDTO[]>(`/workspaces/${wid}/projects/${task!.projectId}/milestones`),
+    enabled: Boolean(wid && task?.projectId),
+  });
+
+  const { data: workspaceTasks = [] } = useQuery({
+    queryKey: ["tasks", wid, ""],
+    queryFn: () => api.get<TaskDTO[]>(`/workspaces/${wid}/tasks`),
+    enabled: Boolean(wid && taskId && tab === "deps"),
   });
 
   const invalidateAll = () => {
@@ -240,6 +259,29 @@ export function TaskDetailDrawer({
     onError: (err: Error) => toast.error(err.message),
   });
 
+  const addDepMutation = useMutation({
+    mutationFn: () =>
+      api.post(`/workspaces/${wid}/tasks/${taskId}/dependencies`, {
+        dependsOnTaskId: depTaskId,
+      }),
+    onSuccess: () => {
+      setDepTaskId("");
+      invalidateAll();
+      toast.success("Dependency added");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const deleteDepMutation = useMutation({
+    mutationFn: (did: string) =>
+      api.delete(`/workspaces/${wid}/tasks/${taskId}/dependencies/${did}`),
+    onSuccess: () => {
+      invalidateAll();
+      toast.success("Dependency removed");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
   const deleteMutation = useMutation({
     mutationFn: () => api.delete(`/workspaces/${wid}/tasks/${taskId}`),
     onSuccess: () => {
@@ -264,6 +306,12 @@ export function TaskDetailDrawer({
       label: "Links",
       count: (task?.links.length ?? 0) + (task?.attachments.length ?? 0),
       icon: Attachment01Icon,
+    },
+    {
+      id: "deps",
+      label: "Deps",
+      count: (task?.blockedBy.length ?? 0) + (task?.blocking.length ?? 0),
+      icon: GitBranchIcon,
     },
     ...(isTeam ? [{ id: "review" as const, label: "Review", icon: Shield01Icon }] : []),
     { id: "activity", label: "Activity", icon: Activity01Icon },
@@ -478,6 +526,36 @@ export function TaskDetailDrawer({
                   </div>
                 )}
               </div>
+
+              {milestones.length > 0 && (
+                <div className="flex items-center justify-between gap-2 rounded-[10px] border border-[#eceef1] bg-[#f9f9f8] px-2.5 py-1.5 dark:border-[#232327] dark:bg-[#15151a]">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#71717a]">
+                    <HIcon icon={Target02Icon} size={12} />
+                    Milestone
+                  </span>
+                  <Select
+                    value={task.milestoneId || "NONE"}
+                    onValueChange={(v) =>
+                      updateMutation.mutate({ milestoneId: v === "NONE" ? null : v })
+                    }
+                    disabled={!can("tasks:edit_own")}
+                  >
+                    <SelectTrigger className="h-7 w-[190px] rounded-[7px] bg-white px-2 text-[11.5px] dark:bg-[#111114]">
+                      <SelectValue placeholder="None" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="NONE" className="text-[12px]">
+                        No milestone
+                      </SelectItem>
+                      {milestones.map((m) => (
+                        <SelectItem key={m.id} value={m.id} className="text-[12px]">
+                          {m.title}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
             </div>
 
             {/* Compact Underline Tabs (eliminates long vertical scroll) */}
@@ -864,6 +942,108 @@ export function TaskDetailDrawer({
                       </>
                     )}
                   </div>
+                </div>
+              )}
+
+              {tab === "deps" && (
+                <div className="flex min-h-0 flex-1 flex-col gap-3">
+                  <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-0.5">
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-medium text-[#8b8f98]">
+                        Blocked by ({task.blockedBy.length})
+                      </p>
+                      {task.blockedBy.map((d) => (
+                        <div
+                          key={d.id}
+                          className="flex items-center justify-between gap-2 rounded-[9px] border border-[#eceef1] bg-white px-2.5 py-2 dark:border-[#232327] dark:bg-[#15151a]"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#b91c1c]">
+                              {d.code}
+                            </span>
+                            <span className="truncate text-[12px] text-[#374151] dark:text-[#d4d4d8]">
+                              {d.title}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <span className="text-[10.5px] text-[#8b8f98]">
+                              {STATUS_LABELS[d.status]}
+                            </span>
+                            {can("tasks:edit_own") && (
+                              <button
+                                type="button"
+                                onClick={() => deleteDepMutation.mutate(d.id)}
+                                className="flex h-5 w-5 items-center justify-center rounded text-[#71717a] hover:bg-[#f2f3f5] hover:text-rose-600"
+                              >
+                                <HIcon icon={Cancel01Icon} size={11} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                      {task.blockedBy.length === 0 && (
+                        <p className="text-[11.5px] text-[#9ca3af]">No blockers.</p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5 border-t border-[#eceef1] pt-2.5 dark:border-[#232327]">
+                      <p className="text-[11px] font-medium text-[#8b8f98]">
+                        Blocking ({task.blocking.length})
+                      </p>
+                      {task.blocking.map((d) => (
+                        <div
+                          key={d.id}
+                          className="flex items-center justify-between gap-2 rounded-[9px] border border-[#eceef1] bg-[#fafafa] px-2.5 py-2 dark:border-[#232327] dark:bg-[#16161b]"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#52525b]">
+                              {d.code}
+                            </span>
+                            <span className="truncate text-[12px] text-[#374151] dark:text-[#d4d4d8]">
+                              {d.title}
+                            </span>
+                          </div>
+                          <span className="shrink-0 text-[10.5px] text-[#8b8f98]">
+                            {STATUS_LABELS[d.status]}
+                          </span>
+                        </div>
+                      ))}
+                      {task.blocking.length === 0 && (
+                        <p className="text-[11.5px] text-[#9ca3af]">Not blocking other tasks.</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {can("tasks:edit_own") && (
+                    <div className="flex shrink-0 gap-1.5 pt-1">
+                      <Select value={depTaskId} onValueChange={setDepTaskId}>
+                        <SelectTrigger className="h-8 flex-1 text-[12px]">
+                          <SelectValue placeholder="Mark blocked by task..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {workspaceTasks
+                            .filter(
+                              (t) =>
+                                t.id !== task.id &&
+                                !task.blockedBy.some((b) => b.taskId === t.id)
+                            )
+                            .map((t) => (
+                              <SelectItem key={t.id} value={t.id} className="text-[12px]">
+                                {t.code} · {t.title}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                      <button
+                        type="button"
+                        disabled={!depTaskId || addDepMutation.isPending}
+                        onClick={() => addDepMutation.mutate()}
+                        className="h-8 shrink-0 rounded-[8px] bg-[#111113] px-3 text-[11.5px] font-medium text-white disabled:opacity-50 dark:bg-white dark:text-[#0a0a0a]"
+                      >
+                        Add
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 

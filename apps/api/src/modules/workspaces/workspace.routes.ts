@@ -9,18 +9,113 @@ import {
   updateWorkspaceSchema,
 } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
+import { allowedOrigins } from "../../config/env.js";
+import { getAccessibleProjectIds } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
 import { slugify } from "../../core/jwt.js";
-import { userSummarySelect } from "../../core/serializers.js";
+import { sendEmail } from "../../core/mailer.js";
+import { isTaskOverdue, userSummarySelect } from "../../core/serializers.js";
 import {
   authenticate,
   requirePermission,
   requireWorkspaceMember,
   validateBody,
 } from "../../middleware/index.js";
+import { evictUserFromChannel, evictUserFromWorkspace } from "../../realtime/socket.js";
 
 export const workspaceRouter = Router();
+
+const CLIENT_BASE = allowedOrigins[0] || "http://localhost:5173";
+
+async function cleanupUserFromWorkspace(workspaceId: string, userId: string) {
+  const [wsChannels, wsProjects, wsTeams] = await Promise.all([
+    prisma.channel.findMany({ where: { workspaceId }, select: { id: true } }),
+    prisma.project.findMany({ where: { workspaceId }, select: { id: true } }),
+    prisma.team.findMany({ where: { workspaceId }, select: { id: true } }),
+  ]);
+
+  const [, , , unassigned] = await prisma.$transaction([
+    prisma.channelMember.deleteMany({
+      where: {
+        userId,
+        channelId: { in: wsChannels.map((c) => c.id) },
+      },
+    }),
+    prisma.projectMember.deleteMany({
+      where: {
+        userId,
+        projectId: { in: wsProjects.map((p) => p.id) },
+      },
+    }),
+    prisma.teamMember.deleteMany({
+      where: {
+        userId,
+        teamId: { in: wsTeams.map((t) => t.id) },
+      },
+    }),
+    prisma.task.updateMany({
+      where: {
+        workspaceId,
+        assigneeId: userId,
+        status: { not: "DONE" },
+      },
+      data: { assigneeId: null },
+    }),
+    prisma.workspaceMember.deleteMany({
+      where: { workspaceId, userId },
+    }),
+  ]);
+
+  evictUserFromWorkspace(workspaceId, userId);
+  for (const c of wsChannels) {
+    void evictUserFromChannel(c.id, userId);
+  }
+  return unassigned.count;
+}
+
+// Public invite preview (accessible signed out so /join/:code renders cleanly)
+workspaceRouter.get(
+  "/invites/:code/preview",
+  asyncHandler(async (req, res) => {
+    const normalized = req.params.code.trim().toUpperCase();
+    const invite = await prisma.invite.findUnique({
+      where: { code: normalized },
+      include: {
+        workspace: {
+          include: { _count: { select: { members: true } } },
+        },
+      },
+    });
+    if (!invite) {
+      return res.json({ valid: false, reason: "Invite link not found" });
+    }
+    if (invite.acceptedAt) {
+      return res.json({
+        valid: false,
+        reason: "This invite link has already been used",
+        workspaceName: invite.workspace.name,
+      });
+    }
+    if (invite.expiresAt.getTime() < Date.now()) {
+      return res.json({
+        valid: false,
+        reason: "This invite link has expired",
+        workspaceName: invite.workspace.name,
+      });
+    }
+    res.json({
+      valid: true,
+      code: invite.code,
+      workspaceName: invite.workspace.name,
+      workspaceType: invite.workspace.type,
+      role: invite.role,
+      memberCount: invite.workspace._count.members,
+      expiresAt: invite.expiresAt.toISOString(),
+      emailBound: Boolean(invite.email),
+    });
+  })
+);
 
 workspaceRouter.use(authenticate);
 
@@ -100,12 +195,18 @@ workspaceRouter.post(
 workspaceRouter.post(
   "/invites/:code/accept",
   asyncHandler(async (req, res) => {
+    const normalized = req.params.code.trim().toUpperCase();
     const invite = await prisma.invite.findUnique({
-      where: { code: req.params.code },
+      where: { code: normalized },
       include: { workspace: true },
     });
     if (!invite || invite.expiresAt.getTime() < Date.now() || invite.acceptedAt) {
       throw AppError.badRequest("Invite code is invalid, expired, or already used");
+    }
+    if (invite.email && invite.email.toLowerCase() !== req.user!.email.toLowerCase()) {
+      throw AppError.forbidden(
+        "This invite is restricted to a different email address"
+      );
     }
 
     await prisma.workspaceMember.upsert({
@@ -177,24 +278,140 @@ workspaceRouter.patch(
   })
 );
 
+workspaceRouter.delete(
+  "/:wid",
+  requireWorkspaceMember,
+  requirePermission("workspace:delete"),
+  asyncHandler(async (req, res) => {
+    const membershipCount = await prisma.workspaceMember.count({
+      where: { userId: req.user!.id },
+    });
+    if (membershipCount <= 1) {
+      throw AppError.badRequest("You cannot delete your only workspace");
+    }
+    const wsId = req.workspaceId!;
+    const members = await prisma.workspaceMember.findMany({
+      where: { workspaceId: wsId },
+      select: { userId: true },
+    });
+    await prisma.workspace.delete({ where: { id: wsId } });
+    for (const m of members) {
+      evictUserFromWorkspace(wsId, m.userId);
+    }
+    res.json({ ok: true });
+  })
+);
+
+workspaceRouter.post(
+  "/:wid/leave",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    if (req.workspaceRole === "OWNER") {
+      throw AppError.badRequest(
+        "Owners must transfer ownership or delete the workspace before leaving"
+      );
+    }
+    const unassignedTaskCount = await cleanupUserFromWorkspace(
+      req.workspaceId!,
+      req.user!.id
+    );
+    res.json({ ok: true, unassignedTaskCount });
+  })
+);
+
+workspaceRouter.post(
+  "/:wid/transfer-ownership",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    if (req.workspaceRole !== "OWNER") {
+      throw AppError.forbidden("Only the workspace Owner can transfer ownership");
+    }
+    const targetUserId = typeof req.body?.userId === "string" ? req.body.userId : "";
+    if (!targetUserId || targetUserId === req.user!.id) {
+      throw AppError.badRequest("Select another member to transfer ownership to");
+    }
+    const [currentOwner, target] = await Promise.all([
+      prisma.workspaceMember.findUnique({
+        where: {
+          workspaceId_userId: { workspaceId: req.workspaceId!, userId: req.user!.id },
+        },
+      }),
+      prisma.workspaceMember.findUnique({
+        where: {
+          workspaceId_userId: { workspaceId: req.workspaceId!, userId: targetUserId },
+        },
+        include: { user: { select: userSummarySelect } },
+      }),
+    ]);
+    if (!currentOwner || !target) {
+      throw AppError.notFound("Target member not found in this workspace");
+    }
+
+    await prisma.$transaction([
+      prisma.workspaceMember.update({
+        where: { id: currentOwner.id },
+        data: { role: "ADMIN" },
+      }),
+      prisma.workspaceMember.update({
+        where: { id: target.id },
+        data: { role: "OWNER" },
+      }),
+    ]);
+
+    res.json({ ok: true, newOwner: target.user });
+  })
+);
+
 // ---- Members & Invites ----
 workspaceRouter.get(
   "/:wid/members",
   requireWorkspaceMember,
   asyncHandler(async (req, res) => {
-    const members = await prisma.workspaceMember.findMany({
-      where: { workspaceId: req.workspaceId! },
-      include: { user: { select: userSummarySelect } },
-      orderBy: { joinedAt: "asc" },
-    });
+    const accessibleProjectIds = await getAccessibleProjectIds(
+      req.workspaceId!,
+      req.user!.id,
+      req.workspaceRole
+    );
+    const [members, tasks] = await Promise.all([
+      prisma.workspaceMember.findMany({
+        where: { workspaceId: req.workspaceId! },
+        include: { user: { select: userSummarySelect } },
+        orderBy: { joinedAt: "asc" },
+      }),
+      prisma.task.findMany({
+        where: {
+          workspaceId: req.workspaceId!,
+          projectId: { in: accessibleProjectIds },
+          assigneeId: { not: null },
+        },
+        select: { assigneeId: true, status: true, dueDate: true },
+      }),
+    ]);
+
+    const stats = new Map<string, { assigned: number; completed: number; overdue: number }>();
+    for (const t of tasks) {
+      if (!t.assigneeId) continue;
+      const cur = stats.get(t.assigneeId) ?? { assigned: 0, completed: 0, overdue: 0 };
+      cur.assigned += 1;
+      if (t.status === "DONE") cur.completed += 1;
+      if (isTaskOverdue(t)) cur.overdue += 1;
+      stats.set(t.assigneeId, cur);
+    }
+
     res.json(
-      members.map((m) => ({
-        id: m.id,
-        userId: m.userId,
-        role: m.role,
-        joinedAt: m.joinedAt.toISOString(),
-        user: m.user,
-      }))
+      members.map((m) => {
+        const s = stats.get(m.userId) ?? { assigned: 0, completed: 0, overdue: 0 };
+        return {
+          id: m.id,
+          userId: m.userId,
+          role: m.role,
+          joinedAt: m.joinedAt.toISOString(),
+          user: m.user,
+          assignedCount: s.assigned,
+          completedCount: s.completed,
+          overdueCount: s.overdue,
+        };
+      })
     );
   })
 );
@@ -217,7 +434,17 @@ workspaceRouter.post(
         createdById: req.user!.id,
         expiresAt,
       },
+      include: { workspace: { select: { name: true } } },
     });
+    if (email) {
+      const joinUrl = `${CLIENT_BASE}/join/${encodeURIComponent(code)}`;
+      await sendEmail({
+        to: email,
+        subject: `You're invited to join ${invite.workspace.name} on Taskly`,
+        text: `${req.user!.name} invited you to join ${invite.workspace.name} on Taskly as ${role}. Use the link below before it expires.`,
+        actionUrl: joinUrl,
+      });
+    }
     res.status(201).json(invite);
   })
 );
@@ -232,6 +459,24 @@ workspaceRouter.get(
       orderBy: { createdAt: "desc" },
     });
     res.json(invites);
+  })
+);
+
+workspaceRouter.delete(
+  "/:wid/invites/:inviteId",
+  requireWorkspaceMember,
+  requirePermission("members:invite"),
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.invite.findFirst({
+      where: {
+        id: req.params.inviteId,
+        workspaceId: req.workspaceId!,
+        acceptedAt: null,
+      },
+    });
+    if (!existing) throw AppError.notFound("Pending invite not found");
+    await prisma.invite.delete({ where: { id: existing.id } });
+    res.json({ ok: true });
   })
 );
 
@@ -278,8 +523,11 @@ workspaceRouter.delete(
     if (target.role === "OWNER") {
       throw AppError.badRequest("Cannot remove workspace Owner");
     }
-    await prisma.workspaceMember.delete({ where: { id: target.id } });
-    res.json({ ok: true });
+    const unassignedTaskCount = await cleanupUserFromWorkspace(
+      req.workspaceId!,
+      target.userId
+    );
+    res.json({ ok: true, unassignedTaskCount });
   })
 );
 
@@ -393,10 +641,24 @@ workspaceRouter.get(
       typeof req.query.projectId === "string" && req.query.projectId.trim()
         ? req.query.projectId.trim()
         : null;
+    const accessibleProjectIds = await getAccessibleProjectIds(
+      req.workspaceId!,
+      req.user!.id,
+      req.workspaceRole
+    );
+    if (projectId && !accessibleProjectIds.includes(projectId)) {
+      throw AppError.forbidden("You do not have access to this private space");
+    }
     const items = await prisma.activityLog.findMany({
       where: projectId
         ? { workspaceId: req.workspaceId!, task: { projectId } }
-        : { workspaceId: req.workspaceId! },
+        : {
+            workspaceId: req.workspaceId!,
+            OR: [
+              { taskId: null },
+              { task: { projectId: { in: accessibleProjectIds } } },
+            ],
+          },
       include: {
         actor: { select: userSummarySelect },
         task: { select: { id: true, code: true, title: true } },
