@@ -32,6 +32,7 @@ import { getSocket } from "@/lib/socket";
 import { cn, timeAgo } from "@/lib/utils";
 import type { OutletContextValue } from "@/components/layout/AppShell";
 import { UserAvatar } from "@/components/shared";
+import { ChatComposer } from "@/components/chat/ChatComposer";
 import { PersonalDmView } from "@/features/chat/PersonalDmView";
 import {
   Dialog,
@@ -147,8 +148,13 @@ export function ChatPage() {
           user: WorkspaceMemberDTO["user"];
         }[]
       >(`/workspaces/${wid}/channels/${activeChannelId}/members`),
-    enabled: Boolean(wid && activeChannelId && !isPersonal && activeChannel?.type !== "DM"),
+    enabled: Boolean(wid && activeChannelId && !isPersonal),
   });
+
+  const dmPeer = useMemo(() => {
+    if (activeChannel?.type !== "DM") return null;
+    return channelMembers.find((cm) => cm.userId !== user?.id)?.user ?? null;
+  }, [activeChannel?.type, channelMembers, user?.id]);
 
   useEffect(() => {
     if (!channelIdParam && !dmPeerParam && tabParam !== "requests" && activeChannelId) {
@@ -468,7 +474,7 @@ export function ChatPage() {
 
   if (!activeChannel) {
     return (
-      <div className="flex h-[calc(100vh-110px)] flex-col items-center justify-center rounded-[14px] border border-dashed border-[#e5e7eb] px-6 text-center dark:border-[#27272c]">
+      <div className="flex h-full flex-col items-center justify-center px-6 text-center">
         <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#e5e7eb] bg-[#fafafa] text-[#71717a] dark:border-[#27272c] dark:bg-[#17171b]">
           <HIcon icon={HashtagIcon} size={18} />
         </div>
@@ -505,20 +511,293 @@ export function ChatPage() {
       );
     }
 
+    if (inThread) {
+      return (
+        <div
+          key={m.id}
+          className="group relative flex items-start gap-2.5 rounded-[10px] px-2.5 py-2 transition-colors hover:bg-[#f2f3f5]/70 dark:hover:bg-[#16161b]"
+        >
+          <UserAvatar user={m.author} size="sm" className="mt-0.5" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline gap-2">
+              <span className="text-[12.5px] font-semibold text-[#0f172a] dark:text-white">
+                {m.author.name}
+              </span>
+              <span className="text-[10.5px] text-[#9ca3af]">{timeAgo(m.createdAt)}</span>
+            </div>
+
+            {isEditing ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!editingBody.trim()) return;
+                  editMsgMutation.mutate({ id: m.id, body: editingBody.trim() });
+                }}
+                className="mt-1.5 flex gap-1.5"
+              >
+                <input
+                  autoFocus
+                  value={editingBody}
+                  onChange={(e) => setEditingBody(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setEditingMsgId(null);
+                      setEditingBody("");
+                    }
+                  }}
+                  className="h-8 flex-1 rounded-[8px] border border-[#e2e5ea] bg-white px-2.5 text-[12.5px] outline-none focus:border-[#a1a1aa] focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c] dark:bg-[#111114] dark:text-white"
+                />
+                <button
+                  type="submit"
+                  className="h-8 rounded-[8px] bg-[#111113] px-3 text-[11.5px] font-medium text-white dark:bg-white dark:text-[#0a0a0a]"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingMsgId(null);
+                    setEditingBody("");
+                  }}
+                  className="h-8 rounded-[8px] border border-[#e5e7eb] px-2.5 text-[11.5px] text-[#52525b] dark:border-[#27272c]"
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] leading-[1.5] text-[#27272a] dark:text-[#e4e4e7]">
+                {m.body}
+              </p>
+            )}
+
+            {m.linkedTask && (
+              <button
+                type="button"
+                onClick={() => openTask(m.linkedTask!.id)}
+                className="mt-1.5 inline-flex items-center gap-1.5 rounded-[7px] border border-[#e5e7eb] bg-white px-2 py-1 text-[11.5px] text-[#374151] transition hover:bg-[#f2f3f5] dark:border-[#2a2a30] dark:bg-[#111114] dark:text-[#d4d4d8]"
+              >
+                <span className="font-mono text-[10.5px] font-semibold text-[#0b6ef6]">
+                  {m.linkedTask.code}
+                </span>
+                <span className="max-w-[260px] truncate">{m.linkedTask.title}</span>
+              </button>
+            )}
+
+            {reactionEntries.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {reactionEntries.map(([emoji, ids]) => {
+                  const mine = user ? ids.includes(user.id) : false;
+                  return (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => reactMutation.mutate({ id: m.id, emoji })}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition",
+                        mine
+                          ? "border-[#111113] bg-[#f1f2f4] font-medium text-[#0f172a] dark:border-white dark:bg-[#232329] dark:text-white"
+                          : "border-[#e5e7eb] bg-white text-[#52525b] hover:bg-[#f5f6f8] dark:border-[#27272c] dark:bg-[#141418] dark:text-[#a1a1aa]"
+                      )}
+                    >
+                      <span>{emoji}</span>
+                      <span className="tabular-nums">{ids.length}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {can("chat:send") && m.id !== threadParentId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setReplyingToId((prev) => (prev === m.id ? null : m.id));
+                  setNestedReplyDraft("");
+                }}
+                className="mt-1 inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium text-[#71717a] transition hover:bg-[#eceef1] hover:text-[#0f172a] dark:hover:bg-[#232329] dark:hover:text-white"
+              >
+                <HIcon icon={BubbleChatIcon} size={11} />
+                Reply
+              </button>
+            )}
+          </div>
+
+          {!isEditing && (
+            <div className="absolute -top-2.5 right-2 hidden items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 group-hover:flex dark:border-[#2a2a30] dark:bg-[#111114]">
+              {can("chat:send") && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    title="Add reaction"
+                    onClick={() => setReactOpenFor((v) => (v === m.id ? null : m.id))}
+                    className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+                  >
+                    <HIcon icon={SmileIcon} size={13} />
+                  </button>
+                  {reactOpenFor === m.id && (
+                    <div className="absolute right-0 top-7 z-20 flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1.5 py-1 dark:border-[#2a2a30] dark:bg-[#141418]">
+                      {QUICK_EMOJIS.map((em) => (
+                        <button
+                          key={em}
+                          type="button"
+                          onClick={() => reactMutation.mutate({ id: m.id, emoji: em })}
+                          className="flex h-6 w-6 items-center justify-center rounded-full text-[13px] hover:bg-[#f2f3f5] dark:hover:bg-[#232329]"
+                        >
+                          {em}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+              {!m.linkedTask && can("tasks:create") && (
+                <button
+                  type="button"
+                  title="Convert to task"
+                  onClick={() => openConvertModal(m)}
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+                >
+                  <HIcon icon={TaskAdd01Icon} size={13} />
+                </button>
+              )}
+              {isAuthor && can("chat:send") && (
+                <button
+                  type="button"
+                  title="Edit message"
+                  onClick={() => {
+                    setEditingMsgId(m.id);
+                    setEditingBody(m.body);
+                  }}
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+                >
+                  <HIcon icon={PencilEdit01Icon} size={13} />
+                </button>
+              )}
+              {(isAuthor || canDeleteAnyMsg) && (
+                <button
+                  type="button"
+                  title="Delete message"
+                  onClick={() => {
+                    if (confirm("Delete this message?")) deleteMsgMutation.mutate(m.id);
+                  }}
+                  className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:bg-[#232329]"
+                >
+                  <HIcon icon={Delete01Icon} size={13} />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const hoverActionsBar = !isEditing ? (
+      <div
+        className={cn(
+          "relative mt-1 hidden shrink-0 items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 group-hover:flex dark:border-[#2a2a30] dark:bg-[#16161b]"
+        )}
+      >
+        {can("chat:send") && (
+          <div className="relative">
+            <button
+              type="button"
+              title="Add reaction"
+              onClick={() => setReactOpenFor((v) => (v === m.id ? null : m.id))}
+              className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+            >
+              <HIcon icon={SmileIcon} size={13} />
+            </button>
+            {reactOpenFor === m.id && (
+              <div
+                className={cn(
+                  "absolute bottom-8 z-20 flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1.5 py-1 dark:border-[#2a2a30] dark:bg-[#141418]",
+                  isAuthor ? "right-0" : "left-0"
+                )}
+              >
+                {QUICK_EMOJIS.map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    onClick={() => reactMutation.mutate({ id: m.id, emoji: em })}
+                    className="flex h-6 w-6 items-center justify-center rounded-full text-[13px] hover:bg-[#f2f3f5] dark:hover:bg-[#232329]"
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {can("chat:send") && (
+          <button
+            type="button"
+            title="Reply in thread"
+            onClick={() => setThreadParentId(m.id)}
+            className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+          >
+            <HIcon icon={BubbleChatIcon} size={13} />
+          </button>
+        )}
+        {!m.linkedTask && can("tasks:create") && (
+          <button
+            type="button"
+            title="Convert to task"
+            onClick={() => openConvertModal(m)}
+            className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+          >
+            <HIcon icon={TaskAdd01Icon} size={13} />
+          </button>
+        )}
+        {isAuthor && can("chat:send") && (
+          <button
+            type="button"
+            title="Edit message"
+            onClick={() => {
+              setEditingMsgId(m.id);
+              setEditingBody(m.body);
+            }}
+            className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+          >
+            <HIcon icon={PencilEdit01Icon} size={13} />
+          </button>
+        )}
+        {(isAuthor || canDeleteAnyMsg) && (
+          <button
+            type="button"
+            title="Delete message"
+            onClick={() => {
+              if (confirm("Delete this message?")) deleteMsgMutation.mutate(m.id);
+            }}
+            className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:bg-[#232329]"
+          >
+            <HIcon icon={Delete01Icon} size={13} />
+          </button>
+        )}
+      </div>
+    ) : null;
+
+    const totalReplies = countDescendants(m.id);
+
     return (
       <div
         key={m.id}
-        className="group relative flex items-start gap-2.5 rounded-[10px] px-2.5 py-2 transition-colors hover:bg-[#f9f9f8] dark:hover:bg-[#16161b]"
+        className={cn(
+          "group flex items-start gap-2",
+          isAuthor ? "justify-end" : "justify-start"
+        )}
       >
-        <UserAvatar user={m.author} size="sm" className="mt-0.5" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2">
-            <span className="text-[12.5px] font-semibold text-[#0f172a] dark:text-white">
-              {m.author.name}
-            </span>
-            <span className="text-[10.5px] text-[#9ca3af]">{timeAgo(m.createdAt)}</span>
-          </div>
+        {!isAuthor && (
+          <UserAvatar user={m.author} size="xs" className="mt-0.5 shrink-0" />
+        )}
 
+        {isAuthor && hoverActionsBar}
+
+        <div
+          className={cn(
+            "flex max-w-[72%] flex-col",
+            isAuthor ? "items-end" : "items-start"
+          )}
+        >
           {isEditing ? (
             <form
               onSubmit={(e) => {
@@ -526,7 +805,7 @@ export function ChatPage() {
                 if (!editingBody.trim()) return;
                 editMsgMutation.mutate({ id: m.id, body: editingBody.trim() });
               }}
-              className="mt-1.5 flex gap-1.5"
+              className="flex w-full min-w-[260px] gap-1.5"
             >
               <input
                 autoFocus
@@ -538,11 +817,11 @@ export function ChatPage() {
                     setEditingBody("");
                   }
                 }}
-                className="h-8 flex-1 rounded-[8px] border border-[#e2e5ea] bg-white px-2.5 text-[12.5px] outline-none focus:border-[#a1a1aa] focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c] dark:bg-[#111114] dark:text-white"
+                className="h-8 flex-1 rounded-full border border-[#e2e5ea] bg-white px-3 text-[12.5px] outline-none focus:border-[#a1a1aa] dark:border-[#27272c] dark:bg-[#111114] dark:text-white"
               />
               <button
                 type="submit"
-                className="h-8 rounded-[8px] bg-[#111113] px-3 text-[11.5px] font-medium text-white dark:bg-white dark:text-[#0a0a0a]"
+                className="h-8 rounded-full bg-[#0b6ef6] px-3 text-[11.5px] font-medium text-white"
               >
                 Save
               </button>
@@ -552,34 +831,52 @@ export function ChatPage() {
                   setEditingMsgId(null);
                   setEditingBody("");
                 }}
-                className="h-8 rounded-[8px] border border-[#e5e7eb] px-2.5 text-[11.5px] text-[#52525b] dark:border-[#27272c]"
+                className="h-8 rounded-full border border-[#e5e7eb] px-2.5 text-[11.5px] text-[#52525b] dark:border-[#27272c]"
               >
                 Cancel
               </button>
             </form>
           ) : (
-            <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] leading-[1.5] text-[#27272a] dark:text-[#e4e4e7]">
-              {m.body}
-            </p>
+            <div
+              className={cn(
+                "rounded-2xl px-3.5 py-2 text-[13px] leading-[1.45]",
+                isAuthor
+                  ? "rounded-tr-[4px] bg-[#0b6ef6] text-white"
+                  : "rounded-tl-[4px] bg-[#f2f3f5] text-[#0f172a] dark:bg-[#1f1f26] dark:text-[#f4f4f5]"
+              )}
+            >
+              {!isAuthor && activeChannel.type !== "DM" && (
+                <p className="mb-0.5 text-[11px] font-semibold text-[#52525b] dark:text-[#a1a1aa]">
+                  {m.author.name}
+                </p>
+              )}
+              <p className="whitespace-pre-wrap break-words">{m.body}</p>
+              <p
+                className={cn(
+                  "mt-1 text-right text-[10px]",
+                  isAuthor ? "text-white/70" : "text-[#8b8f98]"
+                )}
+              >
+                {timeAgo(m.createdAt)}
+              </p>
+            </div>
           )}
 
-          {/* Inline converted Task chip */}
           {m.linkedTask && (
             <button
               type="button"
               onClick={() => openTask(m.linkedTask!.id)}
-              className="mt-1.5 inline-flex items-center gap-1.5 rounded-[7px] border border-[#e5e7eb] bg-white px-2 py-1 text-[11.5px] text-[#374151] transition hover:bg-[#f2f3f5] dark:border-[#2a2a30] dark:bg-[#111114] dark:text-[#d4d4d8]"
+              className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-[#e5e7eb] bg-white px-2.5 py-0.5 text-[11.5px] text-[#374151] transition hover:bg-[#f2f3f5] dark:border-[#2a2a30] dark:bg-[#111114] dark:text-[#d4d4d8]"
             >
               <span className="font-mono text-[10.5px] font-semibold text-[#0b6ef6]">
                 {m.linkedTask.code}
               </span>
-              <span className="max-w-[260px] truncate">{m.linkedTask.title}</span>
+              <span className="max-w-[240px] truncate">{m.linkedTask.title}</span>
             </button>
           )}
 
-          {/* Emoji Reactions */}
           {reactionEntries.length > 0 && (
-            <div className="mt-1.5 flex flex-wrap gap-1">
+            <div className="mt-1 flex flex-wrap gap-1">
               {reactionEntries.map(([emoji, ids]) => {
                 const mine = user ? ids.includes(user.id) : false;
                 return (
@@ -602,137 +899,63 @@ export function ChatPage() {
             </div>
           )}
 
-          {/* Thread reply count pill (total nested replies) */}
-          {!inThread && (() => {
-            const total = countDescendants(m.id);
-            if (total === 0) return null;
-            return (
-              <button
-                type="button"
-                onClick={() => setThreadParentId(m.id)}
-                className="mt-1.5 inline-flex items-center gap-1 rounded-[7px] px-1.5 py-0.5 text-[11.5px] font-medium text-[#52525b] transition hover:bg-[#eceef1] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#232329]"
-              >
-                <HIcon icon={BubbleChatIcon} size={12} />
-                {total} {total === 1 ? "reply" : "replies"}
-              </button>
-            );
-          })()}
-
-          {/* Nested inline Reply trigger inside Reddit-style thread panel */}
-          {inThread && can("chat:send") && m.id !== threadParentId && (
+          {totalReplies > 0 && (
             <button
               type="button"
-              onClick={() => {
-                setReplyingToId((prev) => (prev === m.id ? null : m.id));
-                setNestedReplyDraft("");
-              }}
-              className="mt-1 inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium text-[#71717a] transition hover:bg-[#eceef1] hover:text-[#0f172a] dark:hover:bg-[#232329] dark:hover:text-white"
+              onClick={() => setThreadParentId(m.id)}
+              className="mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium text-[#0b6ef6] transition hover:bg-[#eef4ff] dark:hover:bg-[#17213a]"
             >
               <HIcon icon={BubbleChatIcon} size={11} />
-              Reply
+              {totalReplies} {totalReplies === 1 ? "reply" : "replies"}
             </button>
           )}
         </div>
 
-        {/* Hover Quick-Action Bar */}
-        {!isEditing && (
-          <div className="absolute -top-2.5 right-2 hidden items-center gap-0.5 rounded-[8px] border border-[#e5e7eb] bg-white p-0.5 group-hover:flex dark:border-[#2a2a30] dark:bg-[#111114]">
-            {can("chat:send") && (
-              <div className="relative">
-                <button
-                  type="button"
-                  title="Add reaction"
-                  onClick={() => setReactOpenFor((v) => (v === m.id ? null : m.id))}
-                  className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
-                >
-                  <HIcon icon={SmileIcon} size={13} />
-                </button>
-                {reactOpenFor === m.id && (
-                  <div className="absolute right-0 top-7 z-20 flex items-center gap-0.5 rounded-[9px] border border-[#e5e7eb] bg-white p-1 dark:border-[#2a2a30] dark:bg-[#141418]">
-                    {QUICK_EMOJIS.map((em) => (
-                      <button
-                        key={em}
-                        type="button"
-                        onClick={() => reactMutation.mutate({ id: m.id, emoji: em })}
-                        className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[13px] hover:bg-[#f2f3f5] dark:hover:bg-[#232329]"
-                      >
-                        {em}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            {!inThread && can("chat:send") && (
-              <button
-                type="button"
-                title="Reply in thread"
-                onClick={() => setThreadParentId(m.id)}
-                className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
-              >
-                <HIcon icon={BubbleChatIcon} size={13} />
-              </button>
-            )}
-            {!m.linkedTask && can("tasks:create") && (
-              <button
-                type="button"
-                title="Convert to task"
-                onClick={() => openConvertModal(m)}
-                className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
-              >
-                <HIcon icon={TaskAdd01Icon} size={13} />
-              </button>
-            )}
-            {isAuthor && can("chat:send") && (
-              <button
-                type="button"
-                title="Edit message"
-                onClick={() => {
-                  setEditingMsgId(m.id);
-                  setEditingBody(m.body);
-                }}
-                className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
-              >
-                <HIcon icon={PencilEdit01Icon} size={13} />
-              </button>
-            )}
-            {(isAuthor || canDeleteAnyMsg) && (
-              <button
-                type="button"
-                title="Delete message"
-                onClick={() => {
-                  if (confirm("Delete this message?")) deleteMsgMutation.mutate(m.id);
-                }}
-                className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:bg-[#232329]"
-              >
-                <HIcon icon={Delete01Icon} size={13} />
-              </button>
-            )}
-          </div>
-        )}
+        {!isAuthor && hoverActionsBar}
       </div>
     );
   };
 
   return (
-    <div className="flex h-[calc(100vh-110px)] min-h-[420px] overflow-hidden rounded-[14px] border border-[#e6e7eb] bg-white dark:border-[#232327] dark:bg-[#111114]">
-      {/* Main Channel Column */}
+    <div className="flex h-full min-h-0">
+      {/* Main Channel Column (borderless edge-to-edge inside main rounded card) */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Header */}
-        <div className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[#eceef1] px-4 dark:border-[#232327]">
-          <div className="flex min-w-0 items-center gap-2">
-            <HIcon
-              icon={activeChannel.isPrivate ? LockIcon : HashtagIcon}
-              size={15}
-              className="shrink-0 text-[#71717a]"
-            />
-            <h1 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-[#0f172a] dark:text-white">
-              {activeChannel.name}
-            </h1>
-            {activeChannel.description && (
-              <span className="hidden truncate text-[12px] text-[#8b8f98] sm:inline">
-                · {activeChannel.description}
-              </span>
+        <div className="flex h-[52px] shrink-0 items-center justify-between gap-3 border-b border-[#eceef1] px-5 dark:border-[#232327]">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {activeChannel.type === "DM" && dmPeer ? (
+              <>
+                <UserAvatar
+                  user={dmPeer}
+                  size="sm"
+                  online={onlineUserIds.includes(dmPeer.id)}
+                />
+                <div className="min-w-0">
+                  <h1 className="truncate text-[14px] font-semibold tracking-[-0.01em] text-[#0f172a] dark:text-white">
+                    {dmPeer.name}
+                  </h1>
+                  <p className="truncate text-[11px] text-[#8b8f98]">
+                    {dmPeer.username ? `@${dmPeer.username} · ` : ""}
+                    {dmPeer.email}
+                  </p>
+                </div>
+              </>
+            ) : (
+              <>
+                <HIcon
+                  icon={activeChannel.isPrivate ? LockIcon : HashtagIcon}
+                  size={15}
+                  className="shrink-0 text-[#71717a]"
+                />
+                <h1 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-[#0f172a] dark:text-white">
+                  {activeChannel.name}
+                </h1>
+                {activeChannel.description && (
+                  <span className="hidden truncate text-[12px] text-[#8b8f98] sm:inline">
+                    · {activeChannel.description}
+                  </span>
+                )}
+              </>
             )}
           </div>
 
@@ -811,8 +1034,8 @@ export function ChatPage() {
           </div>
         </div>
 
-        {/* Message List */}
-        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 py-3">
+        {/* Message List (clean WhatsApp-style bubbles, scrollbar hidden) */}
+        <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-5 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {messagesLoading ? (
             <p className="py-10 text-center text-[12.5px] text-[#8b8f98]">
               Loading messages...
@@ -820,10 +1043,12 @@ export function ChatPage() {
           ) : topMessages.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center text-center">
               <p className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
-                Start the conversation in #{activeChannel.name}
+                {activeChannel.type === "DM" && dmPeer
+                  ? `Say hello to ${dmPeer.name}`
+                  : `Start the conversation in #${activeChannel.name}`}
               </p>
               <p className="mt-1 text-[12px] text-[#8b8f98]">
-                Messages appear in real time. Convert any message into a task anytime.
+                Messages appear in real time. Hover any message to react, reply, or create a task.
               </p>
             </div>
           ) : (
@@ -832,11 +1057,21 @@ export function ChatPage() {
           <div ref={listEndRef} />
         </div>
 
-        {/* Composer */}
+        {/* Unified Pill Composer */}
         {can("chat:send") && (
-          <div className="relative shrink-0 border-t border-[#eceef1] px-4 py-2.5 dark:border-[#232327]">
+          <ChatComposer
+            value={draft}
+            onChange={handleDraftChange}
+            onSubmit={() => sendMutation.mutate({ body: draft.trim() })}
+            placeholder={
+              activeChannel.type === "DM" && dmPeer
+                ? `Message ${dmPeer.name}`
+                : `Message #${activeChannel.name}`
+            }
+            disabled={sendMutation.isPending}
+          >
             {(() => {
-              if (isPersonal || members.length === 0) return null;
+              if (isPersonal || members.length === 0 || activeChannel.type === "DM") return null;
               const match = /(?:^|\s)@([a-z0-9_]*)$/i.exec(draft);
               if (!match) return null;
               const q = match[1].toLowerCase();
@@ -851,7 +1086,7 @@ export function ChatPage() {
                 .slice(0, 6);
               if (hits.length === 0) return null;
               return (
-                <div className="absolute bottom-full left-4 z-30 mb-1.5 w-64 overflow-hidden rounded-[12px] border border-[#e5e7eb] bg-white p-1 dark:border-[#27272c] dark:bg-[#141418]">
+                <div className="absolute bottom-full left-3 z-30 mb-1 w-64 overflow-hidden rounded-[12px] border border-[#e5e7eb] bg-white p-1 dark:border-[#27272c] dark:bg-[#141418]">
                   {hits.map((m) => {
                     const token =
                       m.user.username || m.user.name.trim().split(/\s+/)[0].toLowerCase();
@@ -884,34 +1119,11 @@ export function ChatPage() {
               );
             })()}
             {typingNames.length > 0 && (
-              <p className="mb-1 text-[11px] text-[#8b8f98]">
+              <p className="mb-1 px-1 text-[11px] text-[#8b8f98]">
                 {typingNames.join(", ")} {typingNames.length === 1 ? "is" : "are"} typing...
               </p>
             )}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!draft.trim()) return;
-                sendMutation.mutate({ body: draft.trim() });
-              }}
-              className="flex items-center gap-2"
-            >
-              <input
-                value={draft}
-                onChange={(e) => handleDraftChange(e.target.value)}
-                placeholder={`Message #${activeChannel.name}`}
-                className="h-9 flex-1 rounded-[10px] border border-[#e2e5ea] bg-[#fafafa] px-3 text-[13px] outline-none transition placeholder:text-[#9ca3af] focus:border-[#a1a1aa] focus:bg-white focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c] dark:bg-[#17171b] dark:text-white dark:focus:border-[#52525b]"
-              />
-              <button
-                type="submit"
-                disabled={!draft.trim() || sendMutation.isPending}
-                aria-label="Send message"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#111113] text-white transition hover:bg-[#27272a] disabled:opacity-45 dark:bg-white dark:text-[#0a0a0a]"
-              >
-                <HIcon icon={SentIcon} size={15} />
-              </button>
-            </form>
-          </div>
+          </ChatComposer>
         )}
       </div>
 
@@ -1035,7 +1247,7 @@ export function ChatPage() {
               </button>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <div className="border-b border-[#eceef1] pb-2.5 dark:border-[#232327]">
                 {renderMessageRow(threadParent, true)}
               </div>

@@ -1060,19 +1060,20 @@ export function AppShell() {
         </div>
       </div>
 
-      {/* Scrollable Context-Aware Panel Sections */}
-      <div className="flex-1 overflow-y-auto px-2.5 pt-2 pb-4 space-y-5">
+      {/* Context-Aware Panel Sections (compact, scrollbar hidden) */}
+      <div className="flex-1 overflow-y-auto px-2.5 pt-1.5 pb-2 space-y-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {activeSection === "home" && (
           <>
-            <div className="space-y-0.5 pt-1">
-              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Main Menu</p>
+            <div className="space-y-0.5">
+              <p className="px-2 pb-0.5 text-[10.5px] font-medium text-[#8b8f98]">Main Menu</p>
               <NavLink
                 to="/app/inbox"
                 onClick={onNavigate}
                 className={() =>
                   cn(
-                    "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
-                    location.pathname === "/app/inbox"
+                    "flex h-[28px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    location.pathname === "/app/inbox" &&
+                      searchParams.get("filter") !== "assigned_mentions"
                       ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
                       : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
                   )
@@ -1095,7 +1096,7 @@ export function AppShell() {
                   onClick={onNavigate}
                   className={() =>
                     cn(
-                      "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
+                      "flex h-[28px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
                       location.pathname === "/app/tasks" && taskScopeParam === "today"
                         ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
                         : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
@@ -1118,7 +1119,7 @@ export function AppShell() {
                   onClick={onNavigate}
                   className={() =>
                     cn(
-                      "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
+                      "flex h-[28px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
                       location.pathname === "/app/inbox" &&
                         searchParams.get("filter") === "assigned_mentions"
                         ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
@@ -1143,7 +1144,7 @@ export function AppShell() {
                 onClick={onNavigate}
                 className={() =>
                   cn(
-                    "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    "flex h-[28px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
                     (location.pathname === "/app" || location.pathname === "/app/tasks") &&
                       !activeProjectParam &&
                       taskScopeParam !== "today"
@@ -1159,7 +1160,7 @@ export function AppShell() {
 
             {/* Work Spaces quick-jump list (matching design) */}
             <div className="space-y-0.5">
-          <div className="flex items-center justify-between px-2 pb-1">
+          <div className="flex items-center justify-between px-2 pb-0.5">
             <span className="text-[10.5px] font-medium text-[#8b8f98]">Work Spaces</span>
             {can("projects:manage") && (
               <button
@@ -1178,7 +1179,7 @@ export function AppShell() {
               <div
                 key={p.id}
                 className={cn(
-                  "group flex h-[32px] w-full items-center gap-1 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                  "group flex h-[28px] w-full items-center gap-1 rounded-[8px] px-2 text-[12.5px] transition-colors",
                   active
                     ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
                     : "text-[#374151] hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
@@ -1392,7 +1393,7 @@ export function AppShell() {
 
             {/* Channels (always visible — Personal & Team modes) */}
             <div className="space-y-0.5">
-              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
+              <p className="px-2 pb-0.5 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
               {publicChannels.map((ch) => (
                 <button
                   key={ch.id}
@@ -1404,7 +1405,7 @@ export function AppShell() {
                     onNavigate?.();
                   }}
                   className={cn(
-                    "flex h-[30px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
+                    "flex h-[28px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
                     location.pathname === "/app/chat" && searchParams.get("channel") === ch.id
                       ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
                       : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
@@ -1429,7 +1430,7 @@ export function AppShell() {
                 <button
                   type="button"
                   onClick={() => setChOpen(true)}
-                  className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                  className="flex h-[28px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
                 >
                   <HIcon icon={PlusSignIcon} size={13} />
                   Add Channel
@@ -1437,88 +1438,36 @@ export function AppShell() {
               )}
             </div>
 
-            {/* Personal DMs (cross-workspace, double opt-in requests) */}
+            {/* Direct Messages (unified: team members by email directly + external accepted DMs) */}
             <div className="space-y-0.5">
-              <div className="flex items-center justify-between px-2 pb-1">
+              <div className="flex items-center justify-between px-2 pb-0.5">
                 <p className="text-[10.5px] font-medium text-[#8b8f98]">Direct Messages</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigate("/app/chat?tab=requests", { state: { keepRail: "home" } });
-                    onNavigate?.();
-                  }}
-                  title="New DM request"
-                  className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
-                >
-                  <HIcon icon={PlusSignIcon} size={12} />
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  navigate("/app/chat?tab=requests", { state: { keepRail: "home" } });
-                  onNavigate?.();
-                }}
-                className={cn(
-                  "flex h-[30px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12px] transition",
-                  location.pathname === "/app/chat" && searchParams.get("tab") === "requests"
-                    ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
-                    : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
-                )}
-              >
-                <span className="flex items-center gap-2">
-                  <HIcon icon={UserAdd01Icon} size={13} className="text-[#9ca3af]" />
-                  Requests &amp; Find
-                </span>
-                {pendingDmCount > 0 && (
-                  <span className="rounded-full bg-[#0b6ef6] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white">
-                    {pendingDmCount}
-                  </span>
-                )}
-              </button>
-              {dmThreads.map((th) => (
-                <button
-                  key={th.pairKey}
-                  type="button"
-                  onClick={() => {
-                    navigate(`/app/chat?dm=${th.peer.id}`, { state: { keepRail: "home" } });
-                    onNavigate?.();
-                  }}
-                  className={cn(
-                    "flex h-[32px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12px] transition",
-                    location.pathname === "/app/chat" && searchParams.get("dm") === th.peer.id
-                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
-                      : "text-[#374151] hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <UserAvatar
-                      user={th.peer}
-                      size="xs"
-                      online={onlineUserIds.includes(th.peer.id)}
-                    />
-                    <span className="truncate">{th.peer.name}</span>
-                  </span>
-                  {th.unreadCount > 0 && (
-                    <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
-                      {th.unreadCount}
+                <div className="flex items-center gap-1">
+                  {pendingDmCount > 0 && (
+                    <span className="rounded-full bg-[#0b6ef6] px-1.5 py-0.5 text-[9px] font-semibold leading-none tabular-nums text-white">
+                      {pendingDmCount}
                     </span>
                   )}
-                </button>
-              ))}
-            </div>
-
-            {!isPersonal && dmMembers.length > 0 && (
-              <div className="space-y-0.5">
-                <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
-                  Team Chat
-                </p>
-                {dmMembers.slice(0, 5).map((m) => (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigate("/app/chat?tab=requests", { state: { keepRail: "home" } });
+                      onNavigate?.();
+                    }}
+                    title="Find people or requests"
+                    className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                  >
+                    <HIcon icon={PlusSignIcon} size={12} />
+                  </button>
+                </div>
+              </div>
+              {!isPersonal &&
+                dmMembers.slice(0, 6).map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => openDirectMessage(m, true)}
-                    className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                    className="flex h-[28px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
                   >
                     <UserAvatar
                       user={m.user}
@@ -1528,18 +1477,52 @@ export function AppShell() {
                     <span className="truncate">{m.user.email}</span>
                   </button>
                 ))}
-                {can("chat:send") && (
+              {dmThreads
+                .filter((th) => isPersonal || !dmMembers.some((m) => m.userId === th.peer.id))
+                .map((th) => (
                   <button
+                    key={th.pairKey}
                     type="button"
-                    onClick={() => setDmOpen(true)}
-                    className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                    onClick={() => {
+                      navigate(`/app/chat?dm=${th.peer.id}`, { state: { keepRail: "home" } });
+                      onNavigate?.();
+                    }}
+                    className={cn(
+                      "flex h-[28px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12px] transition",
+                      location.pathname === "/app/chat" && searchParams.get("dm") === th.peer.id
+                        ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                        : "text-[#374151] hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                    )}
                   >
-                    <HIcon icon={PlusSignIcon} size={13} />
-                    New Message
+                    <span className="flex min-w-0 items-center gap-2">
+                      <UserAvatar
+                        user={th.peer}
+                        size="xs"
+                        online={onlineUserIds.includes(th.peer.id)}
+                      />
+                      <span className="truncate">{th.peer.email}</span>
+                    </span>
+                    {th.unreadCount > 0 && (
+                      <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
+                        {th.unreadCount}
+                      </span>
+                    )}
                   </button>
-                )}
-              </div>
-            )}
+                ))}
+              {(isPersonal || dmMembers.length === 0) && dmThreads.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigate("/app/chat?tab=requests", { state: { keepRail: "home" } });
+                    onNavigate?.();
+                  }}
+                  className="flex h-[28px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                >
+                  <HIcon icon={UserAdd01Icon} size={13} />
+                  Find by @username
+                </button>
+              )}
+            </div>
           </>
         )}
 
@@ -1622,9 +1605,9 @@ export function AppShell() {
 
         {/* CHANNELS rail section (Personal & Team modes) */}
         {activeSection === "chat" && (
-          <div className="space-y-5 pt-1">
+          <div className="space-y-3">
             <div className="space-y-0.5">
-              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
+              <p className="px-2 pb-0.5 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
               {publicChannels.map((ch) => (
                 <button
                   key={ch.id}
@@ -1634,7 +1617,7 @@ export function AppShell() {
                     onNavigate?.();
                   }}
                   className={cn(
-                    "flex h-[30px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
+                    "flex h-[28px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
                     searchParams.get("channel") === ch.id
                       ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
                       : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
@@ -1659,7 +1642,7 @@ export function AppShell() {
                 <button
                   type="button"
                   onClick={() => setChOpen(true)}
-                  className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                  className="flex h-[28px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
                 >
                   <HIcon icon={PlusSignIcon} size={13} />
                   Add Channel
@@ -1667,88 +1650,36 @@ export function AppShell() {
               )}
             </div>
 
-            {/* Personal DMs (cross-workspace, double opt-in requests) */}
+            {/* Direct Messages (unified: team members by email directly + external accepted DMs) */}
             <div className="space-y-0.5">
-              <div className="flex items-center justify-between px-2 pb-1">
+              <div className="flex items-center justify-between px-2 pb-0.5">
                 <p className="text-[10.5px] font-medium text-[#8b8f98]">Direct Messages</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigate("/app/chat?tab=requests");
-                    onNavigate?.();
-                  }}
-                  title="New DM request"
-                  className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
-                >
-                  <HIcon icon={PlusSignIcon} size={12} />
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  navigate("/app/chat?tab=requests");
-                  onNavigate?.();
-                }}
-                className={cn(
-                  "flex h-[30px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12px] transition",
-                  location.pathname === "/app/chat" && searchParams.get("tab") === "requests"
-                    ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
-                    : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
-                )}
-              >
-                <span className="flex items-center gap-2">
-                  <HIcon icon={UserAdd01Icon} size={13} className="text-[#9ca3af]" />
-                  Requests &amp; Find
-                </span>
-                {pendingDmCount > 0 && (
-                  <span className="rounded-full bg-[#0b6ef6] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white">
-                    {pendingDmCount}
-                  </span>
-                )}
-              </button>
-              {dmThreads.map((th) => (
-                <button
-                  key={th.pairKey}
-                  type="button"
-                  onClick={() => {
-                    navigate(`/app/chat?dm=${th.peer.id}`);
-                    onNavigate?.();
-                  }}
-                  className={cn(
-                    "flex h-[32px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12px] transition",
-                    location.pathname === "/app/chat" && searchParams.get("dm") === th.peer.id
-                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
-                      : "text-[#374151] hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <UserAvatar
-                      user={th.peer}
-                      size="xs"
-                      online={onlineUserIds.includes(th.peer.id)}
-                    />
-                    <span className="truncate">{th.peer.name}</span>
-                  </span>
-                  {th.unreadCount > 0 && (
-                    <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
-                      {th.unreadCount}
+                <div className="flex items-center gap-1">
+                  {pendingDmCount > 0 && (
+                    <span className="rounded-full bg-[#0b6ef6] px-1.5 py-0.5 text-[9px] font-semibold leading-none tabular-nums text-white">
+                      {pendingDmCount}
                     </span>
                   )}
-                </button>
-              ))}
-            </div>
-
-            {!isPersonal && dmMembers.length > 0 && (
-              <div className="space-y-0.5">
-                <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
-                  Team Chat
-                </p>
-                {dmMembers.slice(0, 8).map((m) => (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigate("/app/chat?tab=requests");
+                      onNavigate?.();
+                    }}
+                    title="Find people or requests"
+                    className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                  >
+                    <HIcon icon={PlusSignIcon} size={12} />
+                  </button>
+                </div>
+              </div>
+              {!isPersonal &&
+                dmMembers.slice(0, 8).map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => openDirectMessage(m)}
-                    className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                    className="flex h-[28px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
                   >
                     <UserAvatar
                       user={m.user}
@@ -1758,18 +1689,52 @@ export function AppShell() {
                     <span className="truncate">{m.user.email}</span>
                   </button>
                 ))}
-                {can("chat:send") && (
+              {dmThreads
+                .filter((th) => isPersonal || !dmMembers.some((m) => m.userId === th.peer.id))
+                .map((th) => (
                   <button
+                    key={th.pairKey}
                     type="button"
-                    onClick={() => setDmOpen(true)}
-                    className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                    onClick={() => {
+                      navigate(`/app/chat?dm=${th.peer.id}`);
+                      onNavigate?.();
+                    }}
+                    className={cn(
+                      "flex h-[28px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12px] transition",
+                      location.pathname === "/app/chat" && searchParams.get("dm") === th.peer.id
+                        ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                        : "text-[#374151] hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                    )}
                   >
-                    <HIcon icon={PlusSignIcon} size={13} />
-                    New Message
+                    <span className="flex min-w-0 items-center gap-2">
+                      <UserAvatar
+                        user={th.peer}
+                        size="xs"
+                        online={onlineUserIds.includes(th.peer.id)}
+                      />
+                      <span className="truncate">{th.peer.email}</span>
+                    </span>
+                    {th.unreadCount > 0 && (
+                      <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
+                        {th.unreadCount}
+                      </span>
+                    )}
                   </button>
-                )}
-              </div>
-            )}
+                ))}
+              {(isPersonal || dmMembers.length === 0) && dmThreads.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigate("/app/chat?tab=requests");
+                    onNavigate?.();
+                  }}
+                  className="flex h-[28px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                >
+                  <HIcon icon={UserAdd01Icon} size={13} />
+                  Find by @username
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -2144,7 +2109,14 @@ export function AppShell() {
           </div>
         </header>
 
-          <main className="flex-1 overflow-y-auto px-5 py-5 lg:px-6">
+          <main
+            className={cn(
+              "flex-1",
+              location.pathname === "/app/chat"
+                ? "overflow-hidden"
+                : "overflow-y-auto px-5 py-5 lg:px-6"
+            )}
+          >
             <Outlet
               context={
                 {

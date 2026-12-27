@@ -31,22 +31,21 @@ interface FilterTab {
 const PERSONAL_TABS: FilterTab[] = [
   { id: "all", label: "All" },
   { id: "unread", label: "Unread" },
-  { id: "due-soon", label: "Due soon" },
-  { id: "system", label: "System" },
+  { id: "overdue", label: "Overdue" },
   { id: "archived", label: "Archived" },
+];
+
+const ASSIGNED_MENTIONS_TABS: FilterTab[] = [
+  { id: "assigned_mentions", label: "All" },
+  { id: "assignments", label: "Assignments" },
+  { id: "mentions", label: "Mentions" },
 ];
 
 const TEAM_TABS: FilterTab[] = [
   { id: "all", label: "All" },
   { id: "unread", label: "Unread" },
-  { id: "assigned_mentions", label: "Assigned & mentions" },
-  { id: "comments", label: "Comments" },
-  { id: "mentions", label: "Mentions" },
-  { id: "assignments", label: "Assignments" },
-  { id: "reviews", label: "Reviews" },
-  { id: "due-soon", label: "Due soon" },
+  { id: "overdue", label: "Overdue" },
   { id: "meetings", label: "Meetings" },
-  { id: "updates", label: "Updates" },
   { id: "archived", label: "Archived" },
 ];
 
@@ -117,10 +116,22 @@ export function InboxPage() {
 
   const wid = activeWorkspace?.workspaceId;
   const isPersonal = activeWorkspace?.type === "PERSONAL";
-  const tabs = isPersonal ? PERSONAL_TABS : TEAM_TABS;
-
   const rawFilter = (params.get("filter") || "all").toLowerCase();
-  const activeFilter = tabs.some((t) => t.id === rawFilter) ? rawFilter : "all";
+  const isAssignedMentionsView =
+    !isPersonal &&
+    (rawFilter === "assigned_mentions" ||
+      rawFilter === "assignments" ||
+      rawFilter === "mentions");
+  const tabs = isAssignedMentionsView
+    ? ASSIGNED_MENTIONS_TABS
+    : isPersonal
+    ? PERSONAL_TABS
+    : TEAM_TABS;
+  const activeFilter = tabs.some((t) => t.id === rawFilter)
+    ? rawFilter
+    : isAssignedMentionsView
+    ? "assigned_mentions"
+    : "all";
 
   const { data: items = [], isLoading } = useQuery({
     queryKey: ["inbox", wid, activeFilter],
@@ -192,18 +203,20 @@ export function InboxPage() {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2.5">
             <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-[#0f172a] dark:text-white">
-              Inbox
+              {isAssignedMentionsView ? "Assigned & mentions" : "Inbox"}
             </h1>
-            {unreadCount > 0 && (
+            {!isAssignedMentionsView && unreadCount > 0 && (
               <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#111113] px-1.5 text-[10.5px] font-semibold tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
                 {unreadCount}
               </span>
             )}
           </div>
           <p className="mt-1 text-[13px] text-[#71717a] dark:text-[#a1a1aa]">
-            {isPersonal
+            {isAssignedMentionsView
+              ? "Tasks assigned to you and @mentions across channels."
+              : isPersonal
               ? "Reminders, upcoming deadlines, and workspace updates."
-              : "Comments, mentions, assignments, reviews, and team updates."}
+              : "Triage notifications, overdue alerts, meetings, and archived items."}
           </p>
         </div>
 

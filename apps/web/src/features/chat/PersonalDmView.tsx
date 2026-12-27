@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
+  BubbleChatIcon,
   CheckmarkCircle02Icon,
   Mail01Icon,
   Message01Icon,
   SentIcon,
+  SmileIcon,
   UserAdd01Icon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
@@ -15,7 +17,10 @@ import { useAuth } from "@/lib/auth-context";
 import { getSocket } from "@/lib/socket";
 import { cn, timeAgo } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared";
+import { ChatComposer } from "@/components/chat/ChatComposer";
 import { Input, Label } from "@/components/ui/input";
+
+const QUICK_EMOJIS = ["👍", "❤️", "🔥", "✅", "👀"];
 
 export interface DmMessageDTO {
   id: string;
@@ -67,6 +72,9 @@ export function PersonalDmView({
   const [draft, setDraft] = useState("");
   const [reqQuery, setReqQuery] = useState("");
   const [reqNote, setReqNote] = useState("");
+  const [replyTo, setReplyTo] = useState<{ authorName: string; body: string } | null>(null);
+  const [reactOpenFor, setReactOpenFor] = useState<string | null>(null);
+  const [localReactions, setLocalReactions] = useState<Record<string, string[]>>({});
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const { data: requests = { incoming: [], outgoing: [] } } = useQuery({
@@ -75,7 +83,11 @@ export function PersonalDmView({
     enabled: !peerId,
   });
 
-  const { data: threadData, isLoading: threadLoading, error: threadError } = useQuery({
+  const {
+    data: threadData,
+    isLoading: threadLoading,
+    error: threadError,
+  } = useQuery({
     queryKey: ["dm-messages", peerId],
     queryFn: () =>
       api.get<{ peer: UserSummary; messages: DmMessageDTO[] }>(
@@ -88,6 +100,8 @@ export function PersonalDmView({
   const peer = threadData?.peer ?? null;
 
   useEffect(() => {
+    setReplyTo(null);
+    setReactOpenFor(null);
     if (peerId && threadData) {
       qc.invalidateQueries({ queryKey: ["dm-threads"] });
     }
@@ -121,12 +135,16 @@ export function PersonalDmView({
   }, [peerId, qc]);
 
   const sendMsg = useMutation({
-    mutationFn: () =>
-      api.post<DmMessageDTO>(`/dm/threads/${peerId}/messages`, {
-        body: draft.trim(),
-      }),
+    mutationFn: () => {
+      const text = draft.trim();
+      const body = replyTo
+        ? `> ${replyTo.authorName}: ${replyTo.body.slice(0, 80)}\n${text}`
+        : text;
+      return api.post<DmMessageDTO>(`/dm/threads/${peerId}/messages`, { body });
+    },
     onSuccess: (created) => {
       setDraft("");
+      setReplyTo(null);
       qc.setQueryData<{ peer: UserSummary; messages: DmMessageDTO[] }>(
         ["dm-messages", peerId],
         (prev) => {
@@ -182,39 +200,48 @@ export function PersonalDmView({
     onError: (err: Error) => toast.error(err.message),
   });
 
-  // Requests / Find people view
+  const toggleQuickEmoji = (msgId: string, emoji: string) => {
+    setLocalReactions((prev) => {
+      const cur = prev[msgId] ?? [];
+      const next = cur.includes(emoji) ? cur.filter((e) => e !== emoji) : [...cur, emoji];
+      return { ...prev, [msgId]: next };
+    });
+    setReactOpenFor(null);
+  };
+
+  // Requests / Find external people view (flat, no outer card box)
   if (!peerId) {
     return (
-      <div className="flex h-[calc(100vh-110px)] min-h-[420px] flex-col overflow-hidden rounded-[14px] border border-[#e6e7eb] bg-white dark:border-[#232327] dark:bg-[#111114]">
-        <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-4 dark:border-[#232327]">
+      <div className="flex h-full flex-col px-5 lg:px-6">
+        <div className="flex h-[48px] shrink-0 items-center justify-between border-b border-[#eceef1] px-1 dark:border-[#232327]">
           <div className="flex items-center gap-2">
             <HIcon icon={Message01Icon} size={15} className="text-[#71717a]" />
             <h1 className="text-[15px] font-semibold tracking-[-0.01em] text-[#0f172a] dark:text-white">
-              Direct Messages &amp; Requests
+              Find people &amp; requests
             </h1>
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
-          {/* Send new DM request */}
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto py-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <form
             onSubmit={(e) => {
               e.preventDefault();
               if (!reqQuery.trim()) return;
               sendRequest.mutate();
             }}
-            className="max-w-xl rounded-[14px] border border-[#e5e7eb] bg-[#fafafa] p-4 dark:border-[#232327] dark:bg-[#16161b]"
+            className="max-w-lg space-y-3"
           >
             <div className="flex items-center gap-2">
               <HIcon icon={UserAdd01Icon} size={15} className="text-[#52525b]" />
               <h2 className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
-                Start a personal conversation
+                Message someone outside your team
               </h2>
             </div>
-            <p className="mt-0.5 text-[12px] text-[#71717a] dark:text-[#8e8e96]">
-              Find any Taskly user by <code className="font-mono">@username</code> or email. They must accept before messages open.
+            <p className="text-[12px] text-[#71717a] dark:text-[#8e8e96]">
+              Teammates in your workspace appear directly under Direct Messages. Use{" "}
+              <code className="font-mono">@username</code> or email to connect with other Taskly users.
             </p>
-            <div className="mt-3 space-y-2.5">
+            <div className="space-y-2.5 pt-1">
               <div className="space-y-1">
                 <Label htmlFor="dm-req-query">@username or email</Label>
                 <Input
@@ -222,7 +249,7 @@ export function PersonalDmView({
                   value={reqQuery}
                   onChange={(e) => setReqQuery(e.target.value)}
                   placeholder="@handle or person@example.com"
-                  className="h-9 rounded-[9px] bg-white text-[13px] dark:bg-[#111114]"
+                  className="h-9 rounded-[9px] text-[13px]"
                 />
               </div>
               <div className="space-y-1">
@@ -231,9 +258,9 @@ export function PersonalDmView({
                   id="dm-req-note"
                   value={reqNote}
                   onChange={(e) => setReqNote(e.target.value)}
-                  placeholder="Hi, wanted to sync on..."
+                  placeholder="Hi, wanted to connect about..."
                   maxLength={240}
-                  className="h-9 rounded-[9px] bg-white text-[13px] dark:bg-[#111114]"
+                  className="h-9 rounded-[9px] text-[13px]"
                 />
               </div>
               <button
@@ -247,21 +274,18 @@ export function PersonalDmView({
             </div>
           </form>
 
-          {/* Incoming requests */}
-          <div className="max-w-xl space-y-2">
+          <div className="max-w-lg space-y-2 border-t border-[#eceef1] pt-4 dark:border-[#232327]">
             <h3 className="text-[13px] font-semibold text-[#0f172a] dark:text-white">
               Incoming requests ({requests.incoming.length})
             </h3>
             {requests.incoming.length === 0 ? (
-              <p className="rounded-[12px] border border-dashed border-[#e5e7eb] px-4 py-6 text-center text-[12px] text-[#8b8f98] dark:border-[#27272c]">
-                No pending message requests.
-              </p>
+              <p className="py-4 text-[12px] text-[#8b8f98]">No pending message requests.</p>
             ) : (
-              <div className="divide-y divide-[#eceef1] rounded-[12px] border border-[#e5e7eb] bg-white dark:divide-[#232327] dark:border-[#232327] dark:bg-[#141418]">
+              <div className="divide-y divide-[#eceef1] dark:divide-[#232327]">
                 {requests.incoming.map((r) => (
                   <div
                     key={r.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                    className="flex flex-wrap items-center justify-between gap-3 py-3"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <UserAvatar user={r.sender} size="sm" />
@@ -284,7 +308,7 @@ export function PersonalDmView({
                         type="button"
                         disabled={declineRequest.isPending}
                         onClick={() => declineRequest.mutate(r.id)}
-                        className="h-7 rounded-[7px] border border-[#e5e7eb] bg-white px-2.5 text-[12px] font-medium text-[#52525b] hover:bg-[#f2f3f5] dark:border-[#27272c] dark:bg-[#1a1a1f]"
+                        className="h-7 rounded-[7px] border border-[#e5e7eb] px-2.5 text-[12px] font-medium text-[#52525b] hover:bg-[#f2f3f5] dark:border-[#27272c]"
                       >
                         Decline
                       </button>
@@ -304,17 +328,16 @@ export function PersonalDmView({
             )}
           </div>
 
-          {/* Outgoing requests */}
           {requests.outgoing.length > 0 && (
-            <div className="max-w-xl space-y-2">
+            <div className="max-w-lg space-y-2 border-t border-[#eceef1] pt-4 dark:border-[#232327]">
               <h3 className="text-[13px] font-semibold text-[#0f172a] dark:text-white">
                 Sent requests ({requests.outgoing.length})
               </h3>
-              <div className="divide-y divide-[#eceef1] rounded-[12px] border border-[#e5e7eb] bg-white dark:divide-[#232327] dark:border-[#232327] dark:bg-[#141418]">
+              <div className="divide-y divide-[#eceef1] dark:divide-[#232327]">
                 {requests.outgoing.map((r) => (
                   <div
                     key={r.id}
-                    className="flex items-center justify-between gap-3 px-4 py-2.5"
+                    className="flex items-center justify-between gap-3 py-2.5"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <UserAvatar user={r.recipient} size="xs" />
@@ -329,11 +352,11 @@ export function PersonalDmView({
                         </p>
                         <p className="truncate text-[11px] text-[#8b8f98]">
                           <HIcon icon={Mail01Icon} size={10} className="mr-1 inline" />
-                          Pending · sent {timeAgo(r.createdAt)}
+                          Pending · {timeAgo(r.createdAt)}
                         </p>
                       </div>
                     </div>
-                    <span className="rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-2 py-0.5 text-[10.5px] font-medium text-[#71717a] dark:border-[#27272c] dark:bg-[#1b1b20]">
+                    <span className="rounded-full bg-[#f2f3f5] px-2 py-0.5 text-[10.5px] font-medium text-[#71717a] dark:bg-[#1f1f26]">
                       Waiting
                     </span>
                   </div>
@@ -346,10 +369,10 @@ export function PersonalDmView({
     );
   }
 
-  // Active 1:1 Personal DM Thread
+  // Clean borderless WhatsApp-style 1:1 DM view
   return (
-    <div className="flex h-[calc(100vh-110px)] min-h-[420px] flex-col overflow-hidden rounded-[14px] border border-[#e6e7eb] bg-white dark:border-[#232327] dark:bg-[#111114]">
-      <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-4 dark:border-[#232327]">
+    <div className="flex h-full flex-col">
+      <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-5 dark:border-[#232327]">
         {peer ? (
           <div className="flex min-w-0 items-center gap-2.5">
             <UserAvatar user={peer} size="sm" online={onlineUserIds.includes(peer.id)} />
@@ -366,12 +389,9 @@ export function PersonalDmView({
         ) : (
           <span className="text-[13.5px] font-medium text-[#8b8f98]">Direct Message</span>
         )}
-        <span className="rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-2 py-0.5 text-[10.5px] font-medium text-[#71717a] dark:border-[#27272c] dark:bg-[#1b1b20]">
-          Personal DM
-        </span>
       </div>
 
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 py-3">
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-5 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {threadLoading ? (
           <p className="py-10 text-center text-[12.5px] text-[#8b8f98]">Loading messages...</p>
         ) : threadError ? (
@@ -381,39 +401,149 @@ export function PersonalDmView({
         ) : messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center text-center">
             <p className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
-              Connected with {peer?.name}
+              Say hello to {peer?.name}
             </p>
             <p className="mt-1 text-[12px] text-[#8b8f98]">
-              This is a private personal conversation across your Taskly account.
+              Private direct conversation across your Taskly account.
             </p>
           </div>
         ) : (
           messages.map((m) => {
             const mine = m.senderId === user?.id;
+            const emojis = localReactions[m.id] ?? [];
+            const lines = m.body.split("\n");
+            const hasQuote = lines[0]?.startsWith("> ");
+            const quoteLine = hasQuote ? lines[0].slice(2) : null;
+            const mainBody = hasQuote ? lines.slice(1).join("\n") : m.body;
+
             return (
               <div
                 key={m.id}
-                className={cn("flex items-end gap-2", mine ? "justify-end" : "justify-start")}
+                className={cn(
+                  "group flex items-start gap-2",
+                  mine ? "justify-end" : "justify-start"
+                )}
               >
-                {!mine && <UserAvatar user={m.sender} size="xs" />}
-                <div
-                  className={cn(
-                    "max-w-[72%] rounded-[12px] px-3 py-2 text-[13px] leading-relaxed",
-                    mine
-                      ? "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]"
-                      : "border border-[#eceef1] bg-[#f9f9f8] text-[#0f172a] dark:border-[#232327] dark:bg-[#18181d] dark:text-white"
-                  )}
-                >
-                  <p className="whitespace-pre-wrap break-words">{m.body}</p>
-                  <p
+                {!mine && <UserAvatar user={m.sender} size="xs" className="mt-0.5 shrink-0" />}
+
+                {/* Hover actions on LEFT of own bubbles */}
+                {mine && (
+                  <div className="relative mt-1 hidden items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 group-hover:flex dark:border-[#2a2a30] dark:bg-[#16161b]">
+                    <button
+                      type="button"
+                      title="React"
+                      onClick={() => setReactOpenFor((v) => (v === m.id ? null : m.id))}
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5]"
+                    >
+                      <HIcon icon={SmileIcon} size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      title="Reply"
+                      onClick={() => setReplyTo({ authorName: "You", body: mainBody })}
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5]"
+                    >
+                      <HIcon icon={BubbleChatIcon} size={13} />
+                    </button>
+                    {reactOpenFor === m.id && (
+                      <div className="absolute bottom-8 right-0 z-20 flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1.5 py-1 dark:border-[#2a2a30] dark:bg-[#141418]">
+                        {QUICK_EMOJIS.map((em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onClick={() => toggleQuickEmoji(m.id, em)}
+                            className="flex h-6 w-6 items-center justify-center rounded-full text-[13px] hover:bg-[#f2f3f5]"
+                          >
+                            {em}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className={cn("flex max-w-[70%] flex-col", mine ? "items-end" : "items-start")}>
+                  <div
                     className={cn(
-                      "mt-0.5 text-[10px]",
-                      mine ? "text-white/65 dark:text-[#52525b]" : "text-[#8b8f98]"
+                      "rounded-2xl px-3.5 py-2 text-[13px] leading-[1.45]",
+                      mine
+                        ? "rounded-tr-[4px] bg-[#0b6ef6] text-white"
+                        : "rounded-tl-[4px] bg-[#f2f3f5] text-[#0f172a] dark:bg-[#1f1f26] dark:text-[#f4f4f5]"
                     )}
                   >
-                    {timeAgo(m.createdAt)}
-                  </p>
+                    {quoteLine && (
+                      <div
+                        className={cn(
+                          "mb-1.5 rounded-[8px] border-l-2 px-2 py-1 text-[11px]",
+                          mine
+                            ? "border-white/70 bg-white/15 text-white/90"
+                            : "border-[#0b6ef6] bg-white/70 text-[#52525b] dark:bg-[#141418] dark:text-[#a1a1aa]"
+                        )}
+                      >
+                        {quoteLine}
+                      </div>
+                    )}
+                    <p className="whitespace-pre-wrap break-words">{mainBody}</p>
+                    <p
+                      className={cn(
+                        "mt-1 text-right text-[10px]",
+                        mine ? "text-white/70" : "text-[#8b8f98]"
+                      )}
+                    >
+                      {timeAgo(m.createdAt)}
+                    </p>
+                  </div>
+                  {emojis.length > 0 && (
+                    <div className="mt-0.5 flex gap-1">
+                      {emojis.map((em) => (
+                        <button
+                          key={em}
+                          type="button"
+                          onClick={() => toggleQuickEmoji(m.id, em)}
+                          className="rounded-full border border-[#e5e7eb] bg-white px-1.5 py-0.5 text-[11px] dark:border-[#2a2a30] dark:bg-[#16161b]"
+                        >
+                          {em}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
+
+                {/* Hover actions on RIGHT of opposite bubbles */}
+                {!mine && (
+                  <div className="relative mt-1 hidden items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 group-hover:flex dark:border-[#2a2a30] dark:bg-[#16161b]">
+                    <button
+                      type="button"
+                      title="React"
+                      onClick={() => setReactOpenFor((v) => (v === m.id ? null : m.id))}
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5]"
+                    >
+                      <HIcon icon={SmileIcon} size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      title="Reply"
+                      onClick={() => setReplyTo({ authorName: m.sender.name, body: mainBody })}
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5]"
+                    >
+                      <HIcon icon={BubbleChatIcon} size={13} />
+                    </button>
+                    {reactOpenFor === m.id && (
+                      <div className="absolute bottom-8 left-0 z-20 flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1.5 py-1 dark:border-[#2a2a30] dark:bg-[#141418]">
+                        {QUICK_EMOJIS.map((em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onClick={() => toggleQuickEmoji(m.id, em)}
+                            className="flex h-6 w-6 items-center justify-center rounded-full text-[13px] hover:bg-[#f2f3f5]"
+                          >
+                            {em}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })
@@ -421,29 +551,15 @@ export function PersonalDmView({
         <div ref={endRef} />
       </div>
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!draft.trim()) return;
-          sendMsg.mutate();
-        }}
-        className="flex shrink-0 items-center gap-2 border-t border-[#eceef1] px-4 py-2.5 dark:border-[#232327]"
-      >
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder={peer ? `Message ${peer.name}` : "Write a message..."}
-          className="h-9 flex-1 rounded-[10px] border border-[#e2e5ea] bg-[#fafafa] px-3 text-[13px] outline-none transition placeholder:text-[#9ca3af] focus:border-[#a1a1aa] focus:bg-white focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c] dark:bg-[#17171b] dark:text-white"
-        />
-        <button
-          type="submit"
-          disabled={!draft.trim() || sendMsg.isPending}
-          aria-label="Send message"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#111113] text-white transition hover:bg-[#27272a] disabled:opacity-45 dark:bg-white dark:text-[#0a0a0a]"
-        >
-          <HIcon icon={SentIcon} size={15} />
-        </button>
-      </form>
+      <ChatComposer
+        value={draft}
+        onChange={setDraft}
+        onSubmit={() => sendMsg.mutate()}
+        placeholder={peer ? `Message ${peer.name}` : "Write a message..."}
+        disabled={sendMsg.isPending}
+        replyTo={replyTo}
+        onCancelReply={() => setReplyTo(null)}
+      />
     </div>
   );
 }
