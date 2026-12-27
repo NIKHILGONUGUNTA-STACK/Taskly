@@ -4,11 +4,15 @@ import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
   BubbleChatIcon,
   CheckmarkCircle02Icon,
+  Delete01Icon,
   LockIcon,
   Mail01Icon,
   Message01Icon,
+  PencilEdit01Icon,
   SentIcon,
   SmileIcon,
+  Tick02Icon,
+  TickDouble02Icon,
   UserAdd01Icon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
@@ -38,8 +42,15 @@ export interface DmMessageDTO {
   senderKeyVersion?: number | null;
   recipientKeyVersion?: number | null;
   sender: UserSummary;
+  deliveredAt?: string | null;
   readAt: string | null;
   createdAt: string;
+}
+
+function formatMsgTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
 export interface DmRequestDTO {
@@ -84,6 +95,8 @@ export function PersonalDmView({
   const [replyTo, setReplyTo] = useState<{ authorName: string; body: string } | null>(null);
   const [reactOpenFor, setReactOpenFor] = useState<string | null>(null);
   const [localReactions, setLocalReactions] = useState<Record<string, string[]>>({});
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingBody, setEditingBody] = useState("");
   const [e2eeDialog, setE2EEDialog] = useState<E2EEDialogMode>(null);
   const [decryptedMap, setDecryptedMap] = useState<Record<string, string>>({});
   const e2ee = useE2EE();
@@ -178,11 +191,91 @@ export function PersonalDmView({
       qc.invalidateQueries({ queryKey: ["dm-threads"] });
     };
 
+    const onDmDelivered = (payload: {
+      pairKey: string;
+      recipientId: string;
+      deliveredAt: string;
+    }) => {
+      if (payload.recipientId !== peerId) return;
+      qc.setQueryData<{ peer: UserSummary; messages: DmMessageDTO[] }>(
+        ["dm-messages", peerId],
+        (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            messages: prev.messages.map((m) =>
+              m.senderId === user?.id && !m.deliveredAt
+                ? { ...m, deliveredAt: payload.deliveredAt }
+                : m
+            ),
+          };
+        }
+      );
+    };
+
+    const onDmRead = (payload: {
+      pairKey: string;
+      readerId: string;
+      readAt: string;
+    }) => {
+      if (payload.readerId !== peerId) return;
+      qc.setQueryData<{ peer: UserSummary; messages: DmMessageDTO[] }>(
+        ["dm-messages", peerId],
+        (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            messages: prev.messages.map((m) =>
+              m.senderId === user?.id && !m.readAt
+                ? { ...m, deliveredAt: m.deliveredAt ?? payload.readAt, readAt: payload.readAt }
+                : m
+            ),
+          };
+        }
+      );
+    };
+
+    const onDmMessageUpdated = (dto: DmMessageDTO) => {
+      if (dto.senderId !== peerId && dto.recipientId !== peerId) return;
+      qc.setQueryData<{ peer: UserSummary; messages: DmMessageDTO[] }>(
+        ["dm-messages", peerId],
+        (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            messages: prev.messages.map((m) => (m.id === dto.id ? dto : m)),
+          };
+        }
+      );
+    };
+
+    const onDmMessageDeleted = (payload: { id: string; pairKey: string }) => {
+      qc.setQueryData<{ peer: UserSummary; messages: DmMessageDTO[] }>(
+        ["dm-messages", peerId],
+        (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            messages: prev.messages.filter((m) => m.id !== payload.id),
+          };
+        }
+      );
+      qc.invalidateQueries({ queryKey: ["dm-threads"] });
+    };
+
     sock.on("dm:message", onDmMessage);
+    sock.on("dm:message:updated", onDmMessageUpdated);
+    sock.on("dm:message:deleted", onDmMessageDeleted);
+    sock.on("dm:delivered", onDmDelivered);
+    sock.on("dm:read", onDmRead);
     return () => {
       sock.off("dm:message", onDmMessage);
+      sock.off("dm:message:updated", onDmMessageUpdated);
+      sock.off("dm:message:deleted", onDmMessageDeleted);
+      sock.off("dm:delivered", onDmDelivered);
+      sock.off("dm:read", onDmRead);
     };
-  }, [peerId, qc]);
+  }, [peerId, qc, user?.id]);
 
   const sendMsg = useMutation({
     mutationFn: async () => {
@@ -257,6 +350,55 @@ export function PersonalDmView({
     onSuccess: () => {
       toast.success("Request declined");
       qc.invalidateQueries({ queryKey: ["dm-requests"] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const editDmMsg = useMutation({
+    mutationFn: async ({ id, body }: { id: string; body: string }) => {
+      const target = messages.find((m) => m.id === id);
+      if (target?.isEncrypted && e2eeActive && peerKey && scopeId && e2ee.localKey) {
+        const aes = await e2ee.deriveAesForPeer(peerKey, scopeId);
+        if (aes) {
+          const enc = await encryptMessage(aes, body, scopeId);
+          return api.patch<DmMessageDTO>(`/dm/messages/${id}`, {
+            ...enc,
+            senderKeyVersion: e2ee.localKey.keyVersion,
+            recipientKeyVersion: peerKey.keyVersion,
+          });
+        }
+      }
+      return api.patch<DmMessageDTO>(`/dm/messages/${id}`, { body });
+    },
+    onSuccess: (updated) => {
+      setEditingMsgId(null);
+      setEditingBody("");
+      qc.setQueryData<{ peer: UserSummary; messages: DmMessageDTO[] }>(
+        ["dm-messages", peerId],
+        (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            messages: prev.messages.map((m) => (m.id === updated.id ? updated : m)),
+          };
+        }
+      );
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const deleteDmMsg = useMutation({
+    mutationFn: (id: string) => api.delete(`/dm/messages/${id}`),
+    onSuccess: (_res, id) => {
+      qc.setQueryData<{ peer: UserSummary; messages: DmMessageDTO[] }>(
+        ["dm-messages", peerId],
+        (prev) => {
+          if (!prev) return prev;
+          return { ...prev, messages: prev.messages.filter((m) => m.id !== id) };
+        }
+      );
+      qc.invalidateQueries({ queryKey: ["dm-threads"] });
+      toast.success("Message deleted");
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -487,7 +629,8 @@ export function PersonalDmView({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-5 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="bg-dm-wallpaper relative flex min-h-0 flex-1 flex-col">
+        <div className="relative z-10 min-h-0 flex-1 overflow-y-auto px-5 pt-3 pb-[72px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {threadLoading ? (
           <p className="py-10 text-center text-[12.5px] text-[#8b8f98]">Loading messages...</p>
         ) : threadError ? (
@@ -504,9 +647,14 @@ export function PersonalDmView({
             </p>
           </div>
         ) : (
-          messages.map((m) => {
+          messages.map((m, idx) => {
             const mine = m.senderId === user?.id;
+            const prev = idx > 0 ? messages[idx - 1] : null;
+            const isFirstInGroup = !prev || prev.senderId !== m.senderId;
             const emojis = localReactions[m.id] ?? [];
+            const isRead = Boolean(m.readAt);
+            const isDelivered =
+              isRead || Boolean(m.deliveredAt) || Boolean(peerId && onlineUserIds.includes(peerId));
             const resolvedBody = m.isEncrypted
               ? decryptedMap[m.id] ??
                 (e2ee.status === "locked"
@@ -520,84 +668,188 @@ export function PersonalDmView({
             const quoteLine = hasQuote ? lines[0].slice(2) : null;
             const mainBody = hasQuote ? lines.slice(1).join("\n") : resolvedBody;
 
+            const isEditing = editingMsgId === m.id;
+            const actionsVisible = reactOpenFor === m.id;
+
             return (
               <div
                 key={m.id}
                 className={cn(
-                  "group flex items-start gap-2",
-                  mine ? "justify-end" : "justify-start"
+                  "flex",
+                  mine ? "justify-end" : "justify-start",
+                  isFirstInGroup && idx > 0 ? "mt-2.5" : "mt-1"
                 )}
               >
-                {!mine && <UserAvatar user={m.sender} size="xs" className="mt-0.5 shrink-0" />}
-
-                {/* Hover actions on LEFT of own bubbles */}
-                {mine && (
-                  <div className="relative mt-1 hidden items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 group-hover:flex dark:border-[#2a2a30] dark:bg-[#16161b]">
-                    <button
-                      type="button"
-                      title="React"
-                      onClick={() => setReactOpenFor((v) => (v === m.id ? null : m.id))}
-                      className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5]"
-                    >
-                      <HIcon icon={SmileIcon} size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Reply"
-                      onClick={() => setReplyTo({ authorName: "You", body: mainBody })}
-                      className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5]"
-                    >
-                      <HIcon icon={BubbleChatIcon} size={13} />
-                    </button>
-                    {reactOpenFor === m.id && (
-                      <div className="absolute bottom-8 right-0 z-20 flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1.5 py-1 dark:border-[#2a2a30] dark:bg-[#141418]">
-                        {QUICK_EMOJIS.map((em) => (
-                          <button
-                            key={em}
-                            type="button"
-                            onClick={() => toggleQuickEmoji(m.id, em)}
-                            className="flex h-6 w-6 items-center justify-center rounded-full text-[13px] hover:bg-[#f2f3f5]"
-                          >
-                            {em}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className={cn("flex max-w-[70%] flex-col", mine ? "items-end" : "items-start")}>
-                  <div
-                    className={cn(
-                      "rounded-2xl px-3.5 py-2 text-[13px] leading-[1.45]",
-                      mine
-                        ? "rounded-tr-[4px] bg-[#0b6ef6] text-white"
-                        : "rounded-tl-[4px] bg-[#f2f3f5] text-[#0f172a] dark:bg-[#1f1f26] dark:text-[#f4f4f5]"
-                    )}
-                  >
-                    {quoteLine && (
-                      <div
-                        className={cn(
-                          "mb-1.5 rounded-[8px] border-l-2 px-2 py-1 text-[11px]",
-                          mine
-                            ? "border-white/70 bg-white/15 text-white/90"
-                            : "border-[#0b6ef6] bg-white/70 text-[#52525b] dark:bg-[#141418] dark:text-[#a1a1aa]"
-                        )}
-                      >
-                        {quoteLine}
-                      </div>
-                    )}
-                    <p className="whitespace-pre-wrap break-words">{mainBody}</p>
-                    <p
+                <div
+                  className={cn(
+                    "group relative flex max-w-[72%] flex-col",
+                    mine ? "items-end" : "items-start"
+                  )}
+                >
+                  {/* Floating hover actions — zero layout shift, no dead hover gap */}
+                  {!isEditing && mine && (
+                    <div
                       className={cn(
-                        "mt-1 flex items-center justify-end gap-1 text-[10px]",
-                        mine ? "text-white/70" : "text-[#8b8f98]"
+                        "absolute right-full top-1/2 z-10 flex -translate-y-1/2 items-center pr-1.5 transition-opacity duration-100",
+                        "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto"
                       )}
                     >
-                      {m.isEncrypted && <HIcon icon={LockIcon} size={10} />}
-                      <span>{timeAgo(m.createdAt)}</span>
-                    </p>
-                  </div>
+                      <div className="flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 dark:border-[#2a2a30] dark:bg-[#16161b]">
+                        <button
+                          type="button"
+                          title="Edit message"
+                          onClick={() => {
+                            setEditingMsgId(m.id);
+                            setEditingBody(resolvedBody);
+                          }}
+                          className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+                        >
+                          <HIcon icon={PencilEdit01Icon} size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          title="Delete message"
+                          onClick={() => {
+                            if (confirm("Delete this message?")) deleteDmMsg.mutate(m.id);
+                          }}
+                          className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:bg-[#232329]"
+                        >
+                          <HIcon icon={Delete01Icon} size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {!isEditing && !mine && (
+                    <div
+                      className={cn(
+                        "absolute left-full top-1/2 z-10 flex -translate-y-1/2 items-center pl-1.5 transition-opacity duration-100",
+                        actionsVisible
+                          ? "opacity-100 pointer-events-auto"
+                          : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto"
+                      )}
+                    >
+                      <div className="relative flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 dark:border-[#2a2a30] dark:bg-[#16161b]">
+                        <button
+                          type="button"
+                          title="React"
+                          onClick={() => setReactOpenFor((v) => (v === m.id ? null : m.id))}
+                          className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+                        >
+                          <HIcon icon={SmileIcon} size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          title="Reply"
+                          onClick={() => setReplyTo({ authorName: m.sender.name, body: mainBody })}
+                          className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+                        >
+                          <HIcon icon={BubbleChatIcon} size={13} />
+                        </button>
+                        {reactOpenFor === m.id && (
+                          <div className="absolute bottom-8 left-0 z-20 flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1.5 py-1 dark:border-[#2a2a30] dark:bg-[#141418]">
+                            {QUICK_EMOJIS.map((em) => (
+                              <button
+                                key={em}
+                                type="button"
+                                onClick={() => toggleQuickEmoji(m.id, em)}
+                                className="flex h-6 w-6 items-center justify-center rounded-full text-[13px] hover:bg-[#f2f3f5] dark:hover:bg-[#232329]"
+                              >
+                                {em}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {isEditing ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!editingBody.trim()) return;
+                        editDmMsg.mutate({ id: m.id, body: editingBody.trim() });
+                      }}
+                      className="flex w-full min-w-[240px] gap-1.5"
+                    >
+                      <input
+                        autoFocus
+                        value={editingBody}
+                        onChange={(e) => setEditingBody(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            setEditingMsgId(null);
+                            setEditingBody("");
+                          }
+                        }}
+                        className="h-8 flex-1 rounded-full border border-[#e2e5ea] bg-white px-3 text-[12.5px] outline-none focus:border-[#a1a1aa] dark:border-[#27272c] dark:bg-[#111114] dark:text-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={editDmMsg.isPending}
+                        className="h-8 rounded-full bg-[#0b6ef6] px-3 text-[11.5px] font-medium text-white"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingMsgId(null);
+                          setEditingBody("");
+                        }}
+                        className="h-8 rounded-full border border-[#e5e7eb] bg-white px-2.5 text-[11.5px] text-[#52525b] dark:border-[#27272c] dark:bg-[#17171b]"
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : (
+                    <div
+                      className={cn(
+                        "flow-root rounded-2xl px-3 py-1.5 text-[13px] leading-[1.4]",
+                        mine
+                          ? cn("bg-[#0b6ef6] text-white", isFirstInGroup && "rounded-tr-[4px]")
+                          : cn(
+                              "border border-[#e7e7ea]/90 bg-white text-[#0f172a] dark:border-[#2b2b34] dark:bg-[#1c1c23] dark:text-[#f4f4f5]",
+                              isFirstInGroup && "rounded-tl-[4px]"
+                            )
+                      )}
+                    >
+                      {quoteLine && (
+                        <div
+                          className={cn(
+                            "mb-1 rounded-[7px] border-l-2 px-2 py-0.5 text-[11px]",
+                            mine
+                              ? "border-white/70 bg-white/15 text-white/90"
+                              : "border-[#0b6ef6] bg-[#f4f5f7] text-[#52525b] dark:bg-[#141418] dark:text-[#a1a1aa]"
+                          )}
+                        >
+                          {quoteLine}
+                        </div>
+                      )}
+                      <span className="whitespace-pre-wrap break-words">{mainBody}</span>
+                      <span
+                        className={cn(
+                          "float-right ml-2 mt-[3px] inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] leading-none",
+                          mine ? "text-white/75" : "text-[#8b8f98]"
+                        )}
+                      >
+                        {m.isEncrypted && <HIcon icon={LockIcon} size={9} />}
+                        <span>{formatMsgTime(m.createdAt)}</span>
+                        {mine && (
+                          <HIcon
+                            icon={isDelivered ? TickDouble02Icon : Tick02Icon}
+                            size={12}
+                            className={cn(
+                              "ml-0.5",
+                              isRead ? "text-[#7dd3fc]" : "text-white/75"
+                            )}
+                          />
+                        )}
+                      </span>
+                    </div>
+                  )}
+
                   {emojis.length > 0 && (
                     <div className="mt-0.5 flex gap-1">
                       {emojis.map((em) => (
@@ -613,42 +865,6 @@ export function PersonalDmView({
                     </div>
                   )}
                 </div>
-
-                {/* Hover actions on RIGHT of opposite bubbles */}
-                {!mine && (
-                  <div className="relative mt-1 hidden items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 group-hover:flex dark:border-[#2a2a30] dark:bg-[#16161b]">
-                    <button
-                      type="button"
-                      title="React"
-                      onClick={() => setReactOpenFor((v) => (v === m.id ? null : m.id))}
-                      className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5]"
-                    >
-                      <HIcon icon={SmileIcon} size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      title="Reply"
-                      onClick={() => setReplyTo({ authorName: m.sender.name, body: mainBody })}
-                      className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5]"
-                    >
-                      <HIcon icon={BubbleChatIcon} size={13} />
-                    </button>
-                    {reactOpenFor === m.id && (
-                      <div className="absolute bottom-8 left-0 z-20 flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1.5 py-1 dark:border-[#2a2a30] dark:bg-[#141418]">
-                        {QUICK_EMOJIS.map((em) => (
-                          <button
-                            key={em}
-                            type="button"
-                            onClick={() => toggleQuickEmoji(m.id, em)}
-                            className="flex h-6 w-6 items-center justify-center rounded-full text-[13px] hover:bg-[#f2f3f5]"
-                          >
-                            {em}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
             );
           })
@@ -662,9 +878,11 @@ export function PersonalDmView({
         onSubmit={() => sendMsg.mutate()}
         placeholder={peer ? `Message ${peer.name}` : "Write a message..."}
         disabled={sendMsg.isPending}
+        floating
         replyTo={replyTo}
         onCancelReply={() => setReplyTo(null)}
       />
+      </div>
 
       <E2EESetupDialog
         mode={e2eeDialog}

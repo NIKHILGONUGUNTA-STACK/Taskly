@@ -43,6 +43,7 @@ export function ChatComposer({
   onSubmit,
   placeholder,
   disabled = false,
+  floating = false,
   replyTo,
   onCancelReply,
   children,
@@ -52,6 +53,7 @@ export function ChatComposer({
   onSubmit: () => void;
   placeholder: string;
   disabled?: boolean;
+  floating?: boolean;
   replyTo?: { authorName: string; body: string } | null;
   onCancelReply?: () => void;
   children?: React.ReactNode;
@@ -124,11 +126,19 @@ export function ChatComposer({
   };
 
   return (
-    <div className="relative shrink-0 px-3 pb-3 pt-2">
+    <div
+      className={cn(
+        "shrink-0 px-3 pb-3 pt-2",
+        floating
+          ? "pointer-events-none absolute inset-x-0 bottom-0 z-20"
+          : "relative"
+      )}
+    >
+      <div className={cn(floating && "pointer-events-auto")}>
       {children}
 
       {replyTo && (
-        <div className="mb-1.5 flex items-center justify-between gap-2 rounded-[10px] border-l-2 border-[#0b6ef6] bg-[#f4f5f7] px-3 py-1.5 text-[12px] dark:bg-[#1a1a21]">
+        <div className="mb-1.5 flex items-center justify-between gap-2 rounded-[12px] border border-[#e5e7eb] border-l-2 border-l-[#0b6ef6] bg-white px-3 py-1.5 text-[12px] dark:border-[#2a2a32] dark:border-l-[#0b6ef6] dark:bg-[#1a1a22]">
           <div className="min-w-0">
             <p className="font-medium text-[#0f172a] dark:text-white">
               Replying to {replyTo.authorName}
@@ -175,7 +185,12 @@ export function ChatComposer({
           if (!value.trim() || disabled) return;
           onSubmit();
         }}
-        className="flex h-[44px] items-center gap-1 rounded-full border border-[#e2e5ea] bg-[#fafafa] px-1.5 transition focus-within:border-[#a1a1aa] focus-within:bg-white dark:border-[#27272c] dark:bg-[#17171b] dark:focus-within:border-[#52525b] dark:focus-within:bg-[#141418]"
+        className={cn(
+          "flex h-[44px] items-center gap-1 rounded-full border border-[#e2e5ea] px-1.5 transition focus-within:border-[#a1a1aa] dark:border-[#2d2d36] dark:focus-within:border-[#52525b]",
+          floating
+            ? "bg-white dark:bg-[#1c1c22]"
+            : "bg-[#fafafa] focus-within:bg-white dark:bg-[#17171b] dark:focus-within:bg-[#141418]"
+        )}
       >
         {/* Left + button inside input pill */}
         <PopoverPrimitive.Root open={menuOpen} onOpenChange={setMenuOpen}>
@@ -262,6 +277,7 @@ export function ChatComposer({
           <HIcon icon={SentIcon} size={14} />
         </button>
       </form>
+      </div>
     </div>
   );
 }

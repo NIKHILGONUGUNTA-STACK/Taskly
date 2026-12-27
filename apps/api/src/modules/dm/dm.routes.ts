@@ -4,7 +4,7 @@ import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
 import { userSummarySelect } from "../../core/serializers.js";
 import { authenticate } from "../../middleware/index.js";
-import { emitToUser } from "../../realtime/socket.js";
+import { emitToUser, isUserOnline } from "../../realtime/socket.js";
 
 export const dmRouter = Router();
 dmRouter.use(authenticate);
@@ -319,10 +319,22 @@ dmRouter.get(
       take: 150,
     });
 
-    await prisma.directMessage.updateMany({
-      where: { pairKey, recipientId: uid, readAt: null },
-      data: { readAt: new Date() },
+    const now = new Date();
+    const undelivered = await prisma.directMessage.updateMany({
+      where: { pairKey, recipientId: uid, deliveredAt: null },
+      data: { deliveredAt: now },
     });
+    const newlyRead = await prisma.directMessage.updateMany({
+      where: { pairKey, recipientId: uid, readAt: null },
+      data: { readAt: now },
+    });
+    if (undelivered.count > 0 || newlyRead.count > 0) {
+      emitToUser(peerId, "dm:read", {
+        pairKey,
+        readerId: uid,
+        readAt: now.toISOString(),
+      });
+    }
 
     const peer = conn.senderId === uid ? conn.recipient : conn.sender;
     res.json({
@@ -339,6 +351,7 @@ dmRouter.get(
         senderKeyVersion: m.senderKeyVersion,
         recipientKeyVersion: m.recipientKeyVersion,
         sender: m.sender,
+        deliveredAt: m.deliveredAt?.toISOString() ?? null,
         readAt: m.readAt?.toISOString() ?? null,
         createdAt: m.createdAt.toISOString(),
       })),
@@ -387,6 +400,7 @@ dmRouter.post(
       throw AppError.forbidden("DM request must be accepted before sending messages");
     }
 
+    const deliveredAt = isUserOnline(peerId) ? new Date() : null;
     const msg = await prisma.directMessage.create({
       data: {
         pairKey,
@@ -398,6 +412,7 @@ dmRouter.post(
         encryptionIv,
         senderKeyVersion,
         recipientKeyVersion,
+        deliveredAt,
       },
       include: { sender: { select: userSummarySelect } },
     });
@@ -414,6 +429,7 @@ dmRouter.post(
       senderKeyVersion: msg.senderKeyVersion,
       recipientKeyVersion: msg.recipientKeyVersion,
       sender: msg.sender,
+      deliveredAt: msg.deliveredAt?.toISOString() ?? null,
       readAt: null,
       createdAt: msg.createdAt.toISOString(),
     };
@@ -424,5 +440,96 @@ dmRouter.post(
     emitToUser(uid, "dm:updated", { pairKey });
 
     res.status(201).json(dto);
+  })
+);
+
+// Edit own direct message (supports E2EE re-encryption)
+dmRouter.patch(
+  "/messages/:id",
+  asyncHandler(async (req, res) => {
+    const uid = req.user!.id;
+    const found = await prisma.directMessage.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!found) throw AppError.notFound("Message not found");
+    if (found.senderId !== uid) {
+      throw AppError.forbidden("You can only edit your own messages");
+    }
+    const body = typeof req.body?.body === "string" ? req.body.body.trim() : "";
+    const isEncrypted =
+      req.body?.isEncrypted !== undefined ? Boolean(req.body.isEncrypted) : found.isEncrypted;
+    if (!body) throw AppError.badRequest("Message cannot be empty");
+    if (body.length > (isEncrypted ? 12000 : 4000)) {
+      throw AppError.badRequest("Message is too long");
+    }
+    const updated = await prisma.directMessage.update({
+      where: { id: found.id },
+      data: {
+        body,
+        isEncrypted,
+        encryptionAlgo: isEncrypted
+          ? typeof req.body?.encryptionAlgo === "string"
+            ? req.body.encryptionAlgo.trim().slice(0, 80)
+            : found.encryptionAlgo
+          : null,
+        encryptionIv: isEncrypted
+          ? typeof req.body?.encryptionIv === "string"
+            ? req.body.encryptionIv.trim().slice(0, 128)
+            : found.encryptionIv
+          : null,
+        senderKeyVersion: isEncrypted
+          ? Number.isInteger(Number(req.body?.senderKeyVersion))
+            ? Number(req.body.senderKeyVersion)
+            : found.senderKeyVersion
+          : null,
+        recipientKeyVersion: isEncrypted
+          ? Number.isInteger(Number(req.body?.recipientKeyVersion))
+            ? Number(req.body.recipientKeyVersion)
+            : found.recipientKeyVersion
+          : null,
+      },
+      include: { sender: { select: userSummarySelect } },
+    });
+    const dto = {
+      id: updated.id,
+      pairKey: updated.pairKey,
+      senderId: updated.senderId,
+      recipientId: updated.recipientId,
+      body: updated.body,
+      isEncrypted: updated.isEncrypted,
+      encryptionAlgo: updated.encryptionAlgo,
+      encryptionIv: updated.encryptionIv,
+      senderKeyVersion: updated.senderKeyVersion,
+      recipientKeyVersion: updated.recipientKeyVersion,
+      sender: updated.sender,
+      deliveredAt: updated.deliveredAt?.toISOString() ?? null,
+      readAt: updated.readAt?.toISOString() ?? null,
+      createdAt: updated.createdAt.toISOString(),
+    };
+    emitToUser(updated.recipientId, "dm:message:updated", dto);
+    emitToUser(uid, "dm:message:updated", dto);
+    res.json(dto);
+  })
+);
+
+// Delete own direct message
+dmRouter.delete(
+  "/messages/:id",
+  asyncHandler(async (req, res) => {
+    const uid = req.user!.id;
+    const found = await prisma.directMessage.findUnique({
+      where: { id: req.params.id },
+    });
+    if (!found) throw AppError.notFound("Message not found");
+    if (found.senderId !== uid) {
+      throw AppError.forbidden("You can only delete your own messages");
+    }
+    await prisma.directMessage.delete({ where: { id: found.id } });
+    const payload = { id: found.id, pairKey: found.pairKey };
+    emitToUser(found.recipientId, "dm:message:deleted", payload);
+    emitToUser(uid, "dm:message:deleted", payload);
+    emitToUser(found.recipientId, "dm:updated", { pairKey: found.pairKey });
+    emitToUser(uid, "dm:updated", { pairKey: found.pairKey });
+    res.json({ ok: true });
   })
 );

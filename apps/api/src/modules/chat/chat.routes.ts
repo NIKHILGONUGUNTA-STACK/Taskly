@@ -1103,10 +1103,16 @@ chatRouter.post(
       req.user!.id,
       req.workspaceRole
     );
+    const now = new Date();
     await prisma.channelMember.upsert({
       where: { channelId_userId: { channelId: channel.id, userId: req.user!.id } },
-      update: { lastReadAt: new Date() },
-      create: { channelId: channel.id, userId: req.user!.id, lastReadAt: new Date() },
+      update: { lastReadAt: now },
+      create: { channelId: channel.id, userId: req.user!.id, lastReadAt: now },
+    });
+    emitToChannel(channel.id, "chat:read", {
+      channelId: channel.id,
+      userId: req.user!.id,
+      lastReadAt: now.toISOString(),
     });
     res.json({ ok: true });
   })

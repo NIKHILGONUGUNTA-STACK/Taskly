@@ -21,6 +21,8 @@ import {
   SentIcon,
   SmileIcon,
   TaskAdd01Icon,
+  Tick02Icon,
+  TickDouble02Icon,
   UserGroupIcon,
   UserRemove01Icon,
   VolumeHighIcon,
@@ -73,6 +75,12 @@ import {
 
 const QUICK_EMOJIS = ["👍", "❤️", "🔥", "✅", "👀"];
 
+function formatMsgTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
 function HIcon({
   icon,
   size = 14,
@@ -99,6 +107,7 @@ export function ChatPage() {
   const tabParam = params.get("tab") || "";
 
   const [draft, setDraft] = useState("");
+  const [dmReplyTo, setDmReplyTo] = useState<{ authorName: string; body: string } | null>(null);
   const [forumTitleDraft, setForumTitleDraft] = useState("");
   const [threadParentId, setThreadParentId] = useState<string | null>(null);
   const [threadDraft, setThreadDraft] = useState("");
@@ -195,6 +204,11 @@ export function ChatPage() {
     return channelMembers.find((cm) => cm.userId !== user?.id)?.user ?? null;
   }, [activeChannel?.type, channelMembers, user?.id]);
 
+  const dmPeerLastReadAt = useMemo(() => {
+    if (activeChannel?.type !== "DM") return null;
+    return channelMembers.find((cm) => cm.userId !== user?.id)?.lastReadAt ?? null;
+  }, [activeChannel?.type, channelMembers, user?.id]);
+
   const { data: dmPeerKey = null } = useQuery({
     queryKey: ["e2ee-peer", dmPeer?.id],
     queryFn: () => api.get<E2EEPublicKeyDTO | null>(`/e2ee/users/${dmPeer!.id}`),
@@ -220,6 +234,7 @@ export function ChatPage() {
     setSearchOpen(false);
     setChannelSearchQ("");
     setForumTitleDraft("");
+    setDmReplyTo(null);
     setRightPanel(null);
     setHasMoreHistory(false);
     setNextCursor(null);
@@ -427,11 +442,21 @@ export function ChatPage() {
       });
     };
 
+    const onChatRead = (payload: {
+      channelId: string;
+      userId: string;
+      lastReadAt: string;
+    }) => {
+      if (payload.channelId !== activeChannelId || payload.userId === user?.id) return;
+      qc.invalidateQueries({ queryKey: ["channel-members", wid, activeChannelId] });
+    };
+
     sock.on("chat:message", onMsg);
     sock.on("chat:message:updated", onMsgUpdated);
     sock.on("chat:message:deleted", onMsgDeleted);
     sock.on("chat:reaction", onReaction);
     sock.on("chat:typing", onTyping);
+    sock.on("chat:read", onChatRead);
 
     return () => {
       sock.emit("chat:leave", activeChannelId);
@@ -440,6 +465,7 @@ export function ChatPage() {
       sock.off("chat:message:deleted", onMsgDeleted);
       sock.off("chat:reaction", onReaction);
       sock.off("chat:typing", onTyping);
+      sock.off("chat:read", onChatRead);
     };
   }, [activeChannelId, wid, qc, user?.id, threadParentId]);
 
@@ -506,6 +532,7 @@ export function ChatPage() {
         }
       } else {
         setDraft("");
+        setDmReplyTo(null);
         setForumTitleDraft("");
         emitTyping(false);
       }
@@ -725,7 +752,7 @@ export function ChatPage() {
   const typingNames = Object.values(typingUsers);
   const canDeleteAnyMsg = can("tasks:delete_any");
 
-  const renderMessageRow = (m: MessageDTO, inThread = false) => {
+  const renderMessageRow = (m: MessageDTO, inThread = false, isFirstInGroup = true) => {
     const isAuthor = m.author.id === user?.id;
     const isEditing = editingMsgId === m.id;
     const displayBody = m.isEncrypted
@@ -928,126 +955,150 @@ export function ChatPage() {
       );
     }
 
+    const isDmChannel = activeChannel.type === "DM";
     const hoverActionsBar = !isEditing ? (
       <div
         className={cn(
-          "relative mt-1 hidden shrink-0 items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 group-hover:flex dark:border-[#2a2a30] dark:bg-[#16161b]"
+          "absolute top-1/2 z-10 flex -translate-y-1/2 items-center transition-opacity duration-100",
+          isAuthor ? "right-full pr-1.5" : "left-full pl-1.5",
+          reactOpenFor === m.id
+            ? "opacity-100 pointer-events-auto"
+            : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto"
         )}
       >
-        {can("chat:send") && (
-          <div className="relative">
+        <div className="relative flex shrink-0 items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 dark:border-[#2a2a30] dark:bg-[#16161b]">
+          {/* React & Reply only on opposite messages (keeps own bubbles clean, no self-reply!) */}
+          {!isAuthor && can("chat:send") && (
+            <div className="relative">
+              <button
+                type="button"
+                title="Add reaction"
+                onClick={() => setReactOpenFor((v) => (v === m.id ? null : m.id))}
+                className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+              >
+                <HIcon icon={SmileIcon} size={13} />
+              </button>
+              {reactOpenFor === m.id && (
+                <div className="absolute bottom-8 left-0 z-20 flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1.5 py-1 dark:border-[#2a2a30] dark:bg-[#141418]">
+                  {QUICK_EMOJIS.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => reactMutation.mutate({ id: m.id, emoji: em })}
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-[13px] hover:bg-[#f2f3f5] dark:hover:bg-[#232329]"
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {!isAuthor && can("chat:send") && (
             <button
               type="button"
-              title="Add reaction"
-              onClick={() => setReactOpenFor((v) => (v === m.id ? null : m.id))}
+              title={isDmChannel ? "Reply" : "Reply in thread"}
+              onClick={() => {
+                if (isDmChannel) {
+                  const lines = displayBody.split("\n");
+                  const main = lines[0]?.startsWith("> ") ? lines.slice(1).join("\n") : displayBody;
+                  setDmReplyTo({ authorName: m.author.name, body: main });
+                } else {
+                  setThreadParentId(m.id);
+                }
+              }}
               className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
             >
-              <HIcon icon={SmileIcon} size={13} />
+              <HIcon icon={BubbleChatIcon} size={13} />
             </button>
-            {reactOpenFor === m.id && (
-              <div
-                className={cn(
-                  "absolute bottom-8 z-20 flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1.5 py-1 dark:border-[#2a2a30] dark:bg-[#141418]",
-                  isAuthor ? "right-0" : "left-0"
-                )}
-              >
-                {QUICK_EMOJIS.map((em) => (
-                  <button
-                    key={em}
-                    type="button"
-                    onClick={() => reactMutation.mutate({ id: m.id, emoji: em })}
-                    className="flex h-6 w-6 items-center justify-center rounded-full text-[13px] hover:bg-[#f2f3f5] dark:hover:bg-[#232329]"
-                  >
-                    {em}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-        {can("chat:send") && (
-          <button
-            type="button"
-            title="Reply in thread"
-            onClick={() => setThreadParentId(m.id)}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
-          >
-            <HIcon icon={BubbleChatIcon} size={13} />
-          </button>
-        )}
-        {!m.linkedTask && can("tasks:create") && (
-          <button
-            type="button"
-            title="Convert to task"
-            onClick={() => openConvertModal(m)}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
-          >
-            <HIcon icon={TaskAdd01Icon} size={13} />
-          </button>
-        )}
-        {can("projects:manage") && (
-          <button
-            type="button"
-            title={m.isPinned ? "Unpin message" : "Pin message"}
-            onClick={() => pinMutation.mutate(m.id)}
-            className={cn(
-              "flex h-6 w-6 items-center justify-center rounded-full hover:bg-[#f2f3f5] dark:hover:bg-[#232329]",
-              m.isPinned ? "text-[#0b6ef6]" : "text-[#71717a] hover:text-[#0f172a]"
-            )}
-          >
-            <HIcon icon={m.isPinned ? PinOffIcon : PinIcon} size={13} />
-          </button>
-        )}
-        {isAuthor && can("chat:send") && (
-          <button
-            type="button"
-            title="Edit message"
-            onClick={() => {
-              setEditingMsgId(m.id);
-              setEditingBody(displayBody);
-            }}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
-          >
-            <HIcon icon={PencilEdit01Icon} size={13} />
-          </button>
-        )}
-        {(isAuthor || canDeleteAnyMsg) && (
-          <button
-            type="button"
-            title="Delete message"
-            onClick={() => {
-              if (confirm("Delete this message?")) deleteMsgMutation.mutate(m.id);
-            }}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:bg-[#232329]"
-          >
-            <HIcon icon={Delete01Icon} size={13} />
-          </button>
-        )}
+          )}
+          {!isDmChannel && !m.linkedTask && can("tasks:create") && (
+            <button
+              type="button"
+              title="Convert to task"
+              onClick={() => openConvertModal(m)}
+              className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+            >
+              <HIcon icon={TaskAdd01Icon} size={13} />
+            </button>
+          )}
+          {can("projects:manage") && (
+            <button
+              type="button"
+              title={m.isPinned ? "Unpin message" : "Pin message"}
+              onClick={() => pinMutation.mutate(m.id)}
+              className={cn(
+                "flex h-6 w-6 items-center justify-center rounded-full hover:bg-[#f2f3f5] dark:hover:bg-[#232329]",
+                m.isPinned ? "text-[#0b6ef6]" : "text-[#71717a] hover:text-[#0f172a]"
+              )}
+            >
+              <HIcon icon={m.isPinned ? PinOffIcon : PinIcon} size={13} />
+            </button>
+          )}
+          {isAuthor && can("chat:send") && (
+            <button
+              type="button"
+              title="Edit message"
+              onClick={() => {
+                setEditingMsgId(m.id);
+                setEditingBody(displayBody);
+              }}
+              className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+            >
+              <HIcon icon={PencilEdit01Icon} size={13} />
+            </button>
+          )}
+          {(isAuthor || canDeleteAnyMsg) && (
+            <button
+              type="button"
+              title="Delete message"
+              onClick={() => {
+                if (confirm("Delete this message?")) deleteMsgMutation.mutate(m.id);
+              }}
+              className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:bg-[#232329]"
+            >
+              <HIcon icon={Delete01Icon} size={13} />
+            </button>
+          )}
+        </div>
       </div>
     ) : null;
 
     const totalReplies = countDescendants(m.id);
+    const isReadByPeer =
+      isDmChannel &&
+      isAuthor &&
+      Boolean(dmPeerLastReadAt && new Date(dmPeerLastReadAt) >= new Date(m.createdAt));
+    const isDeliveredToPeer =
+      isDmChannel &&
+      isAuthor &&
+      (isReadByPeer || Boolean(dmPeer && onlineUserIds.includes(dmPeer.id)));
 
     return (
       <div
         key={m.id}
         className={cn(
-          "group flex items-start gap-2",
-          isAuthor ? "justify-end" : "justify-start"
+          "flex items-start gap-2",
+          isAuthor ? "justify-end" : "justify-start",
+          isFirstInGroup ? "mt-2.5 first:mt-0" : "mt-1"
         )}
       >
-        {!isAuthor && (
-          <UserAvatar user={m.author} size="xs" className="mt-0.5 shrink-0" />
+        {/* In 1:1 DMs, peer avatar lives in the top header; in group channels, show once per sender group */}
+        {!isAuthor && !isDmChannel && (
+          isFirstInGroup ? (
+            <UserAvatar user={m.author} size="xs" className="mt-0.5 shrink-0" />
+          ) : (
+            <span className="w-6 shrink-0" />
+          )
         )}
-
-        {isAuthor && hoverActionsBar}
 
         <div
           className={cn(
-            "flex max-w-[72%] flex-col",
+            "group relative flex max-w-[72%] flex-col",
             isAuthor ? "items-end" : "items-start"
           )}
         >
+          {hoverActionsBar}
           {isEditing ? (
             <form
               onSubmit={(e) => {
@@ -1089,13 +1140,18 @@ export function ChatPage() {
           ) : (
             <div
               className={cn(
-                "rounded-2xl px-3.5 py-2 text-[13px] leading-[1.45]",
+                "flow-root rounded-2xl px-3 py-1.5 text-[13px] leading-[1.4]",
                 isAuthor
-                  ? "rounded-tr-[4px] bg-[#0b6ef6] text-white"
-                  : "rounded-tl-[4px] bg-[#f2f3f5] text-[#0f172a] dark:bg-[#1f1f26] dark:text-[#f4f4f5]"
+                  ? cn("bg-[#0b6ef6] text-white", isFirstInGroup && "rounded-tr-[4px]")
+                  : cn(
+                      isDmChannel
+                        ? "border border-[#e7e7ea]/90 bg-white text-[#0f172a] dark:border-[#2b2b34] dark:bg-[#1c1c23] dark:text-[#f4f4f5]"
+                        : "bg-[#f2f3f5] text-[#0f172a] dark:bg-[#1f1f26] dark:text-[#f4f4f5]",
+                      isFirstInGroup && "rounded-tl-[4px]"
+                    )
               )}
             >
-              {!isAuthor && activeChannel.type !== "DM" && (
+              {!isAuthor && !isDmChannel && isFirstInGroup && (
                 <p className="mb-0.5 text-[11px] font-semibold text-[#52525b] dark:text-[#a1a1aa]">
                   {m.author.name}
                 </p>
@@ -1103,30 +1159,75 @@ export function ChatPage() {
               {m.forumTitle && (
                 <p
                   className={cn(
-                    "mb-1 text-[13.5px] font-semibold",
+                    "mb-0.5 text-[13px] font-semibold",
                     isAuthor ? "text-white" : "text-[#0f172a] dark:text-white"
                   )}
                 >
                   {m.forumTitle}
                 </p>
               )}
-              <MessageText body={displayBody} isOwnBubble={isAuthor} />
-              <div
-                className={cn(
-                  "mt-1 flex items-center justify-end gap-1.5 text-[10px]",
-                  isAuthor ? "text-white/75" : "text-[#8b8f98]"
-                )}
-              >
-                {m.isEncrypted && <HIcon icon={LockIcon} size={10} />}
-                {m.isPinned && (
-                  <span className="inline-flex items-center gap-0.5">
-                    <HIcon icon={PinIcon} size={10} />
-                    Pinned
-                  </span>
-                )}
-                {m.editedAt && <span>(edited)</span>}
-                <span>{timeAgo(m.createdAt)}</span>
+              {isDmChannel && (() => {
+                const lines = displayBody.split("\n");
+                const hasQuote = lines[0]?.startsWith("> ");
+                const quoteLine = hasQuote ? lines[0].slice(2) : null;
+                const mainText = hasQuote ? lines.slice(1).join("\n") : displayBody;
+                return (
+                  <>
+                    {quoteLine && (
+                      <div
+                        className={cn(
+                          "mb-1 rounded-[7px] border-l-2 px-2 py-0.5 text-[11px]",
+                          isAuthor
+                            ? "border-white/70 bg-white/15 text-white/90"
+                            : "border-[#0b6ef6] bg-[#f4f5f7] text-[#52525b] dark:bg-[#141418] dark:text-[#a1a1aa]"
+                        )}
+                      >
+                        {quoteLine}
+                      </div>
+                    )}
+                    <div className="inline">
+                      <MessageText body={mainText} isOwnBubble={isAuthor} className="inline" />
+                      <span
+                        className={cn(
+                          "float-right ml-2 mt-[3px] inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] leading-none",
+                          isAuthor ? "text-white/75" : "text-[#8b8f98]"
+                        )}
+                      >
+                        {m.isEncrypted && <HIcon icon={LockIcon} size={9} />}
+                        {m.isPinned && <HIcon icon={PinIcon} size={9} />}
+                        {m.editedAt && <span>edited</span>}
+                        <span>{formatMsgTime(m.createdAt)}</span>
+                        {isAuthor && (
+                          <HIcon
+                            icon={isDeliveredToPeer ? TickDouble02Icon : Tick02Icon}
+                            size={12}
+                            className={cn(
+                              "ml-0.5",
+                              isReadByPeer ? "text-[#7dd3fc]" : "text-white/75"
+                            )}
+                          />
+                        )}
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
+              {!isDmChannel && (
+              <div className="inline">
+                <MessageText body={displayBody} isOwnBubble={isAuthor} className="inline" />
+                <span
+                  className={cn(
+                    "float-right ml-2 mt-[3px] inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] leading-none",
+                    isAuthor ? "text-white/75" : "text-[#8b8f98]"
+                  )}
+                >
+                  {m.isEncrypted && <HIcon icon={LockIcon} size={9} />}
+                  {m.isPinned && <HIcon icon={PinIcon} size={9} />}
+                  {m.editedAt && <span>edited</span>}
+                  <span>{formatMsgTime(m.createdAt)}</span>
+                </span>
               </div>
+              )}
             </div>
           )}
 
@@ -1167,7 +1268,7 @@ export function ChatPage() {
             </div>
           )}
 
-          {totalReplies > 0 && (
+          {!isDmChannel && totalReplies > 0 && (
             <button
               type="button"
               onClick={() => setThreadParentId(m.id)}
@@ -1178,8 +1279,6 @@ export function ChatPage() {
             </button>
           )}
         </div>
-
-        {!isAuthor && hoverActionsBar}
       </div>
     );
   };
@@ -1471,7 +1570,9 @@ export function ChatPage() {
                   searchHits.map((hit) => (
                     <div
                       key={hit.id}
-                      onClick={() => setThreadParentId(hit.parentId ?? hit.id)}
+                      onClick={() => {
+                        if (activeChannel.type !== "DM") setThreadParentId(hit.parentId ?? hit.id);
+                      }}
                       className="cursor-pointer rounded-[8px] border border-[#eceef1] bg-white px-2.5 py-1.5 text-[12px] hover:bg-[#f2f3f5] dark:border-[#232327] dark:bg-[#111114]"
                     >
                       <div className="flex items-center justify-between gap-2 text-[11px] text-[#8b8f98]">
@@ -1516,8 +1617,19 @@ export function ChatPage() {
           </div>
         )}
 
-        {/* Message List (clean WhatsApp-style bubbles, scrollbar hidden) */}
-        <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-5 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {/* Message List wrapper (doodle wallpaper extends behind floating composer pill on DMs) */}
+        <div
+          className={cn(
+            "relative flex min-h-0 flex-1 flex-col",
+            activeChannel.type === "DM" && "bg-dm-wallpaper"
+          )}
+        >
+        <div
+          className={cn(
+            "relative z-10 min-h-0 flex-1 overflow-y-auto px-5 pt-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+            activeChannel.type === "DM" ? "pb-[72px]" : "pb-3"
+          )}
+        >
           {hasMoreHistory && (
             <div className="flex justify-center pb-1">
               <button
@@ -1548,7 +1660,12 @@ export function ChatPage() {
               </p>
             </div>
           ) : (
-            topMessages.map((m) => renderMessageRow(m))
+            topMessages.map((m, idx) => {
+              const prev = idx > 0 ? topMessages[idx - 1] : null;
+              const isFirstInGroup =
+                !prev || prev.author.id !== m.author.id || prev.isSystem;
+              return renderMessageRow(m, false, isFirstInGroup);
+            })
           )}
           <div ref={listEndRef} />
         </div>
@@ -1563,13 +1680,18 @@ export function ChatPage() {
             <ChatComposer
               value={draft}
               onChange={handleDraftChange}
-              onSubmit={() =>
+              onSubmit={() => {
+                const text = draft.trim();
+                const finalBody =
+                  activeChannel.type === "DM" && dmReplyTo
+                    ? `> ${dmReplyTo.authorName}: ${dmReplyTo.body.slice(0, 80)}\n${text}`
+                    : text;
                 sendMutation.mutate({
-                  body: draft.trim(),
+                  body: finalBody,
                   forumTitle:
                     activeChannel.kind === "FORUM" ? forumTitleDraft.trim() || undefined : undefined,
-                })
-              }
+                });
+              }}
               placeholder={
                 activeChannel.type === "DM" && dmPeer
                   ? `Message ${dmPeer.name}`
@@ -1578,6 +1700,9 @@ export function ChatPage() {
                   : `Message #${activeChannel.name}`
               }
               disabled={sendMutation.isPending}
+              floating={activeChannel.type === "DM"}
+              replyTo={activeChannel.type === "DM" ? dmReplyTo : null}
+              onCancelReply={() => setDmReplyTo(null)}
             >
               {activeChannel.kind === "FORUM" && (
                 <input
@@ -1643,6 +1768,7 @@ export function ChatPage() {
             )}
           </ChatComposer>
           ))}
+        </div>
       </div>
 
       {/* Right-Side Pinned Messages Drawer */}
@@ -1856,8 +1982,8 @@ export function ChatPage() {
         );
       })()}
 
-      {/* Right-Side Reddit-Style Hierarchical Thread Panel */}
-      {threadParent && (() => {
+      {/* Right-Side Reddit-Style Hierarchical Thread Panel (Channels only — never DMs) */}
+      {activeChannel.type !== "DM" && threadParent && (() => {
         const toggleBranch = (id: string) =>
           setCollapsedBranchIds((prev) => ({ ...prev, [id]: !prev[id] }));
 
