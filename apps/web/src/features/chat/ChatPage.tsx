@@ -32,6 +32,7 @@ import { getSocket } from "@/lib/socket";
 import { cn, timeAgo } from "@/lib/utils";
 import type { OutletContextValue } from "@/components/layout/AppShell";
 import { UserAvatar } from "@/components/shared";
+import { PersonalDmView } from "@/features/chat/PersonalDmView";
 import {
   Dialog,
   DialogContent,
@@ -76,6 +77,8 @@ export function ChatPage() {
   const wid = activeWorkspace?.workspaceId;
   const isPersonal = activeWorkspace?.type === "PERSONAL";
   const channelIdParam = params.get("channel") || "";
+  const dmPeerParam = params.get("dm") || "";
+  const tabParam = params.get("tab") || "";
 
   const [draft, setDraft] = useState("");
   const [threadParentId, setThreadParentId] = useState<string | null>(null);
@@ -148,10 +151,10 @@ export function ChatPage() {
   });
 
   useEffect(() => {
-    if (!channelIdParam && activeChannelId) {
+    if (!channelIdParam && !dmPeerParam && tabParam !== "requests" && activeChannelId) {
       setParams({ channel: activeChannelId }, { replace: true });
     }
-  }, [channelIdParam, activeChannelId, setParams]);
+  }, [channelIdParam, dmPeerParam, tabParam, activeChannelId, setParams]);
 
   useEffect(() => {
     setThreadParentId(null);
@@ -453,6 +456,15 @@ export function ChatPage() {
     setCvPriority("MEDIUM");
     setCvAssigneeId(m.author.id);
   };
+
+  if (dmPeerParam || tabParam === "requests") {
+    return (
+      <PersonalDmView
+        peerId={dmPeerParam || null}
+        onOpenDm={(pid) => setParams({ dm: pid })}
+      />
+    );
+  }
 
   if (!activeChannel) {
     return (

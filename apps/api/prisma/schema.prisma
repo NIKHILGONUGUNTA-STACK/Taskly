@@ -138,6 +138,10 @@ model User {
   meetingRoles        MeetingParticipant[]
   actionItems         MeetingActionItem[]   @relation("ActionItemAssignee")
   createdApiKeys      ApiKey[]
+  dmRequestsSent      DmRequest[]           @relation("DmSender")
+  dmRequestsReceived  DmRequest[]           @relation("DmRecipient")
+  directMessagesSent  DirectMessage[]       @relation("DirectMsgSender")
+  directMessagesRecv  DirectMessage[]       @relation("DirectMsgRecipient")
 }
 
 model EmailVerificationToken {
@@ -774,4 +778,41 @@ model ApiKey {
   createdBy User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
 
   @@index([workspaceId])
+}
+
+// ============================================================
+// PERSONAL DIRECT MESSAGES (CROSS-WORKSPACE, DOUBLE OPT-IN)
+// ============================================================
+
+model DmRequest {
+  id          String    @id @default(cuid())
+  pairKey     String    @unique
+  senderId    String
+  recipientId String
+  note        String?
+  status      String    @default("PENDING")
+  respondedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  sender    User @relation("DmSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient User @relation("DmRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([senderId])
+  @@index([recipientId])
+}
+
+model DirectMessage {
+  id          String    @id @default(cuid())
+  pairKey     String
+  senderId    String
+  recipientId String
+  body        String
+  readAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  sender    User @relation("DirectMsgSender", fields: [senderId], references: [id], onDelete: Cascade)
+  recipient User @relation("DirectMsgRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+
+  @@index([pairKey, createdAt])
+  @@index([recipientId, readAt])
 }

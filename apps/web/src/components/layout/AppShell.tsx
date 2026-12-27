@@ -332,6 +332,37 @@ export function AppShell() {
     enabled: Boolean(wid),
   });
 
+  const { data: dmThreads = [] } = useQuery({
+    queryKey: ["dm-threads"],
+    queryFn: () =>
+      api.get<
+        {
+          pairKey: string;
+          peer: {
+            id: string;
+            name: string;
+            email: string;
+            username?: string | null;
+            avatarUrl?: string | null;
+            avatarColor: string;
+          };
+          unreadCount: number;
+          lastMessagePreview: string | null;
+          lastMessageAt: string | null;
+        }[]
+      >("/dm/threads"),
+    enabled: Boolean(user),
+  });
+
+  const { data: dmRequests = { incoming: [], outgoing: [] } } = useQuery({
+    queryKey: ["dm-requests"],
+    queryFn: () =>
+      api.get<{ incoming: { id: string }[]; outgoing: { id: string }[] }>("/dm/requests"),
+    enabled: Boolean(user),
+  });
+  const pendingDmCount = dmRequests.incoming.length;
+  const dmUnreadTotal = dmThreads.reduce((sum, t) => sum + (t.unreadCount || 0), 0);
+
   const { data: members = [] } = useQuery({
     queryKey: ["members", wid],
     queryFn: () => api.get<WorkspaceMemberDTO[]>(`/workspaces/${wid}/members`),
@@ -385,6 +416,14 @@ export function AppShell() {
     const onChatActivity = () => {
       qc.invalidateQueries({ queryKey: ["channels", wid] });
     };
+    const onDmUpdate = () => {
+      qc.invalidateQueries({ queryKey: ["dm-threads"] });
+      qc.invalidateQueries({ queryKey: ["dm-requests"] });
+    };
+    const onDmRequest = (payload: { senderName?: string }) => {
+      toast.info(`${payload?.senderName || "Someone"} sent you a DM request`);
+      qc.invalidateQueries({ queryKey: ["dm-requests"] });
+    };
 
     sock.on("inbox:new", onInbox);
     sock.on("task:created", onTaskChange);
@@ -392,6 +431,9 @@ export function AppShell() {
     sock.on("task:deleted", onTaskChange);
     sock.on("update:created", onUpdate);
     sock.on("chat:activity", onChatActivity);
+    sock.on("dm:updated", onDmUpdate);
+    sock.on("dm:message", onDmUpdate);
+    sock.on("dm:request", onDmRequest);
 
     return () => {
       sock.off("inbox:new", onInbox);
@@ -400,6 +442,9 @@ export function AppShell() {
       sock.off("task:deleted", onTaskChange);
       sock.off("update:created", onUpdate);
       sock.off("chat:activity", onChatActivity);
+      sock.off("dm:updated", onDmUpdate);
+      sock.off("dm:message", onDmUpdate);
+      sock.off("dm:request", onDmRequest);
     };
   }, [wid, qc]);
 
@@ -662,13 +707,16 @@ export function AppShell() {
               }}
               title={c.label}
               className={cn(
-                "flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors",
+                "relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors",
                 active
                   ? "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]"
                   : "text-[#6b7280] hover:bg-[#efeeec] hover:text-[#111827] dark:text-[#7a7a82] dark:hover:bg-[#1b1b20] dark:hover:text-white"
               )}
             >
               <HIcon icon={c.icon} size={16} />
+              {c.id === "chat" && (pendingDmCount > 0 || dmUnreadTotal > 0) && (
+                <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[#0b6ef6]" />
+              )}
             </button>
           );
         })}
@@ -1389,11 +1437,81 @@ export function AppShell() {
               )}
             </div>
 
-            {/* Direct Messages (shown whenever teammates exist) */}
+            {/* Personal DMs (cross-workspace, double opt-in requests) */}
+            <div className="space-y-0.5">
+              <div className="flex items-center justify-between px-2 pb-1">
+                <p className="text-[10.5px] font-medium text-[#8b8f98]">Direct Messages</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigate("/app/chat?tab=requests", { state: { keepRail: "home" } });
+                    onNavigate?.();
+                  }}
+                  title="New DM request"
+                  className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                >
+                  <HIcon icon={PlusSignIcon} size={12} />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigate("/app/chat?tab=requests", { state: { keepRail: "home" } });
+                  onNavigate?.();
+                }}
+                className={cn(
+                  "flex h-[30px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12px] transition",
+                  location.pathname === "/app/chat" && searchParams.get("tab") === "requests"
+                    ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                    : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  <HIcon icon={UserAdd01Icon} size={13} className="text-[#9ca3af]" />
+                  Requests &amp; Find
+                </span>
+                {pendingDmCount > 0 && (
+                  <span className="rounded-full bg-[#0b6ef6] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white">
+                    {pendingDmCount}
+                  </span>
+                )}
+              </button>
+              {dmThreads.map((th) => (
+                <button
+                  key={th.pairKey}
+                  type="button"
+                  onClick={() => {
+                    navigate(`/app/chat?dm=${th.peer.id}`, { state: { keepRail: "home" } });
+                    onNavigate?.();
+                  }}
+                  className={cn(
+                    "flex h-[32px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12px] transition",
+                    location.pathname === "/app/chat" && searchParams.get("dm") === th.peer.id
+                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : "text-[#374151] hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <UserAvatar
+                      user={th.peer}
+                      size="xs"
+                      online={onlineUserIds.includes(th.peer.id)}
+                    />
+                    <span className="truncate">{th.peer.name}</span>
+                  </span>
+                  {th.unreadCount > 0 && (
+                    <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
+                      {th.unreadCount}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+
             {!isPersonal && dmMembers.length > 0 && (
               <div className="space-y-0.5">
                 <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
-                  Direct Messages
+                  Team Chat
                 </p>
                 {dmMembers.slice(0, 5).map((m) => (
                   <button
@@ -1549,10 +1667,81 @@ export function AppShell() {
               )}
             </div>
 
+            {/* Personal DMs (cross-workspace, double opt-in requests) */}
+            <div className="space-y-0.5">
+              <div className="flex items-center justify-between px-2 pb-1">
+                <p className="text-[10.5px] font-medium text-[#8b8f98]">Direct Messages</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigate("/app/chat?tab=requests");
+                    onNavigate?.();
+                  }}
+                  title="New DM request"
+                  className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                >
+                  <HIcon icon={PlusSignIcon} size={12} />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigate("/app/chat?tab=requests");
+                  onNavigate?.();
+                }}
+                className={cn(
+                  "flex h-[30px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12px] transition",
+                  location.pathname === "/app/chat" && searchParams.get("tab") === "requests"
+                    ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                    : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                )}
+              >
+                <span className="flex items-center gap-2">
+                  <HIcon icon={UserAdd01Icon} size={13} className="text-[#9ca3af]" />
+                  Requests &amp; Find
+                </span>
+                {pendingDmCount > 0 && (
+                  <span className="rounded-full bg-[#0b6ef6] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white">
+                    {pendingDmCount}
+                  </span>
+                )}
+              </button>
+              {dmThreads.map((th) => (
+                <button
+                  key={th.pairKey}
+                  type="button"
+                  onClick={() => {
+                    navigate(`/app/chat?dm=${th.peer.id}`);
+                    onNavigate?.();
+                  }}
+                  className={cn(
+                    "flex h-[32px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12px] transition",
+                    location.pathname === "/app/chat" && searchParams.get("dm") === th.peer.id
+                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : "text-[#374151] hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <UserAvatar
+                      user={th.peer}
+                      size="xs"
+                      online={onlineUserIds.includes(th.peer.id)}
+                    />
+                    <span className="truncate">{th.peer.name}</span>
+                  </span>
+                  {th.unreadCount > 0 && (
+                    <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
+                      {th.unreadCount}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+
             {!isPersonal && dmMembers.length > 0 && (
               <div className="space-y-0.5">
                 <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
-                  Direct Messages
+                  Team Chat
                 </p>
                 {dmMembers.slice(0, 8).map((m) => (
                   <button
