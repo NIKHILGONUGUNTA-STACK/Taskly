@@ -7,6 +7,7 @@ import {
   Archive02Icon,
   ArchiveRestoreIcon,
   ArrowDown01Icon,
+  ArrowRight01Icon,
   AtIcon,
   Building02Icon,
   Calendar01Icon,
@@ -14,16 +15,20 @@ import {
   Cancel01Icon,
   CopyLinkIcon,
   Delete01Icon,
+  FolderAddIcon,
   HashtagIcon,
   Home01Icon,
   InboxDownloadIcon,
   LockIcon,
   Logout01Icon,
+  Megaphone01Icon,
   Menu01Icon,
   Message01Icon,
+  MessageMultiple01Icon,
   Moon01Icon,
   MoreHorizontalCircle01Icon,
   Notification02Icon,
+  NotificationOff01Icon,
   PencilEdit01Icon,
   PinIcon,
   PinOffIcon,
@@ -41,11 +46,14 @@ import {
   UserGroupIcon,
   UserIcon,
   Video01Icon,
+  VolumeHighIcon,
   WorkUpdateIcon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import type {
+  ChannelCategoryDTO,
   ChannelDTO,
+  ChannelKind,
   ProjectDTO,
   SearchResultDTO,
   TaskDTO,
@@ -267,8 +275,20 @@ export function AppShell() {
   const [chOpen, setChOpen] = useState(false);
   const [chName, setChName] = useState("");
   const [chDesc, setChDesc] = useState("");
+  const [chKind, setChKind] = useState<ChannelKind>("TEXT");
+  const [chCategoryId, setChCategoryId] = useState<string>("");
   const [chIsPrivate, setChIsPrivate] = useState(false);
   const [chMemberIds, setChMemberIds] = useState<string[]>([]);
+  const [catOpen, setCatOpen] = useState(false);
+  const [catName, setCatName] = useState("");
+  const [collapsedCatIds, setCollapsedCatIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem("taskly_collapsed_cats");
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
 
   const [dmOpen, setDmOpen] = useState(false);
 
@@ -329,6 +349,12 @@ export function AppShell() {
   const { data: channels = [] } = useQuery({
     queryKey: ["channels", wid],
     queryFn: () => api.get<ChannelDTO[]>(`/workspaces/${wid}/channels`),
+    enabled: Boolean(wid),
+  });
+
+  const { data: channelCategories = [] } = useQuery({
+    queryKey: ["channel-categories", wid],
+    queryFn: () => api.get<ChannelCategoryDTO[]>(`/workspaces/${wid}/channel-categories`),
     enabled: Boolean(wid),
   });
 
@@ -541,12 +567,53 @@ export function AppShell() {
     toast.success("Project link copied");
   }
 
+  const toggleCategoryCollapse = (catId: string) => {
+    setCollapsedCatIds((prev) => {
+      const next = prev.includes(catId)
+        ? prev.filter((id) => id !== catId)
+        : [...prev, catId];
+      try {
+        localStorage.setItem("taskly_collapsed_cats", JSON.stringify(next));
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+  };
+
+  const createCategoryMutation = useMutation({
+    mutationFn: () =>
+      api.post<ChannelCategoryDTO>(`/workspaces/${wid}/channel-categories`, {
+        name: catName.trim(),
+      }),
+    onSuccess: (created) => {
+      toast.success(`Category "${created.name}" created`);
+      setCatName("");
+      setCatOpen(false);
+      qc.invalidateQueries({ queryKey: ["channel-categories", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const deleteCategoryMutation = useMutation({
+    mutationFn: (catId: string) =>
+      api.delete(`/workspaces/${wid}/channel-categories/${catId}`),
+    onSuccess: () => {
+      toast.success("Category removed");
+      qc.invalidateQueries({ queryKey: ["channel-categories", wid] });
+      qc.invalidateQueries({ queryKey: ["channels", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
   const createChannelMutation = useMutation({
     mutationFn: () =>
       api.post<ChannelDTO>(`/workspaces/${wid}/channels`, {
         name: chName.trim(),
         description: chDesc.trim() || undefined,
         type: "PUBLIC",
+        kind: isPersonal ? "TEXT" : chKind,
+        categoryId: chCategoryId && chCategoryId !== "none" ? chCategoryId : null,
         isPrivate: isPersonal ? false : chIsPrivate,
         memberIds: !isPersonal && chIsPrivate ? chMemberIds : undefined,
       }),
@@ -554,6 +621,8 @@ export function AppShell() {
       toast.success(`#${created.name} created`);
       setChName("");
       setChDesc("");
+      setChKind("TEXT");
+      setChCategoryId("");
       setChIsPrivate(false);
       setChMemberIds([]);
       setChOpen(false);
@@ -1391,10 +1460,16 @@ export function AppShell() {
           )}
         </div>
 
-            {/* Channels (always visible — Personal & Team modes) */}
-            <div className="space-y-0.5">
-              <p className="px-2 pb-0.5 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
-              {publicChannels.map((ch) => (
+            {/* Channels (Discord-style categories, no "Public" label) */}
+            {(() => {
+              const channelIcon = (ch: ChannelDTO) => {
+                if (ch.isPrivate) return LockIcon;
+                if (ch.kind === "ANNOUNCEMENT") return Megaphone01Icon;
+                if (ch.kind === "FORUM") return MessageMultiple01Icon;
+                if (ch.kind === "VOICE") return VolumeHighIcon;
+                return HashtagIcon;
+              };
+              const renderChRow = (ch: ChannelDTO) => (
                 <button
                   key={ch.id}
                   type="button"
@@ -1408,35 +1483,99 @@ export function AppShell() {
                     "flex h-[28px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
                     location.pathname === "/app/chat" && searchParams.get("channel") === ch.id
                       ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : ch.notifyLevel === "MUTED"
+                      ? "text-[#9ca3af] hover:bg-[#efeeec] hover:text-[#52525b] dark:hover:bg-[#17171a]"
                       : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <HIcon
-                      icon={ch.isPrivate ? LockIcon : HashtagIcon}
+                      icon={channelIcon(ch)}
                       size={13}
                       className="shrink-0 text-[#9ca3af]"
                     />
                     <span className="truncate">{ch.name}</span>
                   </span>
-                  {Boolean(ch.unreadCount && ch.unreadCount > 0) && (
+                  {ch.notifyLevel === "MUTED" ? (
+                    <HIcon icon={NotificationOff01Icon} size={11} className="shrink-0 text-[#a1a1aa]" />
+                  ) : Boolean(ch.unreadCount && ch.unreadCount > 0) ? (
                     <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
                       {ch.unreadCount}
                     </span>
-                  )}
+                  ) : null}
                 </button>
-              ))}
-              {can("chat:send") && (
-                <button
-                  type="button"
-                  onClick={() => setChOpen(true)}
-                  className="flex h-[28px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
-                >
-                  <HIcon icon={PlusSignIcon} size={13} />
-                  Add Channel
-                </button>
-              )}
-            </div>
+              );
+              const uncategorized = publicChannels.filter(
+                (ch) => !ch.categoryId || !channelCategories.some((c) => c.id === ch.categoryId)
+              );
+              return (
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between px-2 pb-0.5">
+                    <p className="text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
+                    <div className="flex items-center gap-0.5">
+                      {!isPersonal && can("projects:manage") && (
+                        <button
+                          type="button"
+                          onClick={() => setCatOpen(true)}
+                          title="New category"
+                          className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                        >
+                          <HIcon icon={FolderAddIcon} size={12} />
+                        </button>
+                      )}
+                      {can("chat:send") && (
+                        <button
+                          type="button"
+                          onClick={() => setChOpen(true)}
+                          title="Add channel"
+                          className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                        >
+                          <HIcon icon={PlusSignIcon} size={12} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {uncategorized.map(renderChRow)}
+                  {channelCategories.map((cat) => {
+                    const catChannels = publicChannels.filter((c) => c.categoryId === cat.id);
+                    const collapsed = collapsedCatIds.includes(cat.id);
+                    return (
+                      <div key={cat.id} className="pt-1 space-y-0.5">
+                        <div className="group flex items-center justify-between px-1.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleCategoryCollapse(cat.id)}
+                            className="flex min-w-0 flex-1 items-center gap-1 text-[10.5px] font-medium text-[#8b8f98] hover:text-[#374151] dark:hover:text-[#e4e4e7]"
+                          >
+                            <HIcon
+                              icon={collapsed ? ArrowRight01Icon : ArrowDown01Icon}
+                              size={11}
+                              className="shrink-0"
+                            />
+                            <span className="truncate">{cat.name}</span>
+                          </button>
+                          {can("projects:manage") && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (confirm(`Remove category "${cat.name}"? Channels stay intact.`)) {
+                                  deleteCategoryMutation.mutate(cat.id);
+                                }
+                              }}
+                              title="Remove category"
+                              className="hidden h-4 w-4 items-center justify-center rounded text-[#a1a1aa] hover:bg-[#e7e6e4] hover:text-rose-600 group-hover:flex"
+                            >
+                              <HIcon icon={Cancel01Icon} size={10} />
+                            </button>
+                          )}
+                        </div>
+                        {!collapsed && catChannels.map(renderChRow)}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
 
             {/* Direct Messages (unified: team members by email directly + external accepted DMs) */}
             <div className="space-y-0.5">
@@ -1603,12 +1742,18 @@ export function AppShell() {
           </div>
         )}
 
-        {/* CHANNELS rail section (Personal & Team modes) */}
+        {/* CHANNELS rail section (Discord-style categories, no "Public" label) */}
         {activeSection === "chat" && (
           <div className="space-y-3">
-            <div className="space-y-0.5">
-              <p className="px-2 pb-0.5 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
-              {publicChannels.map((ch) => (
+            {(() => {
+              const channelIcon = (ch: ChannelDTO) => {
+                if (ch.isPrivate) return LockIcon;
+                if (ch.kind === "ANNOUNCEMENT") return Megaphone01Icon;
+                if (ch.kind === "FORUM") return MessageMultiple01Icon;
+                if (ch.kind === "VOICE") return VolumeHighIcon;
+                return HashtagIcon;
+              };
+              const renderChRow = (ch: ChannelDTO) => (
                 <button
                   key={ch.id}
                   type="button"
@@ -1620,35 +1765,99 @@ export function AppShell() {
                     "flex h-[28px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
                     searchParams.get("channel") === ch.id
                       ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : ch.notifyLevel === "MUTED"
+                      ? "text-[#9ca3af] hover:bg-[#efeeec] hover:text-[#52525b] dark:hover:bg-[#17171a]"
                       : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <HIcon
-                      icon={ch.isPrivate ? LockIcon : HashtagIcon}
+                      icon={channelIcon(ch)}
                       size={13}
                       className="shrink-0 text-[#9ca3af]"
                     />
                     <span className="truncate">{ch.name}</span>
                   </span>
-                  {Boolean(ch.unreadCount && ch.unreadCount > 0) && (
+                  {ch.notifyLevel === "MUTED" ? (
+                    <HIcon icon={NotificationOff01Icon} size={11} className="shrink-0 text-[#a1a1aa]" />
+                  ) : Boolean(ch.unreadCount && ch.unreadCount > 0) ? (
                     <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
                       {ch.unreadCount}
                     </span>
-                  )}
+                  ) : null}
                 </button>
-              ))}
-              {can("chat:send") && (
-                <button
-                  type="button"
-                  onClick={() => setChOpen(true)}
-                  className="flex h-[28px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
-                >
-                  <HIcon icon={PlusSignIcon} size={13} />
-                  Add Channel
-                </button>
-              )}
-            </div>
+              );
+              const uncategorized = publicChannels.filter(
+                (ch) => !ch.categoryId || !channelCategories.some((c) => c.id === ch.categoryId)
+              );
+              return (
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between px-2 pb-0.5">
+                    <p className="text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
+                    <div className="flex items-center gap-0.5">
+                      {!isPersonal && can("projects:manage") && (
+                        <button
+                          type="button"
+                          onClick={() => setCatOpen(true)}
+                          title="New category"
+                          className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                        >
+                          <HIcon icon={FolderAddIcon} size={12} />
+                        </button>
+                      )}
+                      {can("chat:send") && (
+                        <button
+                          type="button"
+                          onClick={() => setChOpen(true)}
+                          title="Add channel"
+                          className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                        >
+                          <HIcon icon={PlusSignIcon} size={12} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {uncategorized.map(renderChRow)}
+                  {channelCategories.map((cat) => {
+                    const catChannels = publicChannels.filter((c) => c.categoryId === cat.id);
+                    const collapsed = collapsedCatIds.includes(cat.id);
+                    return (
+                      <div key={cat.id} className="pt-1 space-y-0.5">
+                        <div className="group flex items-center justify-between px-1.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleCategoryCollapse(cat.id)}
+                            className="flex min-w-0 flex-1 items-center gap-1 text-[10.5px] font-medium text-[#8b8f98] hover:text-[#374151] dark:hover:text-[#e4e4e7]"
+                          >
+                            <HIcon
+                              icon={collapsed ? ArrowRight01Icon : ArrowDown01Icon}
+                              size={11}
+                              className="shrink-0"
+                            />
+                            <span className="truncate">{cat.name}</span>
+                          </button>
+                          {can("projects:manage") && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (confirm(`Remove category "${cat.name}"? Channels stay intact.`)) {
+                                  deleteCategoryMutation.mutate(cat.id);
+                                }
+                              }}
+                              title="Remove category"
+                              className="hidden h-4 w-4 items-center justify-center rounded text-[#a1a1aa] hover:bg-[#e7e6e4] hover:text-rose-600 group-hover:flex"
+                            >
+                              <HIcon icon={Cancel01Icon} size={10} />
+                            </button>
+                          )}
+                        </div>
+                        {!collapsed && catChannels.map(renderChRow)}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
 
             {/* Direct Messages (unified: team members by email directly + external accepted DMs) */}
             <div className="space-y-0.5">
@@ -2529,6 +2738,42 @@ export function AppShell() {
               />
             </div>
             {!isPersonal && (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <Label>Channel type</Label>
+                  <Select value={chKind} onValueChange={(v) => setChKind(v as ChannelKind)}>
+                    <SelectTrigger className="mt-1.5 h-9 text-[12.5px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="TEXT">Text</SelectItem>
+                      {can("projects:manage") && (
+                        <SelectItem value="ANNOUNCEMENT">Announcements</SelectItem>
+                      )}
+                      <SelectItem value="FORUM">Forum topics</SelectItem>
+                      <SelectItem value="VOICE">Voice room</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label>Category</Label>
+                  <Select value={chCategoryId || "none"} onValueChange={setChCategoryId}>
+                    <SelectTrigger className="mt-1.5 h-9 text-[12.5px]">
+                      <SelectValue placeholder="None" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">None</SelectItem>
+                      {channelCategories.map((cat) => (
+                        <SelectItem key={cat.id} value={cat.id}>
+                          {cat.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            )}
+            {!isPersonal && (
               <>
                 <div className="flex items-center justify-between rounded-[10px] border border-[#eceef1] bg-[#f9f9f8] px-3 py-2 dark:border-[#232327] dark:bg-[#16161b]">
                   <div className="flex items-center gap-2">
@@ -2580,6 +2825,42 @@ export function AppShell() {
             <DialogFooter>
               <Button type="submit" disabled={createChannelMutation.isPending}>
                 Create Channel
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Create Channel Category Modal */}
+      <Dialog open={catOpen} onOpenChange={setCatOpen}>
+        <DialogContent className="max-w-sm border-[#e5e7eb] shadow-none">
+          <DialogHeader>
+            <DialogTitle>New Category</DialogTitle>
+            <DialogDescription>
+              Group channels into collapsible sections in the sidebar.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (catName.trim()) createCategoryMutation.mutate();
+            }}
+            className="space-y-3"
+          >
+            <div>
+              <Label>Category name</Label>
+              <Input
+                value={catName}
+                onChange={(e) => setCatName(e.target.value)}
+                placeholder="Engineering, General, Voice..."
+                className="mt-1.5"
+                required
+                maxLength={40}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="submit" disabled={createCategoryMutation.isPending}>
+                Create Category
               </Button>
             </DialogFooter>
           </form>

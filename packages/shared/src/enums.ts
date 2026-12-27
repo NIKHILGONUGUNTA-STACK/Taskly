@@ -35,6 +35,15 @@ export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 export const CHANNEL_TYPES = ["PUBLIC", "PROJECT", "TEAM", "DM"] as const;
 export type ChannelType = (typeof CHANNEL_TYPES)[number];
 
+export const CHANNEL_KINDS = ["TEXT", "ANNOUNCEMENT", "FORUM", "VOICE"] as const;
+export type ChannelKind = (typeof CHANNEL_KINDS)[number];
+
+export const CHANNEL_NOTIFY_LEVELS = ["ALL", "MENTIONS", "MUTED"] as const;
+export type ChannelNotifyLevel = (typeof CHANNEL_NOTIFY_LEVELS)[number];
+
+export const HISTORY_MODES = ["NONE", "7D", "30D", "ALL", "CUSTOM"] as const;
+export type HistoryMode = (typeof HISTORY_MODES)[number];
+
 export const INBOX_TYPES = [
   "ASSIGNMENT",
   "REVIEW",

@@ -55,6 +55,13 @@ enum ChannelType {
   DM
 }
 
+enum ChannelKind {
+  TEXT
+  ANNOUNCEMENT
+  FORUM
+  VOICE
+}
+
 enum InboxItemType {
   ASSIGNMENT
   REVIEW
@@ -208,8 +215,9 @@ model Workspace {
   projects     Project[]
   tasks        Task[]
   dailyUpdates DailyUpdate[]
-  channels     Channel[]
-  meetings     Meeting[]
+  channels          Channel[]
+  channelCategories ChannelCategory[]
+  meetings          Meeting[]
   inboxItems   InboxItem[]
   integrations Integration[]
   webhooks     WebhookEndpoint[]
@@ -593,32 +601,53 @@ model InboxItem {
 // REAL-TIME CHAT
 // ============================================================
 
+model ChannelCategory {
+  id          String   @id @default(cuid())
+  workspaceId String
+  name        String
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  channels  Channel[]
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId, sortOrder])
+}
+
 model Channel {
   id          String      @id @default(cuid())
   workspaceId String
+  categoryId  String?
   projectId   String?
   teamId      String?
   name        String
   description String?
   type        ChannelType @default(PUBLIC)
+  kind        ChannelKind @default(TEXT)
+  sortOrder   Int         @default(0)
   isPrivate   Boolean     @default(false)
   createdAt   DateTime    @default(now())
 
-  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  project   Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  team      Team?           @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  category  ChannelCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  project   Project?         @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  team      Team?            @relation(fields: [teamId], references: [id], onDelete: SetNull)
   members   ChannelMember[]
   messages  Message[]
   meetings  Meeting[]
 
   @@index([workspaceId])
+  @@index([workspaceId, categoryId, sortOrder])
 }
 
 model ChannelMember {
-  id         String   @id @default(cuid())
-  channelId  String
-  userId     String
-  lastReadAt DateTime @default(now())
+  id                 String    @id @default(cuid())
+  channelId          String
+  userId             String
+  lastReadAt         DateTime  @default(now())
+  historyVisibleFrom DateTime?
+  notifyLevel        String    @default("ALL")
 
   channel Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -627,16 +656,21 @@ model ChannelMember {
 }
 
 model Message {
-  id           String   @id @default(cuid())
+  id           String    @id @default(cuid())
   channelId    String
   authorId     String
   parentId     String?
   linkedTaskId String?
+  forumTitle   String?
   body         String
-  isSystem     Boolean  @default(false)
-  reactions    Json     @default("{}")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  isSystem     Boolean   @default(false)
+  isPinned     Boolean   @default(false)
+  pinnedAt     DateTime?
+  pinnedById   String?
+  editedAt     DateTime?
+  reactions    Json      @default("{}")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   channel    Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
   author     User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
@@ -645,6 +679,7 @@ model Message {
   linkedTask Task?     @relation(fields: [linkedTaskId], references: [id], onDelete: SetNull)
 
   @@index([channelId, createdAt])
+  @@index([channelId, isPinned])
 }
 
 // ============================================================

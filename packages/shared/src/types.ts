@@ -1,4 +1,6 @@
 import type {
+  ChannelKind,
+  ChannelNotifyLevel,
   ChannelType,
   InboxItemType,
   IntegrationProvider,
@@ -274,16 +276,28 @@ export interface InboxItemDTO {
   createdAt: string;
 }
 
-export interface ChannelDTO {
+export interface ChannelCategoryDTO {
   id: string;
   workspaceId: string;
   name: string;
+  sortOrder: number;
+}
+
+export interface ChannelDTO {
+  id: string;
+  workspaceId: string;
+  categoryId: string | null;
+  name: string;
   description: string | null;
   type: ChannelType;
+  kind: ChannelKind;
+  sortOrder: number;
   isPrivate: boolean;
   projectId: string | null;
   teamId: string | null;
   messageCount: number;
+  pinnedCount?: number;
+  notifyLevel?: ChannelNotifyLevel;
   unreadCount?: number;
   lastMessageAt: string | null;
   lastMessagePreview: string | null;
@@ -292,11 +306,16 @@ export interface ChannelDTO {
 export interface MessageDTO {
   id: string;
   channelId: string;
+  forumTitle?: string | null;
   body: string;
   parentId: string | null;
   linkedTaskId: string | null;
   linkedTask: { id: string; code: string; title: string; status: TaskStatus } | null;
   isSystem: boolean;
+  isPinned?: boolean;
+  pinnedAt?: string | null;
+  pinnedById?: string | null;
+  editedAt?: string | null;
   reactions: Record<string, string[]>;
   author: UserSummary;
   createdAt: string;

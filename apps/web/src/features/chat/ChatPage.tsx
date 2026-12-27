@@ -9,30 +9,43 @@ import {
   HashtagIcon,
   LockIcon,
   Logout01Icon,
+  Megaphone01Icon,
+  MessageMultiple01Icon,
   MoreHorizontalCircle01Icon,
+  Notification02Icon,
+  NotificationOff01Icon,
   PencilEdit01Icon,
+  PinIcon,
+  PinOffIcon,
+  Search01Icon,
   SentIcon,
   SmileIcon,
   TaskAdd01Icon,
   UserGroupIcon,
   UserRemove01Icon,
+  VolumeHighIcon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import {
   TASK_PRIORITIES,
+  type ChannelCategoryDTO,
   type ChannelDTO,
+  type ChannelKind,
+  type ChannelNotifyLevel,
+  type HistoryMode,
   type MessageDTO,
   type ProjectDTO,
   type TaskPriority,
   type WorkspaceMemberDTO,
 } from "@taskly/shared";
-import { api } from "@/lib/api";
+import { api, getAccessToken } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { getSocket } from "@/lib/socket";
 import { cn, timeAgo } from "@/lib/utils";
 import type { OutletContextValue } from "@/components/layout/AppShell";
 import { UserAvatar } from "@/components/shared";
 import { ChatComposer } from "@/components/chat/ChatComposer";
+import { MessageText } from "@/components/chat/MessageText";
 import { PersonalDmView } from "@/features/chat/PersonalDmView";
 import {
   Dialog,
@@ -82,6 +95,7 @@ export function ChatPage() {
   const tabParam = params.get("tab") || "";
 
   const [draft, setDraft] = useState("");
+  const [forumTitleDraft, setForumTitleDraft] = useState("");
   const [threadParentId, setThreadParentId] = useState<string | null>(null);
   const [threadDraft, setThreadDraft] = useState("");
   const [replyingToId, setReplyingToId] = useState<string | null>(null);
@@ -92,11 +106,20 @@ export function ChatPage() {
   const [editingBody, setEditingBody] = useState("");
   const [reactOpenFor, setReactOpenFor] = useState<string | null>(null);
 
+  const [rightPanel, setRightPanel] = useState<"pins" | "members" | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [channelSearchQ, setChannelSearchQ] = useState("");
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+
   const [editChOpen, setEditChOpen] = useState(false);
   const [editChName, setEditChName] = useState("");
   const [editChDesc, setEditChDesc] = useState("");
-  const [membersOpen, setMembersOpen] = useState(false);
+  const [editChKind, setEditChKind] = useState<ChannelKind>("TEXT");
+  const [editChCategoryId, setEditChCategoryId] = useState("");
   const [addMemberUid, setAddMemberUid] = useState("");
+  const [addHistoryMode, setAddHistoryMode] = useState<HistoryMode>("NONE");
 
   const [convertMsg, setConvertMsg] = useState<MessageDTO | null>(null);
   const [cvProjectId, setCvProjectId] = useState("");
@@ -110,6 +133,12 @@ export function ChatPage() {
   const { data: channels = [] } = useQuery({
     queryKey: ["channels", wid],
     queryFn: () => api.get<ChannelDTO[]>(`/workspaces/${wid}/channels`),
+    enabled: Boolean(wid),
+  });
+
+  const { data: channelCategories = [] } = useQuery({
+    queryKey: ["channel-categories", wid],
+    queryFn: () => api.get<ChannelCategoryDTO[]>(`/workspaces/${wid}/channel-categories`),
     enabled: Boolean(wid),
   });
 
@@ -144,6 +173,9 @@ export function ChatPage() {
           id: string;
           channelId: string;
           userId: string;
+          role?: string;
+          historyVisibleFrom?: string | null;
+          notifyLevel?: string;
           lastReadAt: string | null;
           user: WorkspaceMemberDTO["user"];
         }[]
@@ -170,6 +202,12 @@ export function ChatPage() {
     setEditingMsgId(null);
     setReactOpenFor(null);
     setTypingUsers({});
+    setSearchOpen(false);
+    setChannelSearchQ("");
+    setForumTitleDraft("");
+    setRightPanel(null);
+    setHasMoreHistory(false);
+    setNextCursor(null);
     if (wid && activeChannelId) {
       api.post(`/workspaces/${wid}/channels/${activeChannelId}/read`, {}).then(() => {
         qc.invalidateQueries({ queryKey: ["channels", wid] });
@@ -179,10 +217,73 @@ export function ChatPage() {
 
   const { data: messages = [], isLoading: messagesLoading } = useQuery({
     queryKey: ["messages", wid, activeChannelId],
-    queryFn: () =>
-      api.get<MessageDTO[]>(`/workspaces/${wid}/channels/${activeChannelId}/messages`),
+    queryFn: async () => {
+      const apiBase = import.meta.env.VITE_API_URL || "/api/v1";
+      const token = getAccessToken();
+      const resp = await fetch(
+        `${apiBase}/workspaces/${wid}/channels/${activeChannelId}/messages?limit=100`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          credentials: "include",
+        }
+      );
+      if (!resp.ok) throw new Error(`Failed to load messages (${resp.status})`);
+      setHasMoreHistory(resp.headers.get("X-Has-More") === "true");
+      setNextCursor(resp.headers.get("X-Next-Cursor"));
+      return (await resp.json()) as MessageDTO[];
+    },
     enabled: Boolean(wid && activeChannelId),
   });
+
+  const { data: pinnedMessages = [] } = useQuery({
+    queryKey: ["channel-pins", wid, activeChannelId],
+    queryFn: () =>
+      api.get<MessageDTO[]>(`/workspaces/${wid}/channels/${activeChannelId}/pins`),
+    enabled: Boolean(wid && activeChannelId && rightPanel === "pins"),
+  });
+
+  const { data: searchHits = [], isFetching: searchLoading } = useQuery({
+    queryKey: ["channel-search", wid, activeChannelId, channelSearchQ.trim()],
+    queryFn: () =>
+      api.get<MessageDTO[]>(
+        `/workspaces/${wid}/channels/${activeChannelId}/search?q=${encodeURIComponent(
+          channelSearchQ.trim()
+        )}`
+      ),
+    enabled: Boolean(
+      wid && activeChannelId && searchOpen && channelSearchQ.trim().length > 0
+    ),
+  });
+
+  const loadOlderMessages = async () => {
+    if (!wid || !activeChannelId || !nextCursor || loadingOlder) return;
+    setLoadingOlder(true);
+    try {
+      const apiBase = import.meta.env.VITE_API_URL || "/api/v1";
+      const token = getAccessToken();
+      const resp = await fetch(
+        `${apiBase}/workspaces/${wid}/channels/${activeChannelId}/messages?limit=100&before=${encodeURIComponent(
+          nextCursor
+        )}`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          credentials: "include",
+        }
+      );
+      if (!resp.ok) throw new Error("Could not load earlier messages");
+      const older = (await resp.json()) as MessageDTO[];
+      setHasMoreHistory(resp.headers.get("X-Has-More") === "true");
+      setNextCursor(resp.headers.get("X-Next-Cursor"));
+      qc.setQueryData<MessageDTO[]>(["messages", wid, activeChannelId], (prev = []) => {
+        const seen = new Set(prev.map((m) => m.id));
+        return [...older.filter((m) => !seen.has(m.id)), ...prev];
+      });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not load earlier messages");
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
 
   // Build full recursive parent -> children map for Reddit-style nested threads
   const topMessages = useMemo(() => messages.filter((m) => !m.parentId), [messages]);
@@ -311,10 +412,19 @@ export function ChatPage() {
   };
 
   const sendMutation = useMutation({
-    mutationFn: ({ body, parentId }: { body: string; parentId?: string }) =>
+    mutationFn: ({
+      body,
+      parentId,
+      forumTitle,
+    }: {
+      body: string;
+      parentId?: string;
+      forumTitle?: string;
+    }) =>
       api.post<MessageDTO>(`/workspaces/${wid}/channels/${activeChannelId}/messages`, {
         body,
         parentId: parentId ?? null,
+        forumTitle: forumTitle?.trim() || null,
       }),
     onSuccess: (created, vars) => {
       qc.setQueryData<MessageDTO[]>(["messages", wid, activeChannelId], (prev = []) => {
@@ -335,9 +445,43 @@ export function ChatPage() {
         }
       } else {
         setDraft("");
+        setForumTitleDraft("");
         emitTyping(false);
       }
       qc.invalidateQueries({ queryKey: ["channels", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const pinMutation = useMutation({
+    mutationFn: (id: string) =>
+      api.post<MessageDTO>(`/workspaces/${wid}/messages/${id}/pin`),
+    onSuccess: (updated) => {
+      qc.setQueryData<MessageDTO[]>(["messages", wid, activeChannelId], (prev = []) =>
+        prev.map((m) => (m.id === updated.id ? updated : m))
+      );
+      qc.invalidateQueries({ queryKey: ["channel-pins", wid, activeChannelId] });
+      qc.invalidateQueries({ queryKey: ["channels", wid] });
+      toast.success(updated.isPinned ? "Message pinned" : "Message unpinned");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const notifyPrefMutation = useMutation({
+    mutationFn: (notifyLevel: ChannelNotifyLevel) =>
+      api.patch<{ ok: boolean; notifyLevel: ChannelNotifyLevel }>(
+        `/workspaces/${wid}/channels/${activeChannelId}/preferences`,
+        { notifyLevel }
+      ),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ["channels", wid] });
+      toast.success(
+        res.notifyLevel === "MUTED"
+          ? "Channel muted"
+          : res.notifyLevel === "MENTIONS"
+          ? "Notifications: mentions only"
+          : "Notifications: all messages"
+      );
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -408,6 +552,9 @@ export function ChatPage() {
       api.patch<ChannelDTO>(`/workspaces/${wid}/channels/${activeChannelId}`, {
         name: editChName.trim(),
         description: editChDesc.trim() || null,
+        categoryId:
+          editChCategoryId && editChCategoryId !== "none" ? editChCategoryId : null,
+        ...(can("projects:manage") ? { kind: editChKind } : {}),
       }),
     onSuccess: () => {
       toast.success("Channel updated");
@@ -428,11 +575,21 @@ export function ChatPage() {
   });
 
   const addChannelMemberMutation = useMutation({
-    mutationFn: (userId: string) =>
-      api.post(`/workspaces/${wid}/channels/${activeChannelId}/members`, { userId }),
+    mutationFn: ({
+      userId,
+      historyMode,
+    }: {
+      userId: string;
+      historyMode: HistoryMode;
+    }) =>
+      api.post(`/workspaces/${wid}/channels/${activeChannelId}/members`, {
+        userId,
+        historyMode,
+      }),
     onSuccess: () => {
       toast.success("Added member to channel");
       setAddMemberUid("");
+      setAddHistoryMode("NONE");
       qc.invalidateQueries({ queryKey: ["channel-members", wid, activeChannelId] });
     },
     onError: (err: Error) => toast.error(err.message),
@@ -444,7 +601,7 @@ export function ChatPage() {
     onSuccess: (_res, uid) => {
       if (uid === user?.id) {
         toast.success(`Left #${activeChannel?.name}`);
-        setMembersOpen(false);
+        setRightPanel(null);
         qc.invalidateQueries({ queryKey: ["channels", wid] });
         setParams({}, { replace: true });
       } else {
@@ -748,6 +905,19 @@ export function ChatPage() {
             <HIcon icon={TaskAdd01Icon} size={13} />
           </button>
         )}
+        {can("projects:manage") && (
+          <button
+            type="button"
+            title={m.isPinned ? "Unpin message" : "Pin message"}
+            onClick={() => pinMutation.mutate(m.id)}
+            className={cn(
+              "flex h-6 w-6 items-center justify-center rounded-full hover:bg-[#f2f3f5] dark:hover:bg-[#232329]",
+              m.isPinned ? "text-[#0b6ef6]" : "text-[#71717a] hover:text-[#0f172a]"
+            )}
+          >
+            <HIcon icon={m.isPinned ? PinOffIcon : PinIcon} size={13} />
+          </button>
+        )}
         {isAuthor && can("chat:send") && (
           <button
             type="button"
@@ -850,15 +1020,32 @@ export function ChatPage() {
                   {m.author.name}
                 </p>
               )}
-              <p className="whitespace-pre-wrap break-words">{m.body}</p>
-              <p
+              {m.forumTitle && (
+                <p
+                  className={cn(
+                    "mb-1 text-[13.5px] font-semibold",
+                    isAuthor ? "text-white" : "text-[#0f172a] dark:text-white"
+                  )}
+                >
+                  {m.forumTitle}
+                </p>
+              )}
+              <MessageText body={m.body} isOwnBubble={isAuthor} />
+              <div
                 className={cn(
-                  "mt-1 text-right text-[10px]",
-                  isAuthor ? "text-white/70" : "text-[#8b8f98]"
+                  "mt-1 flex items-center justify-end gap-1.5 text-[10px]",
+                  isAuthor ? "text-white/75" : "text-[#8b8f98]"
                 )}
               >
-                {timeAgo(m.createdAt)}
-              </p>
+                {m.isPinned && (
+                  <span className="inline-flex items-center gap-0.5">
+                    <HIcon icon={PinIcon} size={10} />
+                    Pinned
+                  </span>
+                )}
+                {m.editedAt && <span>(edited)</span>}
+                <span>{timeAgo(m.createdAt)}</span>
+              </div>
             </div>
           )}
 
@@ -943,7 +1130,17 @@ export function ChatPage() {
             ) : (
               <>
                 <HIcon
-                  icon={activeChannel.isPrivate ? LockIcon : HashtagIcon}
+                  icon={
+                    activeChannel.isPrivate
+                      ? LockIcon
+                      : activeChannel.kind === "ANNOUNCEMENT"
+                      ? Megaphone01Icon
+                      : activeChannel.kind === "FORUM"
+                      ? MessageMultiple01Icon
+                      : activeChannel.kind === "VOICE"
+                      ? VolumeHighIcon
+                      : HashtagIcon
+                  }
                   size={15}
                   className="shrink-0 text-[#71717a]"
                 />
@@ -959,12 +1156,98 @@ export function ChatPage() {
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSearchOpen((v) => !v)}
+              title="Search in channel"
+              className={cn(
+                "flex h-7 w-7 items-center justify-center rounded-full transition",
+                searchOpen
+                  ? "bg-[#e9eaee] text-[#0f172a] dark:bg-[#25252d] dark:text-white"
+                  : "text-[#71717a] hover:bg-[#f2f3f5] dark:hover:bg-[#1e1e24]"
+              )}
+            >
+              <HIcon icon={Search01Icon} size={14} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setThreadParentId(null);
+                setRightPanel((v) => (v === "pins" ? null : "pins"));
+              }}
+              title="Pinned messages"
+              className={cn(
+                "inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium transition",
+                rightPanel === "pins"
+                  ? "bg-[#e9eaee] text-[#0f172a] dark:bg-[#25252d] dark:text-white"
+                  : "text-[#71717a] hover:bg-[#f2f3f5] dark:hover:bg-[#1e1e24]"
+              )}
+            >
+              <HIcon icon={PinIcon} size={13} />
+              {Boolean(activeChannel.pinnedCount && activeChannel.pinnedCount > 0) && (
+                <span className="tabular-nums">{activeChannel.pinnedCount}</span>
+              )}
+            </button>
+
+            {activeChannel.type !== "DM" && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    title="Notification settings"
+                    className={cn(
+                      "flex h-7 w-7 items-center justify-center rounded-full transition hover:bg-[#f2f3f5] dark:hover:bg-[#1e1e24]",
+                      activeChannel.notifyLevel === "MUTED" ? "text-[#a1a1aa]" : "text-[#71717a]"
+                    )}
+                  >
+                    <HIcon
+                      icon={
+                        activeChannel.notifyLevel === "MUTED"
+                          ? NotificationOff01Icon
+                          : Notification02Icon
+                      }
+                      size={14}
+                    />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44">
+                  {(
+                    [
+                      { key: "ALL", label: "All messages" },
+                      { key: "MENTIONS", label: "Mentions only" },
+                      { key: "MUTED", label: "Mute channel" },
+                    ] as const
+                  ).map((opt) => (
+                    <DropdownMenuItem
+                      key={opt.key}
+                      onClick={() => notifyPrefMutation.mutate(opt.key)}
+                      className={cn(
+                        activeChannel.notifyLevel === opt.key && "font-semibold"
+                      )}
+                    >
+                      {opt.label}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+
             {!isPersonal && activeChannel.type !== "DM" && (
               <button
                 type="button"
-                onClick={() => setMembersOpen(true)}
-                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#e5e7eb] bg-white px-2.5 text-[11.5px] font-medium text-[#374151] transition hover:bg-[#f2f3f5] dark:border-[#27272c] dark:bg-[#17171b] dark:text-[#d4d4d8]"
+                onClick={() => {
+                  setThreadParentId(null);
+                  setRightPanel((v) => (v === "members" ? null : "members"));
+                }}
+                title="Channel members"
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition",
+                  rightPanel === "members"
+                    ? "border-[#d4d4d8] bg-[#e9eaee] text-[#0f172a] dark:border-[#3f3f46] dark:bg-[#25252d] dark:text-white"
+                    : "border-[#e5e7eb] bg-white text-[#374151] hover:bg-[#f2f3f5] dark:border-[#27272c] dark:bg-[#17171b] dark:text-[#d4d4d8]"
+                )}
               >
                 <HIcon icon={UserGroupIcon} size={13} className="text-[#71717a]" />
                 <span className="tabular-nums">{channelMembers.length}</span>
@@ -996,7 +1279,12 @@ export function ChatPage() {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-44">
                   {!isPersonal && (
-                    <DropdownMenuItem onClick={() => setMembersOpen(true)}>
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setThreadParentId(null);
+                        setRightPanel("members");
+                      }}
+                    >
                       <HIcon icon={UserGroupIcon} size={13} /> Members
                     </DropdownMenuItem>
                   )}
@@ -1004,6 +1292,8 @@ export function ChatPage() {
                     onClick={() => {
                       setEditChName(activeChannel.name);
                       setEditChDesc(activeChannel.description || "");
+                      setEditChKind(activeChannel.kind || "TEXT");
+                      setEditChCategoryId(activeChannel.categoryId || "none");
                       setEditChOpen(true);
                     }}
                   >
@@ -1034,8 +1324,98 @@ export function ChatPage() {
           </div>
         </div>
 
+        {/* In-channel search bar (respects member history cutoff) */}
+        {searchOpen && (
+          <div className="shrink-0 border-b border-[#eceef1] bg-[#fafafa] px-5 py-2 dark:border-[#232327] dark:bg-[#141418]">
+            <div className="flex items-center gap-2">
+              <HIcon icon={Search01Icon} size={14} className="shrink-0 text-[#8b8f98]" />
+              <input
+                autoFocus
+                value={channelSearchQ}
+                onChange={(e) => setChannelSearchQ(e.target.value)}
+                placeholder={`Search messages in #${activeChannel.name}...`}
+                className="h-7 flex-1 bg-transparent text-[12.5px] outline-none placeholder:text-[#9ca3af] dark:text-white"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchOpen(false);
+                  setChannelSearchQ("");
+                }}
+                className="text-[11px] text-[#71717a] hover:text-[#0f172a]"
+              >
+                Close
+              </button>
+            </div>
+            {channelSearchQ.trim().length > 0 && (
+              <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {searchLoading ? (
+                  <p className="text-[11.5px] text-[#8b8f98]">Searching...</p>
+                ) : searchHits.length === 0 ? (
+                  <p className="text-[11.5px] text-[#8b8f98]">No matching messages.</p>
+                ) : (
+                  searchHits.map((hit) => (
+                    <div
+                      key={hit.id}
+                      onClick={() => setThreadParentId(hit.parentId ?? hit.id)}
+                      className="cursor-pointer rounded-[8px] border border-[#eceef1] bg-white px-2.5 py-1.5 text-[12px] hover:bg-[#f2f3f5] dark:border-[#232327] dark:bg-[#111114]"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-[#8b8f98]">
+                        <span className="font-medium text-[#374151] dark:text-[#d4d4d8]">
+                          {hit.author.name}
+                        </span>
+                        <span>{timeAgo(hit.createdAt)}</span>
+                      </div>
+                      <p className="truncate text-[#27272a] dark:text-[#e4e4e7]">
+                        {hit.forumTitle ? `${hit.forumTitle} — ` : ""}
+                        {hit.body}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Voice room banner */}
+        {activeChannel.kind === "VOICE" && (
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#eceef1] bg-[#f9f9f8] px-5 py-2.5 dark:border-[#232327] dark:bg-[#16161b]">
+            <div className="flex items-center gap-2.5">
+              <HIcon icon={VolumeHighIcon} size={16} className="text-[#0b6ef6]" />
+              <div>
+                <p className="text-[12.5px] font-semibold text-[#0f172a] dark:text-white">
+                  Voice room
+                </p>
+                <p className="text-[11px] text-[#71717a]">
+                  Live audio &amp; screen share rooms connect through Meetings.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate("/app/meetings")}
+              className="h-7 shrink-0 rounded-full bg-[#0b6ef6] px-3 text-[12px] font-medium text-white hover:bg-[#095bd1]"
+            >
+              Open Meetings
+            </button>
+          </div>
+        )}
+
         {/* Message List (clean WhatsApp-style bubbles, scrollbar hidden) */}
         <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-5 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {hasMoreHistory && (
+            <div className="flex justify-center pb-1">
+              <button
+                type="button"
+                disabled={loadingOlder}
+                onClick={loadOlderMessages}
+                className="rounded-full border border-[#e5e7eb] bg-white px-3 py-1 text-[11px] font-medium text-[#52525b] hover:bg-[#f2f3f5] disabled:opacity-50 dark:border-[#27272c] dark:bg-[#17171b]"
+              >
+                {loadingOlder ? "Loading..." : "Load earlier messages"}
+              </button>
+            </div>
+          )}
           {messagesLoading ? (
             <p className="py-10 text-center text-[12.5px] text-[#8b8f98]">
               Loading messages...
@@ -1045,6 +1425,8 @@ export function ChatPage() {
               <p className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
                 {activeChannel.type === "DM" && dmPeer
                   ? `Say hello to ${dmPeer.name}`
+                  : activeChannel.kind === "FORUM"
+                  ? `Start a topic in #${activeChannel.name}`
                   : `Start the conversation in #${activeChannel.name}`}
               </p>
               <p className="mt-1 text-[12px] text-[#8b8f98]">
@@ -1057,19 +1439,41 @@ export function ChatPage() {
           <div ref={listEndRef} />
         </div>
 
-        {/* Unified Pill Composer */}
-        {can("chat:send") && (
-          <ChatComposer
-            value={draft}
-            onChange={handleDraftChange}
-            onSubmit={() => sendMutation.mutate({ body: draft.trim() })}
-            placeholder={
-              activeChannel.type === "DM" && dmPeer
-                ? `Message ${dmPeer.name}`
-                : `Message #${activeChannel.name}`
-            }
-            disabled={sendMutation.isPending}
-          >
+        {/* Unified Pill Composer (read-only banner for Announcement channels for members) */}
+        {can("chat:send") &&
+          (activeChannel.kind === "ANNOUNCEMENT" && !can("projects:manage") ? (
+            <div className="shrink-0 border-t border-[#eceef1] bg-[#f9f9f8] px-5 py-3 text-center text-[12px] text-[#71717a] dark:border-[#232327] dark:bg-[#141418]">
+              Only Owners, Admins, and Team Leads can post announcements in #{activeChannel.name}.
+            </div>
+          ) : (
+            <ChatComposer
+              value={draft}
+              onChange={handleDraftChange}
+              onSubmit={() =>
+                sendMutation.mutate({
+                  body: draft.trim(),
+                  forumTitle:
+                    activeChannel.kind === "FORUM" ? forumTitleDraft.trim() || undefined : undefined,
+                })
+              }
+              placeholder={
+                activeChannel.type === "DM" && dmPeer
+                  ? `Message ${dmPeer.name}`
+                  : activeChannel.kind === "FORUM"
+                  ? "Write your topic details..."
+                  : `Message #${activeChannel.name}`
+              }
+              disabled={sendMutation.isPending}
+            >
+              {activeChannel.kind === "FORUM" && (
+                <input
+                  value={forumTitleDraft}
+                  onChange={(e) => setForumTitleDraft(e.target.value)}
+                  maxLength={140}
+                  placeholder="Topic title (optional)"
+                  className="mb-1.5 h-8 w-full rounded-[10px] border border-[#e2e5ea] bg-[#fafafa] px-3 text-[12.5px] font-medium outline-none focus:border-[#a1a1aa] focus:bg-white dark:border-[#27272c] dark:bg-[#17171b] dark:text-white"
+                />
+              )}
             {(() => {
               if (isPersonal || members.length === 0 || activeChannel.type === "DM") return null;
               const match = /(?:^|\s)@([a-z0-9_]*)$/i.exec(draft);
@@ -1124,8 +1528,219 @@ export function ChatPage() {
               </p>
             )}
           </ChatComposer>
-        )}
+          ))}
       </div>
+
+      {/* Right-Side Pinned Messages Drawer */}
+      {!threadParent && rightPanel === "pins" && (
+        <div className="hidden w-[340px] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:flex dark:border-[#232327] dark:bg-[#0f0f13]">
+          <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-4 dark:border-[#232327]">
+            <div className="flex items-center gap-1.5">
+              <HIcon icon={PinIcon} size={14} className="text-[#71717a]" />
+              <span className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
+                Pinned messages
+              </span>
+              <span className="text-[11px] tabular-nums text-[#8b8f98]">
+                {pinnedMessages.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRightPanel(null)}
+              className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#eceef1]"
+            >
+              <HIcon icon={Cancel01Icon} size={14} />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {pinnedMessages.length === 0 ? (
+              <p className="py-10 text-center text-[12px] text-[#8b8f98]">
+                No pinned messages yet.
+              </p>
+            ) : (
+              pinnedMessages.map((pm) => (
+                <div
+                  key={pm.id}
+                  className="rounded-[10px] border border-[#e5e7eb] bg-white p-2.5 dark:border-[#232327] dark:bg-[#141418]"
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <UserAvatar user={pm.author} size="xs" />
+                      <span className="truncate text-[12px] font-semibold text-[#0f172a] dark:text-white">
+                        {pm.author.name}
+                      </span>
+                    </div>
+                    {can("projects:manage") && (
+                      <button
+                        type="button"
+                        onClick={() => pinMutation.mutate(pm.id)}
+                        title="Unpin"
+                        className="text-[#8b8f98] hover:text-rose-600"
+                      >
+                        <HIcon icon={PinOffIcon} size={12} />
+                      </button>
+                    )}
+                  </div>
+                  <MessageText body={pm.body} className="text-[12.5px] text-[#27272a] dark:text-[#e4e4e7]" />
+                  <p className="mt-1 text-[10px] text-[#8b8f98]">{timeAgo(pm.createdAt)}</p>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Right-Side Discord-Style Members Drawer (with history visibility picker!) */}
+      {!threadParent && rightPanel === "members" && !isPersonal && activeChannel.type !== "DM" && (() => {
+        const notInChannel = members.filter(
+          (m) => !channelMembers.some((cm) => cm.userId === m.userId)
+        );
+        const canRemoveOthers = can("projects:manage");
+        const onlineList = channelMembers.filter((cm) => onlineUserIds.includes(cm.userId));
+        const offlineList = channelMembers.filter((cm) => !onlineUserIds.includes(cm.userId));
+
+        const renderMemberRow = (cm: (typeof channelMembers)[number]) => {
+          const isSelf = cm.userId === user?.id;
+          const isOnline = onlineUserIds.includes(cm.userId);
+          return (
+            <div
+              key={cm.id}
+              className="group flex items-center justify-between gap-2 rounded-[8px] px-2 py-1.5 hover:bg-[#efeeec] dark:hover:bg-[#1a1a22]"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <UserAvatar user={cm.user} size="xs" online={isOnline} />
+                <div className="min-w-0">
+                  <p className="truncate text-[12px] font-medium text-[#0f172a] dark:text-white">
+                    {cm.user.name}
+                    {isSelf && (
+                      <span className="ml-1 text-[10.5px] font-normal text-[#8b8f98]">(you)</span>
+                    )}
+                  </p>
+                  <p className="truncate text-[10px] text-[#8b8f98]">
+                    {(cm.role || "MEMBER").replace("_", " ").toLowerCase()}
+                    {cm.historyVisibleFrom
+                      ? ` · from ${new Date(cm.historyVisibleFrom).toLocaleDateString()}`
+                      : ""}
+                  </p>
+                </div>
+              </div>
+              {(isSelf || canRemoveOthers) && (
+                <button
+                  type="button"
+                  disabled={removeChannelMemberMutation.isPending}
+                  onClick={() => removeChannelMemberMutation.mutate(cm.userId)}
+                  title={isSelf ? "Leave channel" : "Remove member"}
+                  className="hidden h-6 items-center rounded px-1.5 text-[10.5px] text-[#71717a] hover:bg-white hover:text-rose-600 group-hover:inline-flex"
+                >
+                  {isSelf ? "Leave" : <HIcon icon={UserRemove01Icon} size={12} />}
+                </button>
+              )}
+            </div>
+          );
+        };
+
+        return (
+          <div className="hidden w-[300px] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:flex dark:border-[#232327] dark:bg-[#0f0f13]">
+            <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-4 dark:border-[#232327]">
+              <div className="flex items-center gap-1.5">
+                <HIcon icon={UserGroupIcon} size={14} className="text-[#71717a]" />
+                <span className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
+                  Members
+                </span>
+                <span className="text-[11px] tabular-nums text-[#8b8f98]">
+                  {channelMembers.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRightPanel(null)}
+                className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#eceef1]"
+              >
+                <HIcon icon={Cancel01Icon} size={14} />
+              </button>
+            </div>
+
+            {can("chat:send") && notInChannel.length > 0 && (
+              <div className="shrink-0 space-y-2 border-b border-[#eceef1] p-3 dark:border-[#232327]">
+                <p className="text-[11px] font-medium text-[#52525b] dark:text-[#a1a1aa]">
+                  Add member
+                </p>
+                <Select value={addMemberUid} onValueChange={setAddMemberUid}>
+                  <SelectTrigger className="h-8 text-[12px] shadow-none">
+                    <SelectValue placeholder="Choose teammate..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {notInChannel.map((m) => (
+                      <SelectItem key={m.userId} value={m.userId} className="text-[12px]">
+                        {m.user.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select
+                  value={addHistoryMode}
+                  onValueChange={(v) => setAddHistoryMode(v as HistoryMode)}
+                >
+                  <SelectTrigger className="h-8 text-[11.5px] shadow-none">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="NONE" className="text-[12px]">
+                      New messages only (no history)
+                    </SelectItem>
+                    <SelectItem value="7D" className="text-[12px]">
+                      Include last 7 days
+                    </SelectItem>
+                    <SelectItem value="30D" className="text-[12px]">
+                      Include last 30 days
+                    </SelectItem>
+                    <SelectItem value="ALL" className="text-[12px]">
+                      Include all history
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <button
+                  type="button"
+                  disabled={!addMemberUid || addChannelMemberMutation.isPending}
+                  onClick={() =>
+                    addChannelMemberMutation.mutate({
+                      userId: addMemberUid,
+                      historyMode: addHistoryMode,
+                    })
+                  }
+                  className="h-8 w-full rounded-[8px] bg-[#0b6ef6] text-[12px] font-medium text-white hover:bg-[#095bd1] disabled:opacity-50"
+                >
+                  Add to channel
+                </button>
+              </div>
+            )}
+
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {onlineList.length > 0 && (
+                <div className="space-y-0.5">
+                  <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
+                    Online — {onlineList.length}
+                  </p>
+                  {onlineList.map(renderMemberRow)}
+                </div>
+              )}
+              {offlineList.length > 0 && (
+                <div className="space-y-0.5">
+                  <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
+                    Offline — {offlineList.length}
+                  </p>
+                  {offlineList.map(renderMemberRow)}
+                </div>
+              )}
+              {channelMembers.length === 0 && (
+                <p className="py-6 text-center text-[12px] text-[#8b8f98]">
+                  No explicit members yet.
+                </p>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Right-Side Reddit-Style Hierarchical Thread Panel */}
       {threadParent && (() => {
@@ -1328,6 +1943,46 @@ export function ChatPage() {
                 className="h-9 w-full rounded-[9px] border border-[#e2e5ea] bg-white px-3 text-[13px] outline-none focus:border-[#a1a1aa] dark:border-[#27272c] dark:bg-[#17171b]"
               />
             </div>
+            {!isPersonal && (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]">
+                    Category
+                  </label>
+                  <Select value={editChCategoryId || "none"} onValueChange={setEditChCategoryId}>
+                    <SelectTrigger className="h-9 text-[12.5px]">
+                      <SelectValue placeholder="None" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">None</SelectItem>
+                      {channelCategories.map((cat) => (
+                        <SelectItem key={cat.id} value={cat.id}>
+                          {cat.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {can("projects:manage") && (
+                  <div>
+                    <label className="mb-1 block text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]">
+                      Channel type
+                    </label>
+                    <Select value={editChKind} onValueChange={(v) => setEditChKind(v as ChannelKind)}>
+                      <SelectTrigger className="h-9 text-[12.5px]">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="TEXT">Text</SelectItem>
+                        <SelectItem value="ANNOUNCEMENT">Announcements</SelectItem>
+                        <SelectItem value="FORUM">Forum topics</SelectItem>
+                        <SelectItem value="VOICE">Voice room</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+              </div>
+            )}
             <DialogFooter>
               <button
                 type="button"
@@ -1345,108 +2000,6 @@ export function ChatPage() {
               </button>
             </DialogFooter>
           </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Channel Members Modal */}
-      <Dialog open={membersOpen} onOpenChange={setMembersOpen}>
-        <DialogContent className="max-w-md rounded-[16px] border-[#e5e7eb] shadow-none dark:border-[#27272c] dark:bg-[#111114]">
-          <DialogHeader>
-            <DialogTitle className="text-[16px]">
-              #{activeChannel.name} members
-            </DialogTitle>
-            <DialogDescription className="text-[12.5px]">
-              {activeChannel.isPrivate
-                ? "Private channel — only invited members and workspace admins can read or post."
-                : "Public channel — teammates can join, leave, or be added here."}
-            </DialogDescription>
-          </DialogHeader>
-
-          {(() => {
-            const notInChannel = members.filter(
-              (m) => !channelMembers.some((cm) => cm.userId === m.userId)
-            );
-            const canRemoveOthers = can("projects:manage");
-            return (
-              <div className="space-y-4">
-                {can("chat:send") && notInChannel.length > 0 && (
-                  <div className="flex items-center gap-2">
-                    <Select value={addMemberUid} onValueChange={setAddMemberUid}>
-                      <SelectTrigger className="h-9 flex-1 rounded-[9px] text-[12.5px] shadow-none">
-                        <SelectValue placeholder="Add workspace member..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {notInChannel.map((m) => (
-                          <SelectItem key={m.userId} value={m.userId} className="text-[12.5px]">
-                            {m.user.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <button
-                      type="button"
-                      disabled={!addMemberUid || addChannelMemberMutation.isPending}
-                      onClick={() => addChannelMemberMutation.mutate(addMemberUid)}
-                      className="h-9 shrink-0 rounded-[9px] bg-[#0b6ef6] px-3.5 text-[12.5px] font-medium text-white transition hover:bg-[#095bd1] disabled:opacity-50"
-                    >
-                      Add
-                    </button>
-                  </div>
-                )}
-
-                <div className="max-h-64 divide-y divide-[#eceef1] overflow-y-auto rounded-[12px] border border-[#e5e7eb] dark:divide-[#232327] dark:border-[#232327]">
-                  {channelMembers.length === 0 ? (
-                    <p className="px-3.5 py-6 text-center text-[12px] text-[#71717a]">
-                      No explicit members yet. Open messages are visible to the workspace.
-                    </p>
-                  ) : (
-                    channelMembers.map((cm) => {
-                      const isSelf = cm.userId === user?.id;
-                      const isOnline = onlineUserIds.includes(cm.userId);
-                      return (
-                        <div
-                          key={cm.id}
-                          className="flex items-center justify-between gap-2 px-3 py-2.5"
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <UserAvatar user={cm.user} size="sm" online={isOnline} />
-                            <div className="min-w-0">
-                              <p className="truncate text-[13px] font-medium text-[#0f172a] dark:text-white">
-                                {cm.user.name}
-                                {isSelf && (
-                                  <span className="ml-1.5 text-[11px] font-normal text-[#8b8f98]">
-                                    (you)
-                                  </span>
-                                )}
-                              </p>
-                              <p className="truncate text-[11.5px] text-[#71717a] dark:text-[#8e8e96]">
-                                {cm.user.email}
-                              </p>
-                            </div>
-                          </div>
-                          {(isSelf || canRemoveOthers) && (
-                            <button
-                              type="button"
-                              disabled={removeChannelMemberMutation.isPending}
-                              onClick={() => removeChannelMemberMutation.mutate(cm.userId)}
-                              title={isSelf ? "Leave channel" : "Remove from channel"}
-                              className="inline-flex h-7 items-center gap-1 rounded-[7px] border border-transparent px-2 text-[11.5px] font-medium text-[#71717a] transition hover:border-[#e5e7eb] hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:border-[#27272c] dark:hover:bg-[#1e1e24]"
-                            >
-                              {isSelf ? (
-                                "Leave"
-                              ) : (
-                                <HIcon icon={UserRemove01Icon} size={13} />
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            );
-          })()}
         </DialogContent>
       </Dialog>
 

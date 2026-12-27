@@ -29,6 +29,7 @@ app.use(
   cors({
     origin: allowedOrigins,
     credentials: true,
+    exposedHeaders: ["X-Has-More", "X-Next-Cursor"],
   })
 );
 app.use(

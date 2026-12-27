@@ -1,6 +1,9 @@
 import { z } from "zod";
 import {
+  CHANNEL_KINDS,
+  CHANNEL_NOTIFY_LEVELS,
   CHANNEL_TYPES,
+  HISTORY_MODES,
   INTEGRATION_PROVIDERS,
   MEETING_STATUSES,
   PROJECT_STATUSES,
@@ -248,10 +251,23 @@ export const createDailyUpdateSchema = z.object({
 });
 
 // ---------- Chat ----------
+export const createChannelCategorySchema = z.object({
+  name: z.string().trim().min(1).max(40),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
+});
+
+export const updateChannelCategorySchema = z.object({
+  name: z.string().trim().min(1).max(40).optional(),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
+});
+
 export const createChannelSchema = z.object({
   name: z.string().trim().min(1).max(60),
   description: z.string().trim().max(240).optional(),
   type: z.enum(CHANNEL_TYPES).default("PUBLIC"),
+  kind: z.enum(CHANNEL_KINDS).default("TEXT"),
+  categoryId: z.string().cuid().nullable().optional(),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
   isPrivate: z.boolean().optional(),
   projectId: z.string().cuid().nullable().optional(),
   teamId: z.string().cuid().nullable().optional(),
@@ -261,12 +277,27 @@ export const createChannelSchema = z.object({
 export const updateChannelSchema = z.object({
   name: z.string().trim().min(1).max(60).optional(),
   description: z.string().trim().max(240).nullable().optional(),
+  kind: z.enum(CHANNEL_KINDS).optional(),
+  categoryId: z.string().cuid().nullable().optional(),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
   isPrivate: z.boolean().optional(),
+});
+
+export const addChannelMemberSchema = z.object({
+  userId: z.string().cuid(),
+  historyMode: z.enum(HISTORY_MODES).default("NONE"),
+  historyVisibleFrom: z.string().datetime().nullable().optional(),
+});
+
+export const channelPreferencesSchema = z.object({
+  notifyLevel: z.enum(CHANNEL_NOTIFY_LEVELS),
 });
 
 export const addProjectMemberSchema = z.object({
   userId: z.string().cuid(),
   role: z.enum(["LEAD", "MEMBER", "VIEWER"]).default("MEMBER"),
+  historyMode: z.enum(HISTORY_MODES).default("NONE"),
+  historyVisibleFrom: z.string().datetime().nullable().optional(),
 });
 
 export const createDocSchema = z.object({
@@ -300,6 +331,7 @@ export const createDependencySchema = z.object({
 
 export const createMessageSchema = z.object({
   body: z.string().trim().min(1).max(4000),
+  forumTitle: z.string().trim().min(1).max(140).nullable().optional(),
   parentId: z.string().cuid().nullable().optional(),
   linkedTaskId: z.string().cuid().nullable().optional(),
 });

@@ -283,15 +283,27 @@ workspaceRouter.post(
       },
     });
 
-    // Add to #general channel automatically
-    const general = await prisma.channel.findFirst({
-      where: { workspaceId: invite.workspaceId, name: "general" },
+    // Auto-add new member to open non-project channels with NO past history visible by default
+    const openChannels = await prisma.channel.findMany({
+      where: {
+        workspaceId: invite.workspaceId,
+        type: { not: "DM" },
+        isPrivate: false,
+        projectId: null,
+      },
+      select: { id: true },
     });
-    if (general) {
+    const joinNow = new Date();
+    for (const ch of openChannels) {
       await prisma.channelMember.upsert({
-        where: { channelId_userId: { channelId: general.id, userId: req.user!.id } },
+        where: { channelId_userId: { channelId: ch.id, userId: req.user!.id } },
         update: {},
-        create: { channelId: general.id, userId: req.user!.id },
+        create: {
+          channelId: ch.id,
+          userId: req.user!.id,
+          lastReadAt: joinNow,
+          historyVisibleFrom: joinNow,
+        },
       });
     }
 
