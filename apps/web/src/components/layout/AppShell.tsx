@@ -85,6 +85,7 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { UserAvatar } from "@/components/shared";
 import { QuickTaskModal } from "@/components/tasks/QuickTaskModal";
 import { TaskDetailDrawer } from "@/components/tasks/TaskDetailDrawer";
+import { NotificationsDrawer } from "@/components/layout/NotificationsDrawer";
 
 export interface OutletContextValue {
   openTask: (taskId: string) => void;
@@ -155,6 +156,7 @@ export function AppShell() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   const [wsSwitcherOpen, setWsSwitcherOpen] = useState(false);
   const [wsDialogOpen, setWsDialogOpen] = useState(false);
@@ -1903,7 +1905,7 @@ export function AppShell() {
 
             <button
               type="button"
-              onClick={() => navigate("/app/inbox")}
+              onClick={() => setNotificationsOpen(true)}
               title="Notifications"
               className="relative flex h-8 w-8 items-center justify-center rounded-full text-[#52525b] transition hover:bg-[#f2f3f5] dark:text-[#a1a1aa] dark:hover:bg-[#1c1c20]"
             >
@@ -2640,6 +2642,11 @@ export function AppShell() {
         defaultDueDate={quickTaskDefaults.dueDate}
       />
       <TaskDetailDrawer taskId={selectedTaskId} onClose={() => setSelectedTaskId(null)} />
+      <NotificationsDrawer
+        open={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+        onOpenTask={(taskId) => setSelectedTaskId(taskId)}
+      />
     </div>
   );
 }

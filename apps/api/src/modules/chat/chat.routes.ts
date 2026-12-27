@@ -415,6 +415,33 @@ chatRouter.post(
 
     emitToChannel(channel.id, "chat:message", dto);
 
+    // Notify parent message author when someone replies inside a nested thread
+    if (msg.parentId) {
+      const parentMsg = await prisma.message.findUnique({
+        where: { id: msg.parentId },
+        select: { authorId: true, body: true },
+      });
+      if (parentMsg && parentMsg.authorId !== req.user!.id) {
+        const replyInbox = await prisma.inboxItem.create({
+          data: {
+            workspaceId: req.workspaceId!,
+            recipientId: parentMsg.authorId,
+            actorId: req.user!.id,
+            type: "COMMENT",
+            title:
+              channel.type === "DM"
+                ? `${msg.author.name} replied in your direct message`
+                : `${msg.author.name} replied to your comment in #${channel.name}`,
+            subtitle: channel.type === "DM" ? "Direct message" : `#${channel.name}`,
+            body: msg.body.slice(0, 180),
+            channelId: channel.id,
+          },
+          include: { actor: { select: userSummarySelect } },
+        });
+        emitToUser(parentMsg.authorId, "inbox:new", replyInbox);
+      }
+    }
+
     // Emit lightweight activity signal for live sidebar unread bumps outside this room
     const activityPayload = { channelId: channel.id, authorId: req.user!.id };
     if (channel.type === "DM" || channel.isPrivate) {

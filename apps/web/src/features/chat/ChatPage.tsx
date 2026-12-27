@@ -80,6 +80,9 @@ export function ChatPage() {
   const [draft, setDraft] = useState("");
   const [threadParentId, setThreadParentId] = useState<string | null>(null);
   const [threadDraft, setThreadDraft] = useState("");
+  const [replyingToId, setReplyingToId] = useState<string | null>(null);
+  const [nestedReplyDraft, setNestedReplyDraft] = useState("");
+  const [collapsedBranchIds, setCollapsedBranchIds] = useState<Record<string, boolean>>({});
   const [typingUsers, setTypingUsers] = useState<Record<string, string>>({});
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editingBody, setEditingBody] = useState("");
@@ -152,6 +155,9 @@ export function ChatPage() {
 
   useEffect(() => {
     setThreadParentId(null);
+    setReplyingToId(null);
+    setNestedReplyDraft("");
+    setCollapsedBranchIds({});
     setEditingMsgId(null);
     setReactOpenFor(null);
     setTypingUsers({});
@@ -169,16 +175,37 @@ export function ChatPage() {
     enabled: Boolean(wid && activeChannelId),
   });
 
-  // Auto-scroll to bottom on channel switch / new message
+  // Build full recursive parent -> children map for Reddit-style nested threads
   const topMessages = useMemo(() => messages.filter((m) => !m.parentId), [messages]);
+  const childrenByParent = useMemo(() => {
+    const map = new Map<string, MessageDTO[]>();
+    for (const m of messages) {
+      if (!m.parentId) continue;
+      const list = map.get(m.parentId) ?? [];
+      list.push(m);
+      map.set(m.parentId, list);
+    }
+    return map;
+  }, [messages]);
+
+  const countDescendants = (id: string): number => {
+    const direct = childrenByParent.get(id) ?? [];
+    let total = direct.length;
+    for (const child of direct) {
+      total += countDescendants(child.id);
+    }
+    return total;
+  };
+
   const threadParent = useMemo(
     () => messages.find((m) => m.id === threadParentId) ?? null,
     [messages, threadParentId]
   );
   const threadReplies = useMemo(
-    () => messages.filter((m) => m.parentId === threadParentId),
-    [messages, threadParentId]
+    () => (threadParentId ? childrenByParent.get(threadParentId) ?? [] : []),
+    [childrenByParent, threadParentId]
   );
+  const threadTotalCount = threadParentId ? countDescendants(threadParentId) : 0;
 
   useEffect(() => {
     listEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -291,8 +318,13 @@ export function ChatPage() {
         }
         return next;
       });
-      if (vars.parentId) setThreadDraft("");
-      else {
+      if (vars.parentId) {
+        if (vars.parentId === threadParentId) setThreadDraft("");
+        else {
+          setReplyingToId(null);
+          setNestedReplyDraft("");
+        }
+      } else {
         setDraft("");
         emitTyping(false);
       }
@@ -558,15 +590,34 @@ export function ChatPage() {
             </div>
           )}
 
-          {/* Thread reply count pill */}
-          {!inThread && m.replyCount > 0 && (
+          {/* Thread reply count pill (total nested replies) */}
+          {!inThread && (() => {
+            const total = countDescendants(m.id);
+            if (total === 0) return null;
+            return (
+              <button
+                type="button"
+                onClick={() => setThreadParentId(m.id)}
+                className="mt-1.5 inline-flex items-center gap-1 rounded-[7px] px-1.5 py-0.5 text-[11.5px] font-medium text-[#52525b] transition hover:bg-[#eceef1] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#232329]"
+              >
+                <HIcon icon={BubbleChatIcon} size={12} />
+                {total} {total === 1 ? "reply" : "replies"}
+              </button>
+            );
+          })()}
+
+          {/* Nested inline Reply trigger inside Reddit-style thread panel */}
+          {inThread && can("chat:send") && m.id !== threadParentId && (
             <button
               type="button"
-              onClick={() => setThreadParentId(m.id)}
-              className="mt-1.5 inline-flex items-center gap-1 rounded-[7px] px-1.5 py-0.5 text-[11.5px] font-medium text-[#52525b] transition hover:bg-[#eceef1] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#232329]"
+              onClick={() => {
+                setReplyingToId((prev) => (prev === m.id ? null : m.id));
+                setNestedReplyDraft("");
+              }}
+              className="mt-1 inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 text-[11px] font-medium text-[#71717a] transition hover:bg-[#eceef1] hover:text-[#0f172a] dark:hover:bg-[#232329] dark:hover:text-white"
             >
-              <HIcon icon={BubbleChatIcon} size={12} />
-              {m.replyCount} {m.replyCount === 1 ? "reply" : "replies"}
+              <HIcon icon={BubbleChatIcon} size={11} />
+              Reply
             </button>
           )}
         </div>
@@ -852,68 +903,168 @@ export function ChatPage() {
         )}
       </div>
 
-      {/* Right-Side Compact Thread Panel */}
-      {threadParent && (
-        <div className="hidden w-[340px] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:flex dark:border-[#232327] dark:bg-[#0f0f13]">
-          <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-4 dark:border-[#232327]">
-            <div className="flex items-center gap-1.5">
-              <HIcon icon={BubbleChatIcon} size={14} className="text-[#71717a]" />
-              <span className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
-                Thread
-              </span>
-              <span className="text-[11px] tabular-nums text-[#8b8f98]">
-                {threadReplies.length}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setThreadParentId(null)}
-              className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#eceef1] dark:hover:bg-[#1e1e24]"
-            >
-              <HIcon icon={Cancel01Icon} size={14} />
-            </button>
-          </div>
+      {/* Right-Side Reddit-Style Hierarchical Thread Panel */}
+      {threadParent && (() => {
+        const toggleBranch = (id: string) =>
+          setCollapsedBranchIds((prev) => ({ ...prev, [id]: !prev[id] }));
 
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-            <div className="border-b border-[#eceef1] pb-2.5 dark:border-[#232327]">
-              {renderMessageRow(threadParent, true)}
-            </div>
-            <div className="space-y-1">
-              {threadReplies.map((r) => renderMessageRow(r, true))}
-              {threadReplies.length === 0 && (
-                <p className="py-6 text-center text-[12px] text-[#9ca3af]">
-                  No replies yet.
-                </p>
+        const renderThreadNode = (node: MessageDTO, depth: number) => {
+          const children = childrenByParent.get(node.id) ?? [];
+          const hiddenCount = countDescendants(node.id);
+          const collapsed = Boolean(collapsedBranchIds[node.id]);
+          const indentClass = depth > 0 && depth <= 5 ? "ml-3 pl-2.5" : depth > 5 ? "pl-1.5" : "";
+
+          return (
+            <div key={node.id} className={cn("relative", indentClass)}>
+              {depth > 0 && (
+                <button
+                  type="button"
+                  onClick={() => toggleBranch(node.id)}
+                  title={collapsed ? "Expand thread" : "Collapse thread"}
+                  aria-label={collapsed ? "Expand thread" : "Collapse thread"}
+                  className="group/line absolute bottom-1 left-0 top-1 flex w-2 justify-center"
+                >
+                  <span className="h-full w-[1.5px] rounded-full bg-[#e5e7eb] transition group-hover/line:bg-[#71717a] dark:bg-[#2a2a32] dark:group-hover/line:bg-[#a1a1aa]" />
+                </button>
+              )}
+
+              {collapsed ? (
+                <button
+                  type="button"
+                  onClick={() => toggleBranch(node.id)}
+                  className="my-1 inline-flex items-center gap-1.5 rounded-[7px] px-2 py-1 text-[11px] font-medium text-[#71717a] transition hover:bg-[#eceef1] hover:text-[#0f172a] dark:hover:bg-[#1e1e24] dark:hover:text-white"
+                >
+                  <span className="font-semibold">{node.author.name}</span>
+                  <span>
+                    · +{hiddenCount + 1} hidden {hiddenCount === 0 ? "comment" : "comments"}
+                  </span>
+                </button>
+              ) : (
+                <>
+                  {renderMessageRow(node, true)}
+
+                  {replyingToId === node.id && can("chat:send") && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!nestedReplyDraft.trim()) return;
+                        sendMutation.mutate({
+                          body: nestedReplyDraft.trim(),
+                          parentId: node.id,
+                        });
+                      }}
+                      className="mb-1.5 ml-8 mr-1 flex items-center gap-1.5"
+                    >
+                      <input
+                        autoFocus
+                        value={nestedReplyDraft}
+                        onChange={(e) => setNestedReplyDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            setReplyingToId(null);
+                            setNestedReplyDraft("");
+                          }
+                        }}
+                        placeholder={`Reply to ${node.author.name}...`}
+                        className="h-7 flex-1 rounded-[7px] border border-[#d4d4d8] bg-white px-2 text-[11.5px] outline-none focus:border-[#a1a1aa] focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#3f3f46] dark:bg-[#141418] dark:text-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!nestedReplyDraft.trim() || sendMutation.isPending}
+                        className="h-7 shrink-0 rounded-[7px] bg-[#111113] px-2.5 text-[11px] font-medium text-white disabled:opacity-45 dark:bg-white dark:text-[#0a0a0a]"
+                      >
+                        Reply
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReplyingToId(null);
+                          setNestedReplyDraft("");
+                        }}
+                        className="h-7 shrink-0 rounded-[7px] px-1.5 text-[11px] text-[#71717a] hover:bg-[#eceef1] dark:hover:bg-[#232329]"
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  )}
+
+                  {children.length > 0 && (
+                    <div className="space-y-0.5">
+                      {children.map((child) => renderThreadNode(child, depth + 1))}
+                    </div>
+                  )}
+                </>
               )}
             </div>
-          </div>
+          );
+        };
 
-          {can("chat:send") && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!threadDraft.trim()) return;
-                sendMutation.mutate({ body: threadDraft.trim(), parentId: threadParent.id });
-              }}
-              className="flex shrink-0 items-center gap-1.5 border-t border-[#eceef1] p-2.5 dark:border-[#232327]"
-            >
-              <input
-                value={threadDraft}
-                onChange={(e) => setThreadDraft(e.target.value)}
-                placeholder="Reply in thread..."
-                className="h-8 flex-1 rounded-[8px] border border-[#e2e5ea] bg-white px-2.5 text-[12px] outline-none placeholder:text-[#9ca3af] focus:border-[#a1a1aa] focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c] dark:bg-[#17171b] dark:text-white"
-              />
+        return (
+          <div className="hidden w-[400px] max-w-[46vw] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:flex dark:border-[#232327] dark:bg-[#0f0f13]">
+            <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-4 dark:border-[#232327]">
+              <div className="flex items-center gap-1.5">
+                <HIcon icon={BubbleChatIcon} size={14} className="text-[#71717a]" />
+                <span className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
+                  Thread
+                </span>
+                <span className="text-[11px] tabular-nums text-[#8b8f98]">
+                  {threadTotalCount}
+                </span>
+              </div>
               <button
-                type="submit"
-                disabled={!threadDraft.trim() || sendMutation.isPending}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#111113] text-white disabled:opacity-45 dark:bg-white dark:text-[#0a0a0a]"
+                type="button"
+                onClick={() => {
+                  setThreadParentId(null);
+                  setReplyingToId(null);
+                }}
+                className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#eceef1] dark:hover:bg-[#1e1e24]"
               >
-                <HIcon icon={SentIcon} size={13} />
+                <HIcon icon={Cancel01Icon} size={14} />
               </button>
-            </form>
-          )}
-        </div>
-      )}
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+              <div className="border-b border-[#eceef1] pb-2.5 dark:border-[#232327]">
+                {renderMessageRow(threadParent, true)}
+              </div>
+              <div className="space-y-1">
+                {threadReplies.map((r) => renderThreadNode(r, 1))}
+                {threadReplies.length === 0 && (
+                  <p className="py-6 text-center text-[12px] text-[#9ca3af]">
+                    No replies yet. Start a discussion below.
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {can("chat:send") && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!threadDraft.trim()) return;
+                  sendMutation.mutate({ body: threadDraft.trim(), parentId: threadParent.id });
+                }}
+                className="flex shrink-0 items-center gap-1.5 border-t border-[#eceef1] p-2.5 dark:border-[#232327]"
+              >
+                <input
+                  value={threadDraft}
+                  onChange={(e) => setThreadDraft(e.target.value)}
+                  placeholder="Reply to thread..."
+                  className="h-8 flex-1 rounded-[8px] border border-[#e2e5ea] bg-white px-2.5 text-[12px] outline-none placeholder:text-[#9ca3af] focus:border-[#a1a1aa] focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c] dark:bg-[#17171b] dark:text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={!threadDraft.trim() || sendMutation.isPending}
+                  aria-label="Reply"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#111113] text-white disabled:opacity-45 dark:bg-white dark:text-[#0a0a0a]"
+                >
+                  <HIcon icon={SentIcon} size={13} />
+                </button>
+              </form>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Edit Channel Modal */}
       <Dialog open={editChOpen} onOpenChange={setEditChOpen}>
