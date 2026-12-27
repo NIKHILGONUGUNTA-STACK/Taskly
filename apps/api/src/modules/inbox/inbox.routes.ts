@@ -104,3 +104,44 @@ inboxRouter.patch(
     res.json({ ok: true });
   })
 );
+
+inboxRouter.post(
+  "/:wid/inbox/reminders",
+  requireWorkspaceMember,
+  asyncHandler(async (req, res) => {
+    const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
+    const note = typeof req.body?.body === "string" ? req.body.body.trim() : "";
+    const when = typeof req.body?.when === "string" ? req.body.when.trim() : "";
+    if (!title) {
+      return res.status(400).json({
+        error: { code: "VALIDATION_ERROR", message: "Reminder title is required" },
+      });
+    }
+    const item = await prisma.inboxItem.create({
+      data: {
+        workspaceId: req.workspaceId!,
+        recipientId: req.user!.id,
+        actorId: req.user!.id,
+        type: "SYSTEM",
+        title: title.slice(0, 160),
+        subtitle: when ? `Reminder · ${when}` : "Reminder",
+        body: note ? note.slice(0, 400) : null,
+      },
+      include: { actor: { select: userSummarySelect } },
+    });
+    res.status(201).json({
+      id: item.id,
+      type: item.type,
+      title: item.title,
+      subtitle: item.subtitle,
+      body: item.body,
+      isRead: item.isRead,
+      isArchived: item.isArchived,
+      taskId: item.taskId,
+      meetingId: item.meetingId,
+      channelId: item.channelId,
+      actor: item.actor,
+      createdAt: item.createdAt.toISOString(),
+    });
+  })
+);

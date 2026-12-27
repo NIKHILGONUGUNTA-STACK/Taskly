@@ -7,6 +7,7 @@ import {
   Archive02Icon,
   ArchiveRestoreIcon,
   ArrowDown01Icon,
+  ArrowRight01Icon,
   AtIcon,
   Building02Icon,
   Calendar01Icon,
@@ -14,16 +15,20 @@ import {
   Cancel01Icon,
   CopyLinkIcon,
   Delete01Icon,
+  FolderAddIcon,
   HashtagIcon,
   Home01Icon,
   InboxDownloadIcon,
   LockIcon,
   Logout01Icon,
+  Megaphone01Icon,
   Menu01Icon,
   Message01Icon,
+  MessageMultiple01Icon,
   Moon01Icon,
   MoreHorizontalCircle01Icon,
   Notification02Icon,
+  NotificationOff01Icon,
   PencilEdit01Icon,
   PinIcon,
   PinOffIcon,
@@ -41,11 +46,14 @@ import {
   UserGroupIcon,
   UserIcon,
   Video01Icon,
+  VolumeHighIcon,
   WorkUpdateIcon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import type {
+  ChannelCategoryDTO,
   ChannelDTO,
+  ChannelKind,
   ProjectDTO,
   SearchResultDTO,
   TaskDTO,
@@ -85,6 +93,7 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { UserAvatar } from "@/components/shared";
 import { QuickTaskModal } from "@/components/tasks/QuickTaskModal";
 import { TaskDetailDrawer } from "@/components/tasks/TaskDetailDrawer";
+import { NotificationsDrawer } from "@/components/layout/NotificationsDrawer";
 
 export interface OutletContextValue {
   openTask: (taskId: string) => void;
@@ -155,6 +164,7 @@ export function AppShell() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
 
   const [wsSwitcherOpen, setWsSwitcherOpen] = useState(false);
   const [wsDialogOpen, setWsDialogOpen] = useState(false);
@@ -265,8 +275,20 @@ export function AppShell() {
   const [chOpen, setChOpen] = useState(false);
   const [chName, setChName] = useState("");
   const [chDesc, setChDesc] = useState("");
+  const [chKind, setChKind] = useState<ChannelKind>("TEXT");
+  const [chCategoryId, setChCategoryId] = useState<string>("");
   const [chIsPrivate, setChIsPrivate] = useState(false);
   const [chMemberIds, setChMemberIds] = useState<string[]>([]);
+  const [catOpen, setCatOpen] = useState(false);
+  const [catName, setCatName] = useState("");
+  const [collapsedCatIds, setCollapsedCatIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem("taskly_collapsed_cats");
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
 
   const [dmOpen, setDmOpen] = useState(false);
 
@@ -330,6 +352,43 @@ export function AppShell() {
     enabled: Boolean(wid),
   });
 
+  const { data: channelCategories = [] } = useQuery({
+    queryKey: ["channel-categories", wid],
+    queryFn: () => api.get<ChannelCategoryDTO[]>(`/workspaces/${wid}/channel-categories`),
+    enabled: Boolean(wid),
+  });
+
+  const { data: dmThreads = [] } = useQuery({
+    queryKey: ["dm-threads"],
+    queryFn: () =>
+      api.get<
+        {
+          pairKey: string;
+          peer: {
+            id: string;
+            name: string;
+            email: string;
+            username?: string | null;
+            avatarUrl?: string | null;
+            avatarColor: string;
+          };
+          unreadCount: number;
+          lastMessagePreview: string | null;
+          lastMessageAt: string | null;
+        }[]
+      >("/dm/threads"),
+    enabled: Boolean(user),
+  });
+
+  const { data: dmRequests = { incoming: [], outgoing: [] } } = useQuery({
+    queryKey: ["dm-requests"],
+    queryFn: () =>
+      api.get<{ incoming: { id: string }[]; outgoing: { id: string }[] }>("/dm/requests"),
+    enabled: Boolean(user),
+  });
+  const pendingDmCount = dmRequests.incoming.length;
+  const dmUnreadTotal = dmThreads.reduce((sum, t) => sum + (t.unreadCount || 0), 0);
+
   const { data: members = [] } = useQuery({
     queryKey: ["members", wid],
     queryFn: () => api.get<WorkspaceMemberDTO[]>(`/workspaces/${wid}/members`),
@@ -383,6 +442,14 @@ export function AppShell() {
     const onChatActivity = () => {
       qc.invalidateQueries({ queryKey: ["channels", wid] });
     };
+    const onDmUpdate = () => {
+      qc.invalidateQueries({ queryKey: ["dm-threads"] });
+      qc.invalidateQueries({ queryKey: ["dm-requests"] });
+    };
+    const onDmRequest = (payload: { senderName?: string }) => {
+      toast.info(`${payload?.senderName || "Someone"} sent you a DM request`);
+      qc.invalidateQueries({ queryKey: ["dm-requests"] });
+    };
 
     sock.on("inbox:new", onInbox);
     sock.on("task:created", onTaskChange);
@@ -390,6 +457,9 @@ export function AppShell() {
     sock.on("task:deleted", onTaskChange);
     sock.on("update:created", onUpdate);
     sock.on("chat:activity", onChatActivity);
+    sock.on("dm:updated", onDmUpdate);
+    sock.on("dm:message", onDmUpdate);
+    sock.on("dm:request", onDmRequest);
 
     return () => {
       sock.off("inbox:new", onInbox);
@@ -398,6 +468,9 @@ export function AppShell() {
       sock.off("task:deleted", onTaskChange);
       sock.off("update:created", onUpdate);
       sock.off("chat:activity", onChatActivity);
+      sock.off("dm:updated", onDmUpdate);
+      sock.off("dm:message", onDmUpdate);
+      sock.off("dm:request", onDmRequest);
     };
   }, [wid, qc]);
 
@@ -494,12 +567,86 @@ export function AppShell() {
     toast.success("Project link copied");
   }
 
+  const toggleCategoryCollapse = (catId: string) => {
+    setCollapsedCatIds((prev) => {
+      const next = prev.includes(catId)
+        ? prev.filter((id) => id !== catId)
+        : [...prev, catId];
+      try {
+        localStorage.setItem("taskly_collapsed_cats", JSON.stringify(next));
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+  };
+
+  const createCategoryMutation = useMutation({
+    mutationFn: () =>
+      api.post<ChannelCategoryDTO>(`/workspaces/${wid}/channel-categories`, {
+        name: catName.trim(),
+      }),
+    onSuccess: (created) => {
+      toast.success(`Category "${created.name}" created`);
+      setCatName("");
+      setCatOpen(false);
+      qc.invalidateQueries({ queryKey: ["channel-categories", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const deleteCategoryMutation = useMutation({
+    mutationFn: (catId: string) =>
+      api.delete(`/workspaces/${wid}/channel-categories/${catId}`),
+    onSuccess: () => {
+      toast.success("Category removed");
+      qc.invalidateQueries({ queryKey: ["channel-categories", wid] });
+      qc.invalidateQueries({ queryKey: ["channels", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const renameCategoryMutation = useMutation({
+    mutationFn: ({ catId, name }: { catId: string; name: string }) =>
+      api.patch(`/workspaces/${wid}/channel-categories/${catId}`, { name }),
+    onSuccess: () => {
+      toast.success("Category renamed");
+      qc.invalidateQueries({ queryKey: ["channel-categories", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const toggleChannelMuteMutation = useMutation({
+    mutationFn: (ch: ChannelDTO) =>
+      api.patch(`/workspaces/${wid}/channels/${ch.id}/preferences`, {
+        notifyLevel: ch.notifyLevel === "MUTED" ? "ALL" : "MUTED",
+      }),
+    onSuccess: (_res, ch) => {
+      toast.success(ch.notifyLevel === "MUTED" ? `#${ch.name} unmuted` : `#${ch.name} muted`);
+      qc.invalidateQueries({ queryKey: ["channels", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const deleteChannelSidebarMutation = useMutation({
+    mutationFn: (ch: ChannelDTO) =>
+      api.delete(`/workspaces/${wid}/channels/${ch.id}`),
+    onSuccess: (_res, ch) => {
+      toast.success(`Deleted #${ch.name}`);
+      qc.invalidateQueries({ queryKey: ["channels", wid] });
+      if (searchParams.get("channel") === ch.id) navigate("/app/chat");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
   const createChannelMutation = useMutation({
     mutationFn: () =>
       api.post<ChannelDTO>(`/workspaces/${wid}/channels`, {
         name: chName.trim(),
         description: chDesc.trim() || undefined,
         type: "PUBLIC",
+        kind: isPersonal ? "TEXT" : chKind,
+        categoryId: chCategoryId && chCategoryId !== "none" ? chCategoryId : null,
         isPrivate: isPersonal ? false : chIsPrivate,
         memberIds: !isPersonal && chIsPrivate ? chMemberIds : undefined,
       }),
@@ -507,6 +654,8 @@ export function AppShell() {
       toast.success(`#${created.name} created`);
       setChName("");
       setChDesc("");
+      setChKind("TEXT");
+      setChCategoryId("");
       setChIsPrivate(false);
       setChMemberIds([]);
       setChOpen(false);
@@ -660,13 +809,16 @@ export function AppShell() {
               }}
               title={c.label}
               className={cn(
-                "flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors",
+                "relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors",
                 active
                   ? "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]"
                   : "text-[#6b7280] hover:bg-[#efeeec] hover:text-[#111827] dark:text-[#7a7a82] dark:hover:bg-[#1b1b20] dark:hover:text-white"
               )}
             >
               <HIcon icon={c.icon} size={16} />
+              {c.id === "chat" && (pendingDmCount > 0 || dmUnreadTotal > 0) && (
+                <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[#0b6ef6]" />
+              )}
             </button>
           );
         })}
@@ -917,6 +1069,11 @@ export function AppShell() {
                   );
                 };
 
+                const ownedTeamCount = workspaces.filter(
+                  (w) => w.type === "TEAM" && w.role === "OWNER"
+                ).length;
+                const canCreateTeam = ownedTeamCount < 2;
+
                 return (
                   <>
                     {personalList.length > 0 && (
@@ -940,16 +1097,23 @@ export function AppShell() {
 
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
+                      disabled={!canCreateTeam}
                       onClick={() => {
+                        if (!canCreateTeam) return;
                         setWsSwitcherOpen(false);
                         setWsType("TEAM");
                         setWsDialogOpen(true);
                         onNavigate?.();
                       }}
-                      className="rounded-[8px] px-2 py-1.5 text-[12px]"
+                      className="flex items-center justify-between rounded-[8px] px-2 py-1.5 text-[12px]"
                     >
-                      <HIcon icon={PlusSignIcon} size={13} className="text-[#71717a]" />
-                      Create team workspace
+                      <span className="flex items-center gap-2">
+                        <HIcon icon={PlusSignIcon} size={13} className="text-[#71717a]" />
+                        Team Plan
+                      </span>
+                      <span className="text-[10.5px] tabular-nums text-[#8b8f98]">
+                        {ownedTeamCount}/2
+                      </span>
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={() => {
@@ -1010,19 +1174,20 @@ export function AppShell() {
         </div>
       </div>
 
-      {/* Scrollable Context-Aware Panel Sections */}
-      <div className="flex-1 overflow-y-auto px-2.5 pt-2 pb-4 space-y-5">
+      {/* Context-Aware Panel Sections (compact, scrollbar hidden) */}
+      <div className="flex-1 overflow-y-auto px-2.5 pt-1.5 pb-2 space-y-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {activeSection === "home" && (
           <>
-            <div className="space-y-0.5 pt-1">
-              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Main Menu</p>
+            <div className="space-y-0.5">
+              <p className="px-2 pb-0.5 text-[10.5px] font-medium text-[#8b8f98]">Main Menu</p>
               <NavLink
                 to="/app/inbox"
                 onClick={onNavigate}
                 className={() =>
                   cn(
-                    "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
-                    location.pathname === "/app/inbox"
+                    "flex h-[28px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    location.pathname === "/app/inbox" &&
+                      searchParams.get("filter") !== "assigned_mentions"
                       ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
                       : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
                   )
@@ -1045,7 +1210,7 @@ export function AppShell() {
                   onClick={onNavigate}
                   className={() =>
                     cn(
-                      "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
+                      "flex h-[28px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
                       location.pathname === "/app/tasks" && taskScopeParam === "today"
                         ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
                         : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
@@ -1068,7 +1233,7 @@ export function AppShell() {
                   onClick={onNavigate}
                   className={() =>
                     cn(
-                      "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
+                      "flex h-[28px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
                       location.pathname === "/app/inbox" &&
                         searchParams.get("filter") === "assigned_mentions"
                         ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
@@ -1093,7 +1258,7 @@ export function AppShell() {
                 onClick={onNavigate}
                 className={() =>
                   cn(
-                    "flex h-[32px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    "flex h-[28px] items-center gap-2.5 rounded-[8px] px-2 text-[12.5px] transition-colors",
                     (location.pathname === "/app" || location.pathname === "/app/tasks") &&
                       !activeProjectParam &&
                       taskScopeParam !== "today"
@@ -1109,7 +1274,7 @@ export function AppShell() {
 
             {/* Work Spaces quick-jump list (matching design) */}
             <div className="space-y-0.5">
-          <div className="flex items-center justify-between px-2 pb-1">
+          <div className="flex items-center justify-between px-2 pb-0.5">
             <span className="text-[10.5px] font-medium text-[#8b8f98]">Work Spaces</span>
             {can("projects:manage") && (
               <button
@@ -1128,7 +1293,7 @@ export function AppShell() {
               <div
                 key={p.id}
                 className={cn(
-                  "group flex h-[32px] w-full items-center gap-1 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                  "group flex h-[28px] w-full items-center gap-1 rounded-[8px] px-2 text-[12.5px] transition-colors",
                   active
                     ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
                     : "text-[#374151] hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
@@ -1340,65 +1505,211 @@ export function AppShell() {
           )}
         </div>
 
-            {/* Channels (always visible — Personal & Team modes) */}
-            <div className="space-y-0.5">
-              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
-              {publicChannels.map((ch) => (
-                <button
+            {/* Channels (Discord-style categories, no "Public" label) */}
+            {(() => {
+              const channelIcon = (ch: ChannelDTO) => {
+                if (ch.isPrivate) return LockIcon;
+                if (ch.kind === "ANNOUNCEMENT") return Megaphone01Icon;
+                if (ch.kind === "FORUM") return MessageMultiple01Icon;
+                if (ch.kind === "VOICE") return VolumeHighIcon;
+                return HashtagIcon;
+              };
+              const renderChRow = (ch: ChannelDTO) => (
+                <div
                   key={ch.id}
-                  type="button"
-                  onClick={() => {
-                    navigate(`/app/chat?channel=${ch.id}`, {
-                      state: { keepRail: "home" },
-                    });
-                    onNavigate?.();
-                  }}
                   className={cn(
-                    "flex h-[30px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
+                    "group flex h-[28px] w-full items-center gap-1 rounded-[8px] px-2 text-[12.5px] transition",
                     location.pathname === "/app/chat" && searchParams.get("channel") === ch.id
                       ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : ch.notifyLevel === "MUTED"
+                      ? "text-[#9ca3af] hover:bg-[#efeeec] hover:text-[#52525b] dark:hover:bg-[#17171a]"
                       : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
                   )}
                 >
-                  <span className="flex min-w-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigate(`/app/chat?channel=${ch.id}`, {
+                        state: { keepRail: "home" },
+                      });
+                      onNavigate?.();
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
                     <HIcon
-                      icon={ch.isPrivate ? LockIcon : HashtagIcon}
+                      icon={channelIcon(ch)}
                       size={13}
                       className="shrink-0 text-[#9ca3af]"
                     />
                     <span className="truncate">{ch.name}</span>
-                  </span>
-                  {Boolean(ch.unreadCount && ch.unreadCount > 0) && (
-                    <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
-                      {ch.unreadCount}
+                  </button>
+                  <div className="relative flex shrink-0 items-center">
+                    {ch.notifyLevel === "MUTED" ? (
+                      <HIcon icon={NotificationOff01Icon} size={11} className="text-[#a1a1aa] group-hover:opacity-0" />
+                    ) : Boolean(ch.unreadCount && ch.unreadCount > 0) ? (
+                      <span className="rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white transition-opacity group-hover:opacity-0 dark:bg-white dark:text-[#0a0a0a]">
+                        {ch.unreadCount}
+                      </span>
+                    ) : null}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label={`${ch.name} options`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute right-0 flex h-5 w-5 items-center justify-center rounded-md text-[#71717a] opacity-0 transition hover:bg-[#e2e1df] hover:text-[#0f172a] focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 dark:hover:bg-[#27272c] dark:hover:text-white"
+                        >
+                          <HIcon icon={MoreHorizontalCircle01Icon} size={13} />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-40 border-[#e5e7eb] shadow-none">
+                        <DropdownMenuItem onClick={() => toggleChannelMuteMutation.mutate(ch)}>
+                          <HIcon icon={NotificationOff01Icon} size={13} />
+                          {ch.notifyLevel === "MUTED" ? "Unmute" : "Mute channel"}
+                        </DropdownMenuItem>
+                        {can("projects:manage") && (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              if (confirm(`Delete #${ch.name} and all messages?`)) {
+                                deleteChannelSidebarMutation.mutate(ch);
+                              }
+                            }}
+                            className="text-rose-600 focus:text-rose-600"
+                          >
+                            <HIcon icon={Delete01Icon} size={13} /> Delete
+                          </DropdownMenuItem>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                </div>
+              );
+              const uncategorized = publicChannels.filter(
+                (ch) => !ch.categoryId || !channelCategories.some((c) => c.id === ch.categoryId)
+              );
+              return (
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between px-2 pb-0.5">
+                    <p className="text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
+                    <div className="flex items-center gap-0.5">
+                      {!isPersonal && can("projects:manage") && (
+                        <button
+                          type="button"
+                          onClick={() => setCatOpen(true)}
+                          title="New category"
+                          className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                        >
+                          <HIcon icon={FolderAddIcon} size={12} />
+                        </button>
+                      )}
+                      {can("chat:send") && (
+                        <button
+                          type="button"
+                          onClick={() => setChOpen(true)}
+                          title="Add channel"
+                          className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                        >
+                          <HIcon icon={PlusSignIcon} size={12} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {uncategorized.map(renderChRow)}
+                  {channelCategories.map((cat) => {
+                    const catChannels = publicChannels.filter((c) => c.categoryId === cat.id);
+                    const collapsed = collapsedCatIds.includes(cat.id);
+                    return (
+                      <div key={cat.id} className="pt-1 space-y-0.5">
+                        <div className="group flex items-center justify-between px-1.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleCategoryCollapse(cat.id)}
+                            className="flex min-w-0 flex-1 items-center gap-1 text-[10.5px] font-medium text-[#8b8f98] hover:text-[#374151] dark:hover:text-[#e4e4e7]"
+                          >
+                            <HIcon
+                              icon={collapsed ? ArrowRight01Icon : ArrowDown01Icon}
+                              size={11}
+                              className="shrink-0"
+                            />
+                            <span className="truncate">{cat.name}</span>
+                          </button>
+                          {can("projects:manage") && (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button
+                                  type="button"
+                                  aria-label={`${cat.name} options`}
+                                  className="flex h-4 w-4 items-center justify-center rounded text-[#a1a1aa] opacity-0 transition hover:bg-[#e7e6e4] hover:text-[#0f172a] focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+                                >
+                                  <HIcon icon={MoreHorizontalCircle01Icon} size={11} />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end" className="w-36 border-[#e5e7eb] shadow-none">
+                                <DropdownMenuItem
+                                  onClick={() => {
+                                    const nextName = window.prompt("Rename category", cat.name);
+                                    if (nextName && nextName.trim() && nextName.trim() !== cat.name) {
+                                      renameCategoryMutation.mutate({
+                                        catId: cat.id,
+                                        name: nextName.trim(),
+                                      });
+                                    }
+                                  }}
+                                >
+                                  <HIcon icon={PencilEdit01Icon} size={12} /> Rename
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() => {
+                                    if (confirm(`Remove category "${cat.name}"? Channels stay intact.`)) {
+                                      deleteCategoryMutation.mutate(cat.id);
+                                    }
+                                  }}
+                                  className="text-rose-600 focus:text-rose-600"
+                                >
+                                  <HIcon icon={Delete01Icon} size={12} /> Remove
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          )}
+                        </div>
+                        {!collapsed && catChannels.map(renderChRow)}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+
+            {/* Direct Messages (unified: team members by email directly + external accepted DMs) */}
+            <div className="space-y-0.5">
+              <div className="flex items-center justify-between px-2 pb-0.5">
+                <p className="text-[10.5px] font-medium text-[#8b8f98]">Direct Messages</p>
+                <div className="flex items-center gap-1">
+                  {pendingDmCount > 0 && (
+                    <span className="rounded-full bg-[#0b6ef6] px-1.5 py-0.5 text-[9px] font-semibold leading-none tabular-nums text-white">
+                      {pendingDmCount}
                     </span>
                   )}
-                </button>
-              ))}
-              {can("chat:send") && (
-                <button
-                  type="button"
-                  onClick={() => setChOpen(true)}
-                  className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
-                >
-                  <HIcon icon={PlusSignIcon} size={13} />
-                  Add Channel
-                </button>
-              )}
-            </div>
-
-            {/* Direct Messages (shown whenever teammates exist) */}
-            {!isPersonal && dmMembers.length > 0 && (
-              <div className="space-y-0.5">
-                <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
-                  Direct Messages
-                </p>
-                {dmMembers.slice(0, 5).map((m) => (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigate("/app/chat?tab=requests", { state: { keepRail: "home" } });
+                      onNavigate?.();
+                    }}
+                    title="Find people or requests"
+                    className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                  >
+                    <HIcon icon={PlusSignIcon} size={12} />
+                  </button>
+                </div>
+              </div>
+              {!isPersonal &&
+                dmMembers.slice(0, 6).map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => openDirectMessage(m, true)}
-                    className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                    className="flex h-[28px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
                   >
                     <UserAvatar
                       user={m.user}
@@ -1408,18 +1719,52 @@ export function AppShell() {
                     <span className="truncate">{m.user.email}</span>
                   </button>
                 ))}
-                {can("chat:send") && (
+              {dmThreads
+                .filter((th) => isPersonal || !dmMembers.some((m) => m.userId === th.peer.id))
+                .map((th) => (
                   <button
+                    key={th.pairKey}
                     type="button"
-                    onClick={() => setDmOpen(true)}
-                    className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                    onClick={() => {
+                      navigate(`/app/chat?dm=${th.peer.id}`, { state: { keepRail: "home" } });
+                      onNavigate?.();
+                    }}
+                    className={cn(
+                      "flex h-[28px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12px] transition",
+                      location.pathname === "/app/chat" && searchParams.get("dm") === th.peer.id
+                        ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                        : "text-[#374151] hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                    )}
                   >
-                    <HIcon icon={PlusSignIcon} size={13} />
-                    New Message
+                    <span className="flex min-w-0 items-center gap-2">
+                      <UserAvatar
+                        user={th.peer}
+                        size="xs"
+                        online={onlineUserIds.includes(th.peer.id)}
+                      />
+                      <span className="truncate">{th.peer.email}</span>
+                    </span>
+                    {th.unreadCount > 0 && (
+                      <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
+                        {th.unreadCount}
+                      </span>
+                    )}
                   </button>
-                )}
-              </div>
-            )}
+                ))}
+              {(isPersonal || dmMembers.length === 0) && dmThreads.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigate("/app/chat?tab=requests", { state: { keepRail: "home" } });
+                    onNavigate?.();
+                  }}
+                  className="flex h-[28px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                >
+                  <HIcon icon={UserAdd01Icon} size={13} />
+                  Find by @username
+                </button>
+              )}
+            </div>
           </>
         )}
 
@@ -1500,64 +1845,211 @@ export function AppShell() {
           </div>
         )}
 
-        {/* CHANNELS rail section (Personal & Team modes) */}
+        {/* CHANNELS rail section (Discord-style categories, no "Public" label) */}
         {activeSection === "chat" && (
-          <div className="space-y-5 pt-1">
-            <div className="space-y-0.5">
-              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
-              {publicChannels.map((ch) => (
-                <button
+          <div className="space-y-3">
+            {(() => {
+              const channelIcon = (ch: ChannelDTO) => {
+                if (ch.isPrivate) return LockIcon;
+                if (ch.kind === "ANNOUNCEMENT") return Megaphone01Icon;
+                if (ch.kind === "FORUM") return MessageMultiple01Icon;
+                if (ch.kind === "VOICE") return VolumeHighIcon;
+                return HashtagIcon;
+              };
+              const renderChRow = (ch: ChannelDTO) => (
+                <div
                   key={ch.id}
-                  type="button"
-                  onClick={() => {
-                    navigate(`/app/chat?channel=${ch.id}`);
-                    onNavigate?.();
-                  }}
                   className={cn(
-                    "flex h-[30px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] transition",
+                    "group flex h-[28px] w-full items-center gap-1 rounded-[8px] px-2 text-[12.5px] transition",
                     searchParams.get("channel") === ch.id
                       ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : ch.notifyLevel === "MUTED"
+                      ? "text-[#9ca3af] hover:bg-[#efeeec] hover:text-[#52525b] dark:hover:bg-[#17171a]"
                       : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
                   )}
                 >
-                  <span className="flex min-w-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigate(`/app/chat?channel=${ch.id}`);
+                      onNavigate?.();
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
                     <HIcon
-                      icon={ch.isPrivate ? LockIcon : HashtagIcon}
+                      icon={channelIcon(ch)}
                       size={13}
                       className="shrink-0 text-[#9ca3af]"
                     />
                     <span className="truncate">{ch.name}</span>
-                  </span>
-                  {Boolean(ch.unreadCount && ch.unreadCount > 0) && (
-                    <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
-                      {ch.unreadCount}
+                  </button>
+                  <div className="relative flex shrink-0 items-center">
+                    {ch.notifyLevel === "MUTED" ? (
+                      <HIcon icon={NotificationOff01Icon} size={11} className="text-[#a1a1aa] group-hover:opacity-0" />
+                    ) : Boolean(ch.unreadCount && ch.unreadCount > 0) ? (
+                      <span className="rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white transition-opacity group-hover:opacity-0 dark:bg-white dark:text-[#0a0a0a]">
+                        {ch.unreadCount}
+                      </span>
+                    ) : null}
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label={`${ch.name} options`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute right-0 flex h-5 w-5 items-center justify-center rounded-md text-[#71717a] opacity-0 transition hover:bg-[#e2e1df] hover:text-[#0f172a] focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 dark:hover:bg-[#27272c] dark:hover:text-white"
+                        >
+                          <HIcon icon={MoreHorizontalCircle01Icon} size={13} />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-40 border-[#e5e7eb] shadow-none">
+                        <DropdownMenuItem onClick={() => toggleChannelMuteMutation.mutate(ch)}>
+                          <HIcon icon={NotificationOff01Icon} size={13} />
+                          {ch.notifyLevel === "MUTED" ? "Unmute" : "Mute channel"}
+                        </DropdownMenuItem>
+                        {can("projects:manage") && (
+                          <DropdownMenuItem
+                            onClick={() => {
+                              if (confirm(`Delete #${ch.name} and all messages?`)) {
+                                deleteChannelSidebarMutation.mutate(ch);
+                              }
+                            }}
+                            className="text-rose-600 focus:text-rose-600"
+                          >
+                            <HIcon icon={Delete01Icon} size={13} /> Delete
+                          </DropdownMenuItem>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                </div>
+              );
+              const uncategorized = publicChannels.filter(
+                (ch) => !ch.categoryId || !channelCategories.some((c) => c.id === ch.categoryId)
+              );
+              return (
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between px-2 pb-0.5">
+                    <p className="text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
+                    <div className="flex items-center gap-0.5">
+                      {!isPersonal && can("projects:manage") && (
+                        <button
+                          type="button"
+                          onClick={() => setCatOpen(true)}
+                          title="New category"
+                          className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                        >
+                          <HIcon icon={FolderAddIcon} size={12} />
+                        </button>
+                      )}
+                      {can("chat:send") && (
+                        <button
+                          type="button"
+                          onClick={() => setChOpen(true)}
+                          title="Add channel"
+                          className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                        >
+                          <HIcon icon={PlusSignIcon} size={12} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {uncategorized.map(renderChRow)}
+                  {channelCategories.map((cat) => {
+                    const catChannels = publicChannels.filter((c) => c.categoryId === cat.id);
+                    const collapsed = collapsedCatIds.includes(cat.id);
+                    return (
+                      <div key={cat.id} className="pt-1 space-y-0.5">
+                        <div className="group flex items-center justify-between px-1.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleCategoryCollapse(cat.id)}
+                            className="flex min-w-0 flex-1 items-center gap-1 text-[10.5px] font-medium text-[#8b8f98] hover:text-[#374151] dark:hover:text-[#e4e4e7]"
+                          >
+                            <HIcon
+                              icon={collapsed ? ArrowRight01Icon : ArrowDown01Icon}
+                              size={11}
+                              className="shrink-0"
+                            />
+                            <span className="truncate">{cat.name}</span>
+                          </button>
+                          {can("projects:manage") && (
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button
+                                  type="button"
+                                  aria-label={`${cat.name} options`}
+                                  className="flex h-4 w-4 items-center justify-center rounded text-[#a1a1aa] opacity-0 transition hover:bg-[#e7e6e4] hover:text-[#0f172a] focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
+                                >
+                                  <HIcon icon={MoreHorizontalCircle01Icon} size={11} />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end" className="w-36 border-[#e5e7eb] shadow-none">
+                                <DropdownMenuItem
+                                  onClick={() => {
+                                    const nextName = window.prompt("Rename category", cat.name);
+                                    if (nextName && nextName.trim() && nextName.trim() !== cat.name) {
+                                      renameCategoryMutation.mutate({
+                                        catId: cat.id,
+                                        name: nextName.trim(),
+                                      });
+                                    }
+                                  }}
+                                >
+                                  <HIcon icon={PencilEdit01Icon} size={12} /> Rename
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() => {
+                                    if (confirm(`Remove category "${cat.name}"? Channels stay intact.`)) {
+                                      deleteCategoryMutation.mutate(cat.id);
+                                    }
+                                  }}
+                                  className="text-rose-600 focus:text-rose-600"
+                                >
+                                  <HIcon icon={Delete01Icon} size={12} /> Remove
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          )}
+                        </div>
+                        {!collapsed && catChannels.map(renderChRow)}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+
+            {/* Direct Messages (unified: team members by email directly + external accepted DMs) */}
+            <div className="space-y-0.5">
+              <div className="flex items-center justify-between px-2 pb-0.5">
+                <p className="text-[10.5px] font-medium text-[#8b8f98]">Direct Messages</p>
+                <div className="flex items-center gap-1">
+                  {pendingDmCount > 0 && (
+                    <span className="rounded-full bg-[#0b6ef6] px-1.5 py-0.5 text-[9px] font-semibold leading-none tabular-nums text-white">
+                      {pendingDmCount}
                     </span>
                   )}
-                </button>
-              ))}
-              {can("chat:send") && (
-                <button
-                  type="button"
-                  onClick={() => setChOpen(true)}
-                  className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
-                >
-                  <HIcon icon={PlusSignIcon} size={13} />
-                  Add Channel
-                </button>
-              )}
-            </div>
-
-            {!isPersonal && dmMembers.length > 0 && (
-              <div className="space-y-0.5">
-                <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
-                  Direct Messages
-                </p>
-                {dmMembers.slice(0, 8).map((m) => (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigate("/app/chat?tab=requests");
+                      onNavigate?.();
+                    }}
+                    title="Find people or requests"
+                    className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                  >
+                    <HIcon icon={PlusSignIcon} size={12} />
+                  </button>
+                </div>
+              </div>
+              {!isPersonal &&
+                dmMembers.slice(0, 8).map((m) => (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => openDirectMessage(m)}
-                    className="flex h-[32px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                    className="flex h-[28px] w-full items-center gap-2 rounded-[8px] px-2 text-left text-[12px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
                   >
                     <UserAvatar
                       user={m.user}
@@ -1567,18 +2059,52 @@ export function AppShell() {
                     <span className="truncate">{m.user.email}</span>
                   </button>
                 ))}
-                {can("chat:send") && (
+              {dmThreads
+                .filter((th) => isPersonal || !dmMembers.some((m) => m.userId === th.peer.id))
+                .map((th) => (
                   <button
+                    key={th.pairKey}
                     type="button"
-                    onClick={() => setDmOpen(true)}
-                    className="flex h-[30px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                    onClick={() => {
+                      navigate(`/app/chat?dm=${th.peer.id}`);
+                      onNavigate?.();
+                    }}
+                    className={cn(
+                      "flex h-[28px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12px] transition",
+                      location.pathname === "/app/chat" && searchParams.get("dm") === th.peer.id
+                        ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                        : "text-[#374151] hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                    )}
                   >
-                    <HIcon icon={PlusSignIcon} size={13} />
-                    New Message
+                    <span className="flex min-w-0 items-center gap-2">
+                      <UserAvatar
+                        user={th.peer}
+                        size="xs"
+                        online={onlineUserIds.includes(th.peer.id)}
+                      />
+                      <span className="truncate">{th.peer.email}</span>
+                    </span>
+                    {th.unreadCount > 0 && (
+                      <span className="shrink-0 rounded-full bg-[#111113] px-1.5 py-0.5 text-[9.5px] font-semibold leading-none tabular-nums text-white dark:bg-white dark:text-[#0a0a0a]">
+                        {th.unreadCount}
+                      </span>
+                    )}
                   </button>
-                )}
-              </div>
-            )}
+                ))}
+              {(isPersonal || dmMembers.length === 0) && dmThreads.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigate("/app/chat?tab=requests");
+                    onNavigate?.();
+                  }}
+                  className="flex h-[28px] w-full items-center gap-2 rounded-[8px] px-2 text-[12px] text-[#8b8f98] transition hover:bg-[#efeeec] hover:text-[#111827] dark:hover:bg-[#17171a]"
+                >
+                  <HIcon icon={UserAdd01Icon} size={13} />
+                  Find by @username
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -1903,7 +2429,7 @@ export function AppShell() {
 
             <button
               type="button"
-              onClick={() => navigate("/app/inbox")}
+              onClick={() => setNotificationsOpen(true)}
               title="Notifications"
               className="relative flex h-8 w-8 items-center justify-center rounded-full text-[#52525b] transition hover:bg-[#f2f3f5] dark:text-[#a1a1aa] dark:hover:bg-[#1c1c20]"
             >
@@ -1953,7 +2479,14 @@ export function AppShell() {
           </div>
         </header>
 
-          <main className="flex-1 overflow-y-auto px-5 py-5 lg:px-6">
+          <main
+            className={cn(
+              "flex-1",
+              location.pathname === "/app/chat"
+                ? "overflow-hidden"
+                : "overflow-y-auto px-5 py-5 lg:px-6"
+            )}
+          >
             <Outlet
               context={
                 {
@@ -2366,6 +2899,42 @@ export function AppShell() {
               />
             </div>
             {!isPersonal && (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <Label>Channel type</Label>
+                  <Select value={chKind} onValueChange={(v) => setChKind(v as ChannelKind)}>
+                    <SelectTrigger className="mt-1.5 h-9 text-[12.5px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="TEXT">Text</SelectItem>
+                      {can("projects:manage") && (
+                        <SelectItem value="ANNOUNCEMENT">Announcements</SelectItem>
+                      )}
+                      <SelectItem value="FORUM">Forum topics</SelectItem>
+                      <SelectItem value="VOICE">Voice room</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div>
+                  <Label>Category</Label>
+                  <Select value={chCategoryId || "none"} onValueChange={setChCategoryId}>
+                    <SelectTrigger className="mt-1.5 h-9 text-[12.5px]">
+                      <SelectValue placeholder="None" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">None</SelectItem>
+                      {channelCategories.map((cat) => (
+                        <SelectItem key={cat.id} value={cat.id}>
+                          {cat.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            )}
+            {!isPersonal && (
               <>
                 <div className="flex items-center justify-between rounded-[10px] border border-[#eceef1] bg-[#f9f9f8] px-3 py-2 dark:border-[#232327] dark:bg-[#16161b]">
                   <div className="flex items-center gap-2">
@@ -2423,6 +2992,42 @@ export function AppShell() {
         </DialogContent>
       </Dialog>
 
+      {/* Create Channel Category Modal */}
+      <Dialog open={catOpen} onOpenChange={setCatOpen}>
+        <DialogContent className="max-w-sm border-[#e5e7eb] shadow-none">
+          <DialogHeader>
+            <DialogTitle>New Category</DialogTitle>
+            <DialogDescription>
+              Group channels into collapsible sections in the sidebar.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (catName.trim()) createCategoryMutation.mutate();
+            }}
+            className="space-y-3"
+          >
+            <div>
+              <Label>Category name</Label>
+              <Input
+                value={catName}
+                onChange={(e) => setCatName(e.target.value)}
+                placeholder="Engineering, General, Voice..."
+                className="mt-1.5"
+                required
+                maxLength={40}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="submit" disabled={createCategoryMutation.isPending}>
+                Create Category
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       {/* Start DM Modal */}
       <Dialog open={dmOpen} onOpenChange={setDmOpen}>
         <DialogContent className="max-w-sm border-[#e5e7eb] shadow-none">
@@ -2449,49 +3054,72 @@ export function AppShell() {
         </DialogContent>
       </Dialog>
 
-      {/* Create / Join Workspace Modal */}
+      {/* Create / Join Workspace Modal (1 Personal + max 2 Team Plans) */}
       <Dialog open={wsDialogOpen} onOpenChange={setWsDialogOpen}>
         <DialogContent className="border-[#e5e7eb] shadow-none">
-          <DialogHeader>
-            <DialogTitle>Create or Join Workspace</DialogTitle>
-            <DialogDescription>
-              Run a private personal space or collaborate with a full team.
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleCreateWorkspace} className="space-y-3">
-            <div>
-              <Label>Workspace name</Label>
-              <Input
-                value={wsName}
-                onChange={(e) => setWsName(e.target.value)}
-                placeholder="Workspace name"
-                className="mt-1.5"
-              />
-            </div>
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant={wsType === "TEAM" ? "default" : "outline"}
-                onClick={() => setWsType("TEAM")}
-              >
-                Team Workspace
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={wsType === "PERSONAL" ? "default" : "outline"}
-                onClick={() => setWsType("PERSONAL")}
-              >
-                Personal Space
-              </Button>
-            </div>
-            <DialogFooter>
-              <Button type="submit" disabled={!wsName.trim()}>
-                Create Workspace
-              </Button>
-            </DialogFooter>
-          </form>
+          {(() => {
+            const ownedPersonal = workspaces.filter(
+              (w) => w.type === "PERSONAL" && w.role === "OWNER"
+            ).length;
+            const ownedTeam = workspaces.filter(
+              (w) => w.type === "TEAM" && w.role === "OWNER"
+            ).length;
+            const atTeamLimit = ownedTeam >= 2;
+            const canCreatePersonal = ownedPersonal < 1;
+            const effectiveType = !canCreatePersonal ? "TEAM" : wsType;
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle>Team Plan</DialogTitle>
+                  <DialogDescription>
+                    Personal Plan: {ownedPersonal}/1 · Team Plan: {ownedTeam}/2 owned workspaces.
+                  </DialogDescription>
+                </DialogHeader>
+                {atTeamLimit && !canCreatePersonal ? (
+                  <p className="rounded-[10px] border border-[#e5e7eb] bg-[#f9f9f8] px-3 py-2.5 text-[12.5px] text-[#52525b] dark:border-[#27272c] dark:bg-[#17171b] dark:text-[#a1a1aa]">
+                    You&apos;ve reached the limit of 2 Team Plan workspaces. You can still join another team with an invite code below.
+                  </p>
+                ) : (
+                  <form onSubmit={handleCreateWorkspace} className="space-y-3">
+                    <div>
+                      <Label>Team workspace name</Label>
+                      <Input
+                        value={wsName}
+                        onChange={(e) => setWsName(e.target.value)}
+                        placeholder="e.g. Design Team"
+                        className="mt-1.5"
+                      />
+                    </div>
+                    {canCreatePersonal && (
+                      <div className="flex gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={effectiveType === "TEAM" ? "default" : "outline"}
+                          onClick={() => setWsType("TEAM")}
+                        >
+                          Team Plan ({ownedTeam}/2)
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={effectiveType === "PERSONAL" ? "default" : "outline"}
+                          onClick={() => setWsType("PERSONAL")}
+                        >
+                          Personal Plan ({ownedPersonal}/1)
+                        </Button>
+                      </div>
+                    )}
+                    <DialogFooter>
+                      <Button type="submit" disabled={!wsName.trim()}>
+                        Create Team Plan
+                      </Button>
+                    </DialogFooter>
+                  </form>
+                )}
+              </>
+            );
+          })()}
           <div className="border-t pt-4">
             <form onSubmit={handleJoinInvite} className="space-y-2">
               <Label>Join with invite code</Label>
@@ -2640,6 +3268,11 @@ export function AppShell() {
         defaultDueDate={quickTaskDefaults.dueDate}
       />
       <TaskDetailDrawer taskId={selectedTaskId} onClose={() => setSelectedTaskId(null)} />
+      <NotificationsDrawer
+        open={notificationsOpen}
+        onClose={() => setNotificationsOpen(false)}
+        onOpenTask={(taskId) => setSelectedTaskId(taskId)}
+      />
     </div>
   );
 }

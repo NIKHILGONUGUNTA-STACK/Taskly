@@ -13,6 +13,8 @@ import { taskRouter } from "./modules/tasks/task.routes.js";
 import { updateRouter } from "./modules/updates/update.routes.js";
 import { inboxRouter } from "./modules/inbox/inbox.routes.js";
 import { chatRouter } from "./modules/chat/chat.routes.js";
+import { dmRouter } from "./modules/dm/dm.routes.js";
+import { e2eeRouter } from "./modules/e2ee/e2ee.routes.js";
 import { meetingRouter } from "./modules/meetings/meeting.routes.js";
 import { calendarRouter } from "./modules/calendar/calendar.routes.js";
 import { analyticsRouter } from "./modules/analytics/analytics.routes.js";
@@ -28,6 +30,7 @@ app.use(
   cors({
     origin: allowedOrigins,
     credentials: true,
+    exposedHeaders: ["X-Has-More", "X-Next-Cursor"],
   })
 );
 app.use(
@@ -69,6 +72,8 @@ app.use("/api/v1/workspaces", taskRouter);
 app.use("/api/v1/workspaces", updateRouter);
 app.use("/api/v1/workspaces", inboxRouter);
 app.use("/api/v1/workspaces", chatRouter);
+app.use("/api/v1/dm", dmRouter);
+app.use("/api/v1/e2ee", e2eeRouter);
 app.use("/api/v1/workspaces", meetingRouter);
 app.use("/api/v1/workspaces", calendarRouter);
 app.use("/api/v1/workspaces", analyticsRouter);

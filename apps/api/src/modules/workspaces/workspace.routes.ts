@@ -22,7 +22,7 @@ import {
   requireWorkspaceMember,
   validateBody,
 } from "../../middleware/index.js";
-import { evictUserFromChannel, evictUserFromWorkspace } from "../../realtime/socket.js";
+import { evictUserFromChannel, evictUserFromWorkspace, emitToUser } from "../../realtime/socket.js";
 
 export const workspaceRouter = Router();
 
@@ -151,6 +151,20 @@ workspaceRouter.post(
   validateBody(createWorkspaceSchema),
   asyncHandler(async (req, res) => {
     const { name, description, type } = req.body;
+    const ownedCount = await prisma.workspaceMember.count({
+      where: {
+        userId: req.user!.id,
+        role: "OWNER",
+        workspace: { type },
+      },
+    });
+    if (type === "PERSONAL" && ownedCount >= 1) {
+      throw AppError.badRequest("Each account can have only 1 Personal Plan workspace");
+    }
+    if (type === "TEAM" && ownedCount >= 2) {
+      throw AppError.badRequest("Each account can own at most 2 Team Plan workspaces");
+    }
+
     const ws = await prisma.workspace.create({
       data: {
         name,
@@ -192,6 +206,65 @@ workspaceRouter.post(
   })
 );
 
+workspaceRouter.get(
+  "/my-invites",
+  asyncHandler(async (req, res) => {
+    const invites = await prisma.invite.findMany({
+      where: {
+        acceptedAt: null,
+        declinedAt: null,
+        expiresAt: { gt: new Date() },
+        OR: [
+          { recipientId: req.user!.id },
+          { email: { equals: req.user!.email, mode: "insensitive" } },
+        ],
+      },
+      include: {
+        workspace: {
+          include: { _count: { select: { members: true } } },
+        },
+        createdBy: { select: { name: true, email: true, username: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json(
+      invites.map((i) => ({
+        id: i.id,
+        code: i.code,
+        workspaceName: i.workspace.name,
+        workspaceType: i.workspace.type,
+        role: i.role,
+        memberCount: i.workspace._count.members,
+        invitedBy: i.createdBy.name,
+        expiresAt: i.expiresAt.toISOString(),
+        createdAt: i.createdAt.toISOString(),
+      }))
+    );
+  })
+);
+
+workspaceRouter.post(
+  "/invites/:code/decline",
+  asyncHandler(async (req, res) => {
+    const normalized = req.params.code.trim().toUpperCase();
+    const invite = await prisma.invite.findUnique({ where: { code: normalized } });
+    if (!invite || invite.acceptedAt || invite.declinedAt) {
+      throw AppError.notFound("Pending invite not found");
+    }
+    const matchesRecipient =
+      (invite.recipientId && invite.recipientId === req.user!.id) ||
+      (invite.email && invite.email.toLowerCase() === req.user!.email.toLowerCase());
+    if (!matchesRecipient) {
+      throw AppError.forbidden("This invite is not addressed to your account");
+    }
+    await prisma.invite.update({
+      where: { id: invite.id },
+      data: { declinedAt: new Date() },
+    });
+    res.json({ ok: true });
+  })
+);
+
 workspaceRouter.post(
   "/invites/:code/accept",
   asyncHandler(async (req, res) => {
@@ -200,8 +273,11 @@ workspaceRouter.post(
       where: { code: normalized },
       include: { workspace: true },
     });
-    if (!invite || invite.expiresAt.getTime() < Date.now() || invite.acceptedAt) {
-      throw AppError.badRequest("Invite code is invalid, expired, or already used");
+    if (!invite || invite.expiresAt.getTime() < Date.now() || invite.acceptedAt || invite.declinedAt) {
+      throw AppError.badRequest("Invite code is invalid, expired, declined, or already used");
+    }
+    if (invite.recipientId && invite.recipientId !== req.user!.id) {
+      throw AppError.forbidden("This invite is addressed to a different user");
     }
     if (invite.email && invite.email.toLowerCase() !== req.user!.email.toLowerCase()) {
       throw AppError.forbidden(
@@ -221,15 +297,27 @@ workspaceRouter.post(
       },
     });
 
-    // Add to #general channel automatically
-    const general = await prisma.channel.findFirst({
-      where: { workspaceId: invite.workspaceId, name: "general" },
+    // Auto-add new member to open non-project channels with NO past history visible by default
+    const openChannels = await prisma.channel.findMany({
+      where: {
+        workspaceId: invite.workspaceId,
+        type: { not: "DM" },
+        isPrivate: false,
+        projectId: null,
+      },
+      select: { id: true },
     });
-    if (general) {
+    const joinNow = new Date();
+    for (const ch of openChannels) {
       await prisma.channelMember.upsert({
-        where: { channelId_userId: { channelId: general.id, userId: req.user!.id } },
+        where: { channelId_userId: { channelId: ch.id, userId: req.user!.id } },
         update: {},
-        create: { channelId: general.id, userId: req.user!.id },
+        create: {
+          channelId: ch.id,
+          userId: req.user!.id,
+          lastReadAt: joinNow,
+          historyVisibleFrom: joinNow,
+        },
       });
     }
 
@@ -422,29 +510,135 @@ workspaceRouter.post(
   requirePermission("members:invite"),
   validateBody(createInviteSchema),
   asyncHandler(async (req, res) => {
-    const { email, role, expiresInDays } = req.body;
+    const { email, recipientUsername, role, expiresInDays } = req.body;
+    const wid = req.workspaceId!;
+
+    // Anti-spam rate limits per workspace
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+    const [pendingCount, recentCount] = await Promise.all([
+      prisma.invite.count({
+        where: {
+          workspaceId: wid,
+          acceptedAt: null,
+          declinedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+      }),
+      prisma.invite.count({
+        where: { workspaceId: wid, createdAt: { gte: oneHourAgo } },
+      }),
+    ]);
+    if (pendingCount >= 15) {
+      throw AppError.badRequest(
+        "Too many pending invites (limit 15). Revoke unused invites first."
+      );
+    }
+    if (recentCount >= 10) {
+      throw AppError.badRequest(
+        "Invite rate limit reached (10/hour). Please try again shortly."
+      );
+    }
+
+    let resolvedEmail: string | null = email ?? null;
+    let recipientUser: {
+      id: string;
+      email: string;
+      name: string;
+      invitePrivacy: string;
+    } | null = null;
+
+    if (recipientUsername) {
+      const target = await prisma.user.findUnique({
+        where: { username: recipientUsername },
+        select: { id: true, email: true, name: true, invitePrivacy: true },
+      });
+      if (!target) {
+        throw AppError.notFound(`No Taskly user found with @${recipientUsername}`);
+      }
+      if (target.invitePrivacy === "PAUSED") {
+        throw AppError.forbidden(`@${recipientUsername} has paused workspace invites`);
+      }
+      if (target.invitePrivacy === "LINK_ONLY") {
+        throw AppError.forbidden(
+          `@${recipientUsername} only accepts shareable invite links`
+        );
+      }
+      recipientUser = target;
+      resolvedEmail = target.email.toLowerCase();
+    } else if (resolvedEmail) {
+      const target = await prisma.user.findUnique({
+        where: { email: resolvedEmail },
+        select: { id: true, email: true, name: true, invitePrivacy: true },
+      });
+      if (target) {
+        if (target.invitePrivacy === "PAUSED") {
+          throw AppError.forbidden("This user has paused workspace invites");
+        }
+        if (target.invitePrivacy === "OPEN") {
+          recipientUser = target;
+        }
+      }
+    }
+
+    // 24-hour anti-spam cooldown if the same user/email recently declined
+    if (resolvedEmail || recipientUser) {
+      if (recipientUser) {
+        const alreadyMember = await prisma.workspaceMember.findUnique({
+          where: { workspaceId_userId: { workspaceId: wid, userId: recipientUser.id } },
+        });
+        if (alreadyMember) {
+          throw AppError.conflict("This user is already a member of this workspace");
+        }
+      }
+      const cooldownSince = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const recentDecline = await prisma.invite.findFirst({
+        where: {
+          workspaceId: wid,
+          declinedAt: { gte: cooldownSince },
+          OR: [
+            ...(recipientUser ? [{ recipientId: recipientUser.id }] : []),
+            ...(resolvedEmail ? [{ email: resolvedEmail }] : []),
+          ],
+        },
+      });
+      if (recentDecline) {
+        throw AppError.badRequest(
+          "This user declined an invite recently. Please wait 24 hours before re-inviting."
+        );
+      }
+    }
+
     const code = crypto.randomBytes(6).toString("hex").toUpperCase();
     const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000);
     const invite = await prisma.invite.create({
       data: {
-        workspaceId: req.workspaceId!,
+        workspaceId: wid,
         code,
-        email: email ?? null,
+        email: resolvedEmail,
+        recipientId: recipientUser?.id ?? null,
         role,
         createdById: req.user!.id,
         expiresAt,
       },
       include: { workspace: { select: { name: true } } },
     });
-    if (email) {
-      const joinUrl = `${CLIENT_BASE}/join/${encodeURIComponent(code)}`;
+
+    const joinUrl = `${CLIENT_BASE}/join/${encodeURIComponent(code)}`;
+    if (resolvedEmail) {
       await sendEmail({
-        to: email,
+        to: resolvedEmail,
         subject: `You're invited to join ${invite.workspace.name} on Taskly`,
         text: `${req.user!.name} invited you to join ${invite.workspace.name} on Taskly as ${role}. Use the link below before it expires.`,
         actionUrl: joinUrl,
       });
     }
+
+    if (recipientUser) {
+      emitToUser(recipientUser.id, "inbox:new", {
+        title: `${req.user!.name} invited you to ${invite.workspace.name}`,
+      });
+    }
+
     res.status(201).json(invite);
   })
 );
@@ -455,7 +649,7 @@ workspaceRouter.get(
   requirePermission("members:invite"),
   asyncHandler(async (req, res) => {
     const invites = await prisma.invite.findMany({
-      where: { workspaceId: req.workspaceId!, acceptedAt: null },
+      where: { workspaceId: req.workspaceId!, acceptedAt: null, declinedAt: null },
       orderBy: { createdAt: "desc" },
     });
     res.json(invites);

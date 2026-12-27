@@ -6,10 +6,16 @@ import { verifyAccessToken } from "../core/jwt.js";
 
 let ioInstance: SocketServer | null = null;
 
+// Track online users globally (userId -> Set<socketId>) for DM delivery ticks
+const globalOnline = new Map<string, Set<string>>();
 // Track online users per workspace: workspaceId -> Set<userId>
 const workspaceOnline = new Map<string, Map<string, Set<string>>>();
 // Track meeting room participants: roomCode -> Map<socketId, { userId, name, avatarColor }>
 const meetingRooms = new Map<string, Map<string, { userId: string; name: string; avatarColor: string }>>();
+
+export function isUserOnline(userId: string): boolean {
+  return (globalOnline.get(userId)?.size ?? 0) > 0;
+}
 
 export function getIO(): SocketServer | null {
   return ioInstance;
@@ -95,6 +101,33 @@ export function initRealtime(server: http.Server): SocketServer {
     }
 
     socket.join(`user:${userId}`);
+    if (!globalOnline.has(userId)) globalOnline.set(userId, new Set());
+    globalOnline.get(userId)!.add(socket.id);
+
+    // Stamp pending offline DirectMessages as delivered right when recipient comes online
+    try {
+      const undelivered = await prisma.directMessage.findMany({
+        where: { recipientId: userId, deliveredAt: null },
+        select: { senderId: true, pairKey: true },
+        distinct: ["pairKey", "senderId"],
+      });
+      if (undelivered.length > 0) {
+        const now = new Date();
+        await prisma.directMessage.updateMany({
+          where: { recipientId: userId, deliveredAt: null },
+          data: { deliveredAt: now },
+        });
+        for (const row of undelivered) {
+          emitToUser(row.senderId, "dm:delivered", {
+            pairKey: row.pairKey,
+            recipientId: userId,
+            deliveredAt: now.toISOString(),
+          });
+        }
+      }
+    } catch {
+      // Non-fatal delivery sync error
+    }
 
     socket.on("workspace:join", async (workspaceId: string) => {
       if (!workspaceId) return;
@@ -230,6 +263,11 @@ export function initRealtime(server: http.Server): SocketServer {
     });
 
     socket.on("disconnect", () => {
+      const gSet = globalOnline.get(userId);
+      if (gSet) {
+        gSet.delete(socket.id);
+        if (gSet.size === 0) globalOnline.delete(userId);
+      }
       for (const [wsId, userMap] of workspaceOnline.entries()) {
         const sockets = userMap.get(userId);
         if (sockets) {

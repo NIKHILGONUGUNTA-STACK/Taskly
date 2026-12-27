@@ -1,6 +1,9 @@
 import { z } from "zod";
 import {
+  CHANNEL_KINDS,
+  CHANNEL_NOTIFY_LEVELS,
   CHANNEL_TYPES,
+  HISTORY_MODES,
   INTEGRATION_PROVIDERS,
   MEETING_STATUSES,
   PROJECT_STATUSES,
@@ -30,6 +33,14 @@ export const loginSchema = z.object({
 
 export const updateProfileSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
+  username: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9_]{3,24}$/, "Username must be 3–24 lowercase letters, numbers, or underscores")
+    .or(z.literal(""))
+    .nullable()
+    .optional(),
   jobTitle: z.string().trim().max(80).nullable().optional(),
   bio: z.string().trim().max(400).nullable().optional(),
   githubUsername: z
@@ -39,6 +50,7 @@ export const updateProfileSchema = z.object({
     .regex(/^[a-zA-Z0-9-]*$/, "GitHub username can only contain letters, numbers, and hyphens")
     .nullable()
     .optional(),
+  invitePrivacy: z.enum(["OPEN", "LINK_ONLY", "PAUSED"]).optional(),
   avatarColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   timezone: z.string().trim().max(64).optional(),
 });
@@ -75,6 +87,16 @@ export const updateWorkspaceSchema = z.object({
 
 export const createInviteSchema = z.object({
   email: z.string().trim().email().toLowerCase().optional(),
+  recipientUsername: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .transform((v) => v.replace(/^@/, ""))
+    .refine(
+      (v) => v === "" || /^[a-z0-9_]{3,24}$/.test(v),
+      "Enter a valid @username (3–24 letters, numbers, underscores)"
+    )
+    .optional(),
   role: z.enum(WORKSPACE_ROLES).refine((r) => r !== "OWNER", {
     message: "Cannot invite as OWNER",
   }),
@@ -229,10 +251,23 @@ export const createDailyUpdateSchema = z.object({
 });
 
 // ---------- Chat ----------
+export const createChannelCategorySchema = z.object({
+  name: z.string().trim().min(1).max(40),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
+});
+
+export const updateChannelCategorySchema = z.object({
+  name: z.string().trim().min(1).max(40).optional(),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
+});
+
 export const createChannelSchema = z.object({
   name: z.string().trim().min(1).max(60),
   description: z.string().trim().max(240).optional(),
   type: z.enum(CHANNEL_TYPES).default("PUBLIC"),
+  kind: z.enum(CHANNEL_KINDS).default("TEXT"),
+  categoryId: z.string().cuid().nullable().optional(),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
   isPrivate: z.boolean().optional(),
   projectId: z.string().cuid().nullable().optional(),
   teamId: z.string().cuid().nullable().optional(),
@@ -242,12 +277,27 @@ export const createChannelSchema = z.object({
 export const updateChannelSchema = z.object({
   name: z.string().trim().min(1).max(60).optional(),
   description: z.string().trim().max(240).nullable().optional(),
+  kind: z.enum(CHANNEL_KINDS).optional(),
+  categoryId: z.string().cuid().nullable().optional(),
+  sortOrder: z.number().int().min(0).max(1000).optional(),
   isPrivate: z.boolean().optional(),
+});
+
+export const addChannelMemberSchema = z.object({
+  userId: z.string().cuid(),
+  historyMode: z.enum(HISTORY_MODES).default("NONE"),
+  historyVisibleFrom: z.string().datetime().nullable().optional(),
+});
+
+export const channelPreferencesSchema = z.object({
+  notifyLevel: z.enum(CHANNEL_NOTIFY_LEVELS),
 });
 
 export const addProjectMemberSchema = z.object({
   userId: z.string().cuid(),
   role: z.enum(["LEAD", "MEMBER", "VIEWER"]).default("MEMBER"),
+  historyMode: z.enum(HISTORY_MODES).default("NONE"),
+  historyVisibleFrom: z.string().datetime().nullable().optional(),
 });
 
 export const createDocSchema = z.object({
@@ -280,13 +330,24 @@ export const createDependencySchema = z.object({
 });
 
 export const createMessageSchema = z.object({
-  body: z.string().trim().min(1).max(4000),
+  body: z.string().trim().min(1).max(12000),
+  forumTitle: z.string().trim().min(1).max(140).nullable().optional(),
   parentId: z.string().cuid().nullable().optional(),
   linkedTaskId: z.string().cuid().nullable().optional(),
+  isEncrypted: z.boolean().optional(),
+  encryptionAlgo: z.string().trim().max(80).nullable().optional(),
+  encryptionIv: z.string().trim().max(128).nullable().optional(),
+  senderKeyVersion: z.number().int().min(1).nullable().optional(),
+  recipientKeyVersion: z.number().int().min(1).nullable().optional(),
 });
 
 export const updateMessageSchema = z.object({
-  body: z.string().trim().min(1).max(4000),
+  body: z.string().trim().min(1).max(12000),
+  isEncrypted: z.boolean().optional(),
+  encryptionAlgo: z.string().trim().max(80).nullable().optional(),
+  encryptionIv: z.string().trim().max(128).nullable().optional(),
+  senderKeyVersion: z.number().int().min(1).nullable().optional(),
+  recipientKeyVersion: z.number().int().min(1).nullable().optional(),
 });
 
 export const reactMessageSchema = z.object({

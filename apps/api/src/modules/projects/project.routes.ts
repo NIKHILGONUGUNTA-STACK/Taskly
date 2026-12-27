@@ -25,6 +25,7 @@ import {
   validateBody,
 } from "../../middleware/index.js";
 import { evictUserFromChannel } from "../../realtime/socket.js";
+import { resolveHistoryVisibleFrom } from "../chat/chat.routes.js";
 
 export const projectRouter = Router();
 projectRouter.use(authenticate);
@@ -218,7 +219,18 @@ projectRouter.post(
       },
     });
 
-    // Auto-create linked project chat channel!
+    // Auto-create linked project chat channel (backfill workspace members for non-private spaces)
+    let channelMemberIds = [req.user!.id];
+    if (!data.isPrivate) {
+      const wsMembers = await prisma.workspaceMember.findMany({
+        where: { workspaceId: req.workspaceId! },
+        select: { userId: true },
+      });
+      channelMemberIds = Array.from(
+        new Set([req.user!.id, ...wsMembers.map((m) => m.userId)])
+      );
+    }
+
     const channel = await prisma.channel.create({
       data: {
         workspaceId: req.workspaceId!,
@@ -228,7 +240,7 @@ projectRouter.post(
         description: `Project discussion for ${data.name}`,
         type: "PROJECT",
         isPrivate: data.isPrivate ?? false,
-        members: { create: { userId: req.user!.id } },
+        members: { create: channelMemberIds.map((userId) => ({ userId })) },
         messages: {
           create: {
             authorId: req.user!.id,
@@ -427,13 +439,22 @@ projectRouter.post(
       include: { user: { select: userSummarySelect } },
     });
 
-    // Also add member to linked private channel if one exists
+    // Also add member to linked channel (default: no past history unless inviter opts in)
     const linked = await prisma.channel.findFirst({ where: { projectId: project.id } });
     if (linked) {
+      const cutoff = resolveHistoryVisibleFrom(
+        req.body.historyMode,
+        req.body.historyVisibleFrom
+      );
       await prisma.channelMember.upsert({
         where: { channelId_userId: { channelId: linked.id, userId: req.body.userId } },
-        update: {},
-        create: { channelId: linked.id, userId: req.body.userId },
+        update: { historyVisibleFrom: cutoff },
+        create: {
+          channelId: linked.id,
+          userId: req.body.userId,
+          lastReadAt: new Date(),
+          historyVisibleFrom: cutoff,
+        },
       });
     }
 

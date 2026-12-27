@@ -712,18 +712,25 @@ export function TasksWorkspace() {
   });
 
   const inviteMutation = useMutation({
-    mutationFn: () =>
-      api.post<{ code: string }>(`/workspaces/${wid}/invites`, {
+    mutationFn: () => {
+      const raw = inviteEmail.trim();
+      const isEmail = raw.includes("@") && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw);
+      return api.post<{ code: string }>(`/workspaces/${wid}/invites`, {
         role: inviteRole,
-        email: inviteEmail.trim() || undefined,
-      }),
+        ...(raw
+          ? isEmail
+            ? { email: raw.toLowerCase() }
+            : { recipientUsername: raw.replace(/^@/, "").toLowerCase() }
+          : {}),
+      });
+    },
     onSuccess: (res) => {
       setGeneratedCode(res.code);
-      const sentEmail = Boolean(inviteEmail.trim());
+      const sentTarget = Boolean(inviteEmail.trim());
       setInviteEmail("");
       toast.success(
-        sentEmail
-          ? "Invite created and link ready to share"
+        sentTarget
+          ? "Invite sent (double opt-in) and link ready"
           : "Invite code generated"
       );
       qc.invalidateQueries({ queryKey: ["invites", wid] });
@@ -1771,10 +1778,10 @@ export function TasksWorkspace() {
               className="space-y-2.5 border-t pt-4"
             >
               <input
-                type="email"
+                type="text"
                 value={inviteEmail}
                 onChange={(e) => setInviteEmail(e.target.value)}
-                placeholder="Teammate email (optional — locks invite to email)"
+                placeholder="Email or @username (optional — double opt-in)"
                 className="h-9 w-full rounded-[9px] border border-[#e2e5ea] bg-background px-3 text-[12.5px] outline-none placeholder:text-muted-foreground focus:border-[#a1a1aa] focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c]"
               />
               <div className="flex gap-2">

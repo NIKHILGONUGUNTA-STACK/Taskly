@@ -1,4 +1,6 @@
 import type {
+  ChannelKind,
+  ChannelNotifyLevel,
   ChannelType,
   InboxItemType,
   IntegrationProvider,
@@ -16,9 +18,11 @@ export interface UserSummary {
   id: string;
   name: string;
   email: string;
+  username?: string | null;
   jobTitle: string | null;
   bio?: string | null;
   githubUsername?: string | null;
+  invitePrivacy?: "OPEN" | "LINK_ONLY" | "PAUSED";
   avatarUrl?: string | null;
   avatarColor: string;
   timezone?: string;
@@ -272,29 +276,81 @@ export interface InboxItemDTO {
   createdAt: string;
 }
 
-export interface ChannelDTO {
+export interface ChannelCategoryDTO {
   id: string;
   workspaceId: string;
   name: string;
+  sortOrder: number;
+}
+
+export interface ChannelDTO {
+  id: string;
+  workspaceId: string;
+  categoryId: string | null;
+  name: string;
   description: string | null;
   type: ChannelType;
+  kind: ChannelKind;
+  sortOrder: number;
   isPrivate: boolean;
   projectId: string | null;
   teamId: string | null;
   messageCount: number;
+  pinnedCount?: number;
+  notifyLevel?: ChannelNotifyLevel;
+  lastReadAt?: string | null;
   unreadCount?: number;
   lastMessageAt: string | null;
   lastMessagePreview: string | null;
 }
 
+export interface PublicP256Jwk {
+  kty?: string;
+  crv?: string;
+  x?: string;
+  y?: string;
+  ext?: boolean;
+}
+
+export interface E2EEPublicKeyDTO {
+  userId: string;
+  keyVersion: number;
+  algorithm: string;
+  publicKeyJwk: PublicP256Jwk;
+  fingerprint: string;
+  hasBackup: boolean;
+  backupUpdatedAt: string | null;
+}
+
+export interface E2EEBackupBundleDTO {
+  keyVersion: number;
+  publicKeyJwk: PublicP256Jwk;
+  fingerprint: string;
+  encryptedPrivateKey: string;
+  backupSalt: string;
+  backupIv: string;
+  backupIterations: number;
+  backupAlgorithm: string;
+}
+
 export interface MessageDTO {
   id: string;
   channelId: string;
+  forumTitle?: string | null;
   body: string;
+  isEncrypted?: boolean;
+  encryptionAlgo?: string | null;
+  encryptionIv?: string | null;
+  senderKeyVersion?: number | null;
+  recipientKeyVersion?: number | null;
   parentId: string | null;
   linkedTaskId: string | null;
   linkedTask: { id: string; code: string; title: string; status: TaskStatus } | null;
   isSystem: boolean;
+  isPinned?: boolean;
+  pinnedAt?: string | null;
+  pinnedById?: string | null;
+  editedAt?: string | null;
   reactions: Record<string, string[]>;
   author: UserSummary;
   createdAt: string;

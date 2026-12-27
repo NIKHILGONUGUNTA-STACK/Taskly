@@ -111,9 +111,49 @@ function AccountsSection({
   onSwitch: (workspaceId: string) => void;
   onWorkspaceCreatedOrJoined: (workspaceId: string) => Promise<void>;
 }) {
+  const qc = useQueryClient();
   const [wsName, setWsName] = useState("");
   const [wsDesc, setWsDesc] = useState("");
   const [inviteCode, setInviteCode] = useState("");
+
+  interface IncomingInvite {
+    id: string;
+    code: string;
+    workspaceName: string;
+    workspaceType: "PERSONAL" | "TEAM";
+    role: WorkspaceRole;
+    memberCount: number;
+    invitedBy: string;
+    expiresAt: string;
+  }
+
+  const { data: myInvites = [] } = useQuery({
+    queryKey: ["my-invites"],
+    queryFn: () => api.get<IncomingInvite[]>("/workspaces/my-invites"),
+  });
+
+  const acceptIncoming = useMutation({
+    mutationFn: (code: string) =>
+      api.post<{ ok: boolean; workspaceId: string; name: string }>(
+        `/workspaces/invites/${encodeURIComponent(code)}/accept`
+      ),
+    onSuccess: async (res) => {
+      toast.success(`Joined "${res.name}"`);
+      qc.invalidateQueries({ queryKey: ["my-invites"] });
+      await onWorkspaceCreatedOrJoined(res.workspaceId);
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const declineIncoming = useMutation({
+    mutationFn: (code: string) =>
+      api.post(`/workspaces/invites/${encodeURIComponent(code)}/decline`),
+    onSuccess: () => {
+      toast.success("Invitation declined");
+      qc.invalidateQueries({ queryKey: ["my-invites"] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
 
   const createTeamWs = useMutation({
     mutationFn: () =>
@@ -146,6 +186,61 @@ function AccountsSection({
 
   return (
     <div className="space-y-5">
+      {/* Incoming double opt-in invitations */}
+      {myInvites.length > 0 && (
+        <div className="rounded-[14px] border border-[#e5e7eb] bg-white dark:border-[#232327] dark:bg-[#141418]">
+          <div className="flex items-center justify-between border-b border-[#eceef1] px-4 py-3 dark:border-[#232327]">
+            <div>
+              <h2 className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
+                Pending invitations
+              </h2>
+              <p className="text-[12px] text-[#71717a] dark:text-[#a1a1aa]">
+                Accept only workspaces you recognize. Declined invites enter a 24-hour cooldown.
+              </p>
+            </div>
+            <span className="rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[#52525b] dark:border-[#27272c] dark:bg-[#1b1b20] dark:text-[#a1a1aa]">
+              {myInvites.length}
+            </span>
+          </div>
+          <div className="divide-y divide-[#eceef1] dark:divide-[#232327]">
+            {myInvites.map((inv) => (
+              <div
+                key={inv.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-[13.5px] font-medium text-[#0f172a] dark:text-white">
+                    {inv.workspaceName}
+                  </p>
+                  <p className="mt-0.5 text-[12px] text-[#71717a] dark:text-[#8e8e96]">
+                    Invited by {inv.invitedBy} as {ROLE_DISPLAY[inv.role]} · {inv.memberCount}{" "}
+                    {inv.memberCount === 1 ? "member" : "members"} · Expires {fmtDate(inv.expiresAt)}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={declineIncoming.isPending}
+                    onClick={() => declineIncoming.mutate(inv.code)}
+                    className="h-8 rounded-[8px] border border-[#e5e7eb] bg-white px-3 text-[12px] font-medium text-[#52525b] transition hover:bg-[#f2f3f5] dark:border-[#27272c] dark:bg-[#1a1a1f] dark:text-[#d4d4d8]"
+                  >
+                    Decline
+                  </button>
+                  <button
+                    type="button"
+                    disabled={acceptIncoming.isPending}
+                    onClick={() => acceptIncoming.mutate(inv.code)}
+                    className="h-8 rounded-full bg-[#0b6ef6] px-3.5 text-[12px] font-medium text-white transition hover:bg-[#095bd1] disabled:opacity-50"
+                  >
+                    Accept
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Workspace list */}
       <div className="rounded-[14px] border border-[#e5e7eb] bg-white dark:border-[#232327] dark:bg-[#141418]">
         <div className="flex items-center justify-between border-b border-[#eceef1] px-4 py-3 dark:border-[#232327]">
@@ -481,16 +576,23 @@ export function TeamsPage() {
   });
 
   const createInviteMutation = useMutation({
-    mutationFn: () =>
-      api.post<InviteDTO>(`/workspaces/${wid}/invites`, {
-        email: invEmail.trim() || undefined,
+    mutationFn: () => {
+      const raw = invEmail.trim();
+      const isEmail = raw.includes("@") && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw);
+      return api.post<InviteDTO>(`/workspaces/${wid}/invites`, {
+        ...(raw
+          ? isEmail
+            ? { email: raw.toLowerCase() }
+            : { recipientUsername: raw.replace(/^@/, "").toLowerCase() }
+          : {}),
         role: invRole,
         expiresInDays: Number(invDays) || 7,
-      }),
+      });
+    },
     onSuccess: (created) => {
       setLastCreatedCode(created.code);
       setInvEmail("");
-      toast.success("Invite code generated");
+      toast.success("Invite generated");
       qc.invalidateQueries({ queryKey: ["invites", wid] });
     },
     onError: (err: Error) => toast.error(err.message),
@@ -1013,13 +1115,13 @@ export function TeamsPage() {
 
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-12">
               <div className="space-y-1.5 sm:col-span-5">
-                <Label htmlFor="invite-email">Email (optional)</Label>
+                <Label htmlFor="invite-email">Email or @username (optional)</Label>
                 <Input
                   id="invite-email"
-                  type="email"
+                  type="text"
                   value={invEmail}
                   onChange={(e) => setInvEmail(e.target.value)}
-                  placeholder="teammate@company.com"
+                  placeholder="teammate@company.com or @handle"
                   className="h-9 rounded-[9px] text-[13px]"
                 />
               </div>
