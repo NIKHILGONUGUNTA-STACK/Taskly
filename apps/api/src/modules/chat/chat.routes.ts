@@ -463,7 +463,7 @@ chatRouter.post(
       const lowerBody = msg.body.toLowerCase();
       const wsMembers = await prisma.workspaceMember.findMany({
         where: { workspaceId: req.workspaceId! },
-        include: { user: { select: { id: true, name: true, email: true } } },
+        include: { user: { select: { id: true, name: true, email: true, username: true } } },
       });
       const allowedSet = channel.isPrivate
         ? new Set(
@@ -486,11 +486,14 @@ chatRouter.post(
         ) {
           continue;
         }
+        const username = m.user.username?.trim().toLowerCase() || "";
         const firstName = m.user.name.trim().split(/\s+/)[0]?.toLowerCase() || "";
         const fullName = m.user.name.trim().toLowerCase();
         const emailPrefix = m.user.email.split("@")[0]?.toLowerCase() || "";
         const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        const candidates = [fullName, firstName, emailPrefix].filter((c) => c.length >= 2);
+        const candidates = [username, fullName, firstName, emailPrefix].filter(
+          (c) => c.length >= 2
+        );
         const mentioned = candidates.some((c) =>
           new RegExp(`(^|\\s)@${escapeRe(c)}(\\b|$)`, "i").test(lowerBody)
         );

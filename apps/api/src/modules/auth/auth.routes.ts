@@ -66,9 +66,11 @@ function serializeUser(u: {
   id: string;
   name: string;
   email: string;
+  username: string | null;
   jobTitle: string | null;
   bio: string | null;
   githubUsername: string | null;
+  invitePrivacy: string;
   avatarUrl: string | null;
   avatarColor: string;
   timezone: string;
@@ -79,9 +81,11 @@ function serializeUser(u: {
     id: u.id,
     name: u.name,
     email: u.email,
+    username: u.username,
     jobTitle: u.jobTitle,
     bio: u.bio,
     githubUsername: u.githubUsername,
+    invitePrivacy: u.invitePrivacy,
     avatarUrl: u.avatarUrl,
     avatarColor: u.avatarColor,
     timezone: u.timezone,
@@ -692,10 +696,28 @@ authRouter.patch(
   authenticate,
   validateBody(updateProfileSchema),
   asyncHandler(async (req, res) => {
+    const normalizedUsername =
+      req.body.username !== undefined
+        ? req.body.username?.trim()
+          ? req.body.username.trim().toLowerCase().replace(/^@/, "")
+          : null
+        : undefined;
+
+    if (normalizedUsername) {
+      const taken = await prisma.user.findFirst({
+        where: { username: normalizedUsername, id: { not: req.user!.id } },
+        select: { id: true },
+      });
+      if (taken) {
+        throw AppError.conflict("That @username is already taken");
+      }
+    }
+
     const userRow = await prisma.user.update({
       where: { id: req.user!.id },
       data: {
         ...req.body,
+        username: normalizedUsername,
         githubUsername:
           req.body.githubUsername !== undefined
             ? req.body.githubUsername?.trim()

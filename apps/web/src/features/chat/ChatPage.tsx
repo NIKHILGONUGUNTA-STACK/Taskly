@@ -771,7 +771,55 @@ export function ChatPage() {
 
         {/* Composer */}
         {can("chat:send") && (
-          <div className="shrink-0 border-t border-[#eceef1] px-4 py-2.5 dark:border-[#232327]">
+          <div className="relative shrink-0 border-t border-[#eceef1] px-4 py-2.5 dark:border-[#232327]">
+            {(() => {
+              if (isPersonal || members.length === 0) return null;
+              const match = /(?:^|\s)@([a-z0-9_]*)$/i.exec(draft);
+              if (!match) return null;
+              const q = match[1].toLowerCase();
+              const hits = members
+                .filter((m) => m.userId !== user?.id)
+                .filter(
+                  (m) =>
+                    !q ||
+                    (m.user.username?.toLowerCase().includes(q) ?? false) ||
+                    m.user.name.toLowerCase().includes(q)
+                )
+                .slice(0, 6);
+              if (hits.length === 0) return null;
+              return (
+                <div className="absolute bottom-full left-4 z-30 mb-1.5 w-64 overflow-hidden rounded-[12px] border border-[#e5e7eb] bg-white p-1 dark:border-[#27272c] dark:bg-[#141418]">
+                  {hits.map((m) => {
+                    const token =
+                      m.user.username || m.user.name.trim().split(/\s+/)[0].toLowerCase();
+                    return (
+                      <button
+                        key={m.userId}
+                        type="button"
+                        onClick={() => {
+                          const replaced = draft.replace(
+                            /@([a-z0-9_]*)$/i,
+                            `@${token} `
+                          );
+                          setDraft(replaced);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-[12px] transition hover:bg-[#f2f3f5] dark:hover:bg-[#1f1f26]"
+                      >
+                        <UserAvatar user={m.user} size="xs" />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-medium text-[#0f172a] dark:text-white">
+                            {m.user.name}
+                          </p>
+                          <p className="truncate font-mono text-[10.5px] text-[#8b8f98]">
+                            @{token}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
             {typingNames.length > 0 && (
               <p className="mb-1 text-[11px] text-[#8b8f98]">
                 {typingNames.join(", ")} {typingNames.length === 1 ? "is" : "are"} typing...

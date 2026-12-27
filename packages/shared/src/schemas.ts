@@ -30,6 +30,14 @@ export const loginSchema = z.object({
 
 export const updateProfileSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),
+  username: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9_]{3,24}$/, "Username must be 3–24 lowercase letters, numbers, or underscores")
+    .or(z.literal(""))
+    .nullable()
+    .optional(),
   jobTitle: z.string().trim().max(80).nullable().optional(),
   bio: z.string().trim().max(400).nullable().optional(),
   githubUsername: z
@@ -39,6 +47,7 @@ export const updateProfileSchema = z.object({
     .regex(/^[a-zA-Z0-9-]*$/, "GitHub username can only contain letters, numbers, and hyphens")
     .nullable()
     .optional(),
+  invitePrivacy: z.enum(["OPEN", "LINK_ONLY", "PAUSED"]).optional(),
   avatarColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   timezone: z.string().trim().max(64).optional(),
 });
@@ -75,6 +84,16 @@ export const updateWorkspaceSchema = z.object({
 
 export const createInviteSchema = z.object({
   email: z.string().trim().email().toLowerCase().optional(),
+  recipientUsername: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .transform((v) => v.replace(/^@/, ""))
+    .refine(
+      (v) => v === "" || /^[a-z0-9_]{3,24}$/.test(v),
+      "Enter a valid @username (3–24 letters, numbers, underscores)"
+    )
+    .optional(),
   role: z.enum(WORKSPACE_ROLES).refine((r) => r !== "OWNER", {
     message: "Cannot invite as OWNER",
   }),

@@ -16,9 +16,11 @@ export interface UserSummary {
   id: string;
   name: string;
   email: string;
+  username?: string | null;
   jobTitle: string | null;
   bio?: string | null;
   githubUsername?: string | null;
+  invitePrivacy?: "OPEN" | "LINK_ONLY" | "PAUSED";
   avatarUrl?: string | null;
   avatarColor: string;
   timezone?: string;

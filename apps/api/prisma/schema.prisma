@@ -97,6 +97,7 @@ enum IntegrationProvider {
 model User {
   id              String    @id @default(cuid())
   email           String    @unique
+  username        String?   @unique
   name            String
   passwordHash    String?
   authProvider    String    @default("LOCAL")
@@ -105,6 +106,7 @@ model User {
   jobTitle        String?
   bio             String?
   githubUsername  String?
+  invitePrivacy   String    @default("OPEN")
   avatarUrl       String?
   avatarColor     String    @default("#2563EB")
   timezone        String    @default("Asia/Kolkata")
@@ -230,16 +232,19 @@ model Invite {
   workspaceId String
   code        String        @unique
   email       String?
+  recipientId String?
   role        WorkspaceRole @default(MEMBER)
   createdById String
   expiresAt   DateTime
   acceptedAt  DateTime?
+  declinedAt  DateTime?
   createdAt   DateTime      @default(now())
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   createdBy User      @relation("InviteCreator", fields: [createdById], references: [id], onDelete: Cascade)
 
   @@index([workspaceId])
+  @@index([recipientId])
 }
 
 model Team {

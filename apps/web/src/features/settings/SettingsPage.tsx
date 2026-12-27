@@ -140,8 +140,12 @@ export function SettingsPage() {
 
   // Profile state
   const [name, setName] = useState(user?.name ?? "");
+  const [username, setUsername] = useState(user?.username ?? "");
   const [jobTitle, setJobTitle] = useState(user?.jobTitle ?? "");
   const [githubUsername, setGithubUsername] = useState(user?.githubUsername ?? "");
+  const [invitePrivacy, setInvitePrivacy] = useState<"OPEN" | "LINK_ONLY" | "PAUSED">(
+    user?.invitePrivacy ?? "OPEN"
+  );
   const [bio, setBio] = useState(user?.bio ?? "");
   const [timezone, setTimezone] = useState(
     user?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC"
@@ -163,8 +167,10 @@ export function SettingsPage() {
   useEffect(() => {
     if (!user) return;
     setName(user.name);
+    setUsername(user.username ?? "");
     setJobTitle(user.jobTitle ?? "");
     setGithubUsername(user.githubUsername ?? "");
+    setInvitePrivacy(user.invitePrivacy ?? "OPEN");
     setBio(user.bio ?? "");
     setTimezone(user.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC");
     setAvatarColor(user.avatarColor || "#111113");
@@ -191,8 +197,10 @@ export function SettingsPage() {
     mutationFn: () =>
       api.patch("/auth/me", {
         name: name.trim(),
+        username: username.trim().toLowerCase().replace(/^@/, "") || null,
         jobTitle: jobTitle.trim() || null,
         githubUsername: githubUsername.trim().replace(/^@/, "") || null,
+        invitePrivacy,
         bio: bio.trim() || null,
         timezone,
         avatarColor,
@@ -428,6 +436,52 @@ export function SettingsPage() {
                   maxLength={80}
                   className="h-9 rounded-[9px] text-[13px]"
                 />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="settings-username">Username (for @mentions &amp; invites)</Label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-[12.5px] text-[#8b8f98]">
+                    @
+                  </span>
+                  <Input
+                    id="settings-username"
+                    value={username}
+                    onChange={(e) =>
+                      setUsername(
+                        e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 24)
+                      )
+                    }
+                    placeholder="your_handle"
+                    maxLength={24}
+                    className="h-9 rounded-[9px] pl-7 font-mono text-[12.5px]"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label>Who can invite me</Label>
+                <Select
+                  value={invitePrivacy}
+                  onValueChange={(v) =>
+                    setInvitePrivacy(v as "OPEN" | "LINK_ONLY" | "PAUSED")
+                  }
+                >
+                  <SelectTrigger className="h-9 rounded-[9px] text-[12.5px] shadow-none">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="OPEN" className="text-[12.5px]">
+                      Anyone by @username or email
+                    </SelectItem>
+                    <SelectItem value="LINK_ONLY" className="text-[12.5px]">
+                      Invite link only
+                    </SelectItem>
+                    <SelectItem value="PAUSED" className="text-[12.5px]">
+                      Pause all invites
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               <div className="space-y-1.5">
