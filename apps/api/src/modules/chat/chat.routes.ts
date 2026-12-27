@@ -122,6 +122,7 @@ function serializeChannel(
     messageCount?: number;
     pinnedCount?: number;
     notifyLevel?: string;
+    lastReadAt?: string | null;
     unreadCount?: number;
     lastMessageAt?: string | null;
     lastMessagePreview?: string | null;
@@ -142,6 +143,7 @@ function serializeChannel(
     messageCount: extra?.messageCount ?? 0,
     pinnedCount: extra?.pinnedCount ?? 0,
     notifyLevel: extra?.notifyLevel ?? "ALL",
+    lastReadAt: extra?.lastReadAt ?? null,
     unreadCount: extra?.unreadCount ?? 0,
     lastMessageAt: extra?.lastMessageAt ?? null,
     lastMessagePreview: extra?.lastMessagePreview ?? null,
@@ -343,6 +345,7 @@ chatRouter.get(
           messageCount: c._count.messages,
           pinnedCount: stats[idx].pinnedCount,
           notifyLevel: c.members[0]?.notifyLevel ?? "ALL",
+          lastReadAt: c.members[0]?.lastReadAt?.toISOString() ?? null,
           unreadCount: stats[idx].unreadCount,
           lastMessageAt: stats[idx].latestVisible?.createdAt.toISOString() ?? null,
           lastMessagePreview: stats[idx].latestVisible

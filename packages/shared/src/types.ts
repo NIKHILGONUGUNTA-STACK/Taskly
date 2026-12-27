@@ -298,6 +298,7 @@ export interface ChannelDTO {
   messageCount: number;
   pinnedCount?: number;
   notifyLevel?: ChannelNotifyLevel;
+  lastReadAt?: string | null;
   unreadCount?: number;
   lastMessageAt: string | null;
   lastMessagePreview: string | null;

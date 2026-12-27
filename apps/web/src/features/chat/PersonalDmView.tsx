@@ -53,6 +53,25 @@ function formatMsgTime(iso: string): string {
   return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
+function getDateKey(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function formatDateDivider(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((startOf(now) - startOf(d)) / 86400000);
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  return d.toLocaleDateString([], {
+    day: "numeric",
+    month: "short",
+    ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+  });
+}
+
 export interface DmRequestDTO {
   id: string;
   status: string;
@@ -631,26 +650,27 @@ export function PersonalDmView({
 
       <div className="bg-dm-wallpaper relative flex min-h-0 flex-1 flex-col">
         <div className="relative z-10 min-h-0 flex-1 overflow-y-auto px-5 pt-3 pb-[72px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {threadLoading ? (
-          <p className="py-10 text-center text-[12.5px] text-[#8b8f98]">Loading messages...</p>
-        ) : threadError ? (
-          <p className="py-10 text-center text-[12.5px] text-rose-600">
-            {threadError instanceof Error ? threadError.message : "Could not load conversation"}
-          </p>
-        ) : messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center text-center">
-            <p className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
-              Say hello to {peer?.name}
+          {threadLoading ? (
+            <p className="py-10 text-center text-[12.5px] text-[#8b8f98]">Loading messages...</p>
+          ) : threadError ? (
+            <p className="py-10 text-center text-[12.5px] text-rose-600">
+              {threadError instanceof Error ? threadError.message : "Could not load conversation"}
             </p>
-            <p className="mt-1 text-[12px] text-[#8b8f98]">
-              Private direct conversation across your Taskly account.
-            </p>
-          </div>
-        ) : (
+          ) : messages.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center text-center">
+              <p className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
+                Say hello to {peer?.name}
+              </p>
+              <p className="mt-1 text-[12px] text-[#8b8f98]">
+                Private direct conversation across your Taskly account.
+              </p>
+            </div>
+          ) : (
           messages.map((m, idx) => {
             const mine = m.senderId === user?.id;
             const prev = idx > 0 ? messages[idx - 1] : null;
-            const isFirstInGroup = !prev || prev.senderId !== m.senderId;
+            const showDateDivider = !prev || getDateKey(prev.createdAt) !== getDateKey(m.createdAt);
+            const isFirstInGroup = !prev || prev.senderId !== m.senderId || showDateDivider;
             const emojis = localReactions[m.id] ?? [];
             const isRead = Boolean(m.readAt);
             const isDelivered =
@@ -660,210 +680,218 @@ export function PersonalDmView({
                 (e2ee.status === "locked"
                   ? "Locked encrypted message"
                   : e2ee.status === "missing"
-                  ? "Enable encryption to view this message"
-                  : "Decrypting...")
-              : m.body;
-            const lines = resolvedBody.split("\n");
-            const hasQuote = lines[0]?.startsWith("> ");
-            const quoteLine = hasQuote ? lines[0].slice(2) : null;
-            const mainBody = hasQuote ? lines.slice(1).join("\n") : resolvedBody;
+                    ? "Enable encryption to view this message"
+                    : "Decrypting...")
+                : m.body;
+              const lines = resolvedBody.split("\n");
+              const hasQuote = lines[0]?.startsWith("> ");
+              const quoteLine = hasQuote ? lines[0].slice(2) : null;
+              const mainBody = hasQuote ? lines.slice(1).join("\n") : resolvedBody;
 
-            const isEditing = editingMsgId === m.id;
-            const actionsVisible = reactOpenFor === m.id;
+              const isEditing = editingMsgId === m.id;
+              const actionsVisible = reactOpenFor === m.id;
 
             return (
-              <div
-                key={m.id}
-                className={cn(
-                  "flex",
-                  mine ? "justify-end" : "justify-start",
-                  isFirstInGroup && idx > 0 ? "mt-2.5" : "mt-1"
+              <div key={m.id}>
+                {showDateDivider && (
+                  <div className="my-3 flex justify-center">
+                    <span className="rounded-full border border-[#e5e7eb]/80 bg-white/85 px-3 py-0.5 text-[11px] font-medium text-[#52525b] backdrop-blur-[2px] dark:border-[#2a2a33] dark:bg-[#1c1c23]/90 dark:text-[#a1a1aa]">
+                      {formatDateDivider(m.createdAt)}
+                    </span>
+                  </div>
                 )}
-              >
                 <div
                   className={cn(
-                    "group relative flex max-w-[72%] flex-col",
-                    mine ? "items-end" : "items-start"
+                    "flex",
+                    mine ? "justify-end" : "justify-start",
+                    isFirstInGroup && idx > 0 && !showDateDivider ? "mt-2.5" : "mt-1"
                   )}
                 >
-                  {/* Floating hover actions — zero layout shift, no dead hover gap */}
-                  {!isEditing && mine && (
-                    <div
-                      className={cn(
-                        "absolute right-full top-1/2 z-10 flex -translate-y-1/2 items-center pr-1.5 transition-opacity duration-100",
-                        "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto"
-                      )}
-                    >
-                      <div className="flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 dark:border-[#2a2a30] dark:bg-[#16161b]">
-                        <button
-                          type="button"
-                          title="Edit message"
-                          onClick={() => {
-                            setEditingMsgId(m.id);
-                            setEditingBody(resolvedBody);
-                          }}
-                          className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
-                        >
-                          <HIcon icon={PencilEdit01Icon} size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          title="Delete message"
-                          onClick={() => {
-                            if (confirm("Delete this message?")) deleteDmMsg.mutate(m.id);
-                          }}
-                          className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:bg-[#232329]"
-                        >
-                          <HIcon icon={Delete01Icon} size={13} />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {!isEditing && !mine && (
-                    <div
-                      className={cn(
-                        "absolute left-full top-1/2 z-10 flex -translate-y-1/2 items-center pl-1.5 transition-opacity duration-100",
-                        actionsVisible
-                          ? "opacity-100 pointer-events-auto"
-                          : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto"
-                      )}
-                    >
-                      <div className="relative flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 dark:border-[#2a2a30] dark:bg-[#16161b]">
-                        <button
-                          type="button"
-                          title="React"
-                          onClick={() => setReactOpenFor((v) => (v === m.id ? null : m.id))}
-                          className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
-                        >
-                          <HIcon icon={SmileIcon} size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          title="Reply"
-                          onClick={() => setReplyTo({ authorName: m.sender.name, body: mainBody })}
-                          className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
-                        >
-                          <HIcon icon={BubbleChatIcon} size={13} />
-                        </button>
-                        {reactOpenFor === m.id && (
-                          <div className="absolute bottom-8 left-0 z-20 flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1.5 py-1 dark:border-[#2a2a30] dark:bg-[#141418]">
-                            {QUICK_EMOJIS.map((em) => (
-                              <button
-                                key={em}
-                                type="button"
-                                onClick={() => toggleQuickEmoji(m.id, em)}
-                                className="flex h-6 w-6 items-center justify-center rounded-full text-[13px] hover:bg-[#f2f3f5] dark:hover:bg-[#232329]"
-                              >
-                                {em}
-                              </button>
-                            ))}
-                          </div>
+                  <div
+                    className={cn(
+                      "group relative flex max-w-[72%] flex-col",
+                      mine ? "items-end" : "items-start"
+                    )}
+                  >
+                    {/* Floating hover actions — zero layout shift, no dead hover gap */}
+                    {!isEditing && mine && (
+                      <div
+                        className={cn(
+                          "absolute right-full top-1/2 z-10 flex -translate-y-1/2 items-center pr-1.5 transition-opacity duration-100",
+                          "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto"
                         )}
+                      >
+                        <div className="flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 dark:border-[#2a2a30] dark:bg-[#16161b]">
+                          <button
+                            type="button"
+                            title="Edit message"
+                            onClick={() => {
+                              setEditingMsgId(m.id);
+                              setEditingBody(resolvedBody);
+                            }}
+                            className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+                          >
+                            <HIcon icon={PencilEdit01Icon} size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            title="Delete message"
+                            onClick={() => {
+                              if (confirm("Delete this message?")) deleteDmMsg.mutate(m.id);
+                            }}
+                            className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:bg-[#232329]"
+                          >
+                            <HIcon icon={Delete01Icon} size={13} />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {isEditing ? (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (!editingBody.trim()) return;
-                        editDmMsg.mutate({ id: m.id, body: editingBody.trim() });
-                      }}
-                      className="flex w-full min-w-[240px] gap-1.5"
-                    >
-                      <input
-                        autoFocus
-                        value={editingBody}
-                        onChange={(e) => setEditingBody(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") {
+                    {!isEditing && !mine && (
+                      <div
+                        className={cn(
+                          "absolute left-full top-1/2 z-10 flex -translate-y-1/2 items-center pl-1.5 transition-opacity duration-100",
+                          actionsVisible
+                            ? "opacity-100 pointer-events-auto"
+                            : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto"
+                        )}
+                      >
+                        <div className="relative flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1 py-0.5 dark:border-[#2a2a30] dark:bg-[#16161b]">
+                          <button
+                            type="button"
+                            title="React"
+                            onClick={() => setReactOpenFor((v) => (v === m.id ? null : m.id))}
+                            className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+                          >
+                            <HIcon icon={SmileIcon} size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            title="Reply"
+                            onClick={() => setReplyTo({ authorName: m.sender.name, body: mainBody })}
+                            className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
+                          >
+                            <HIcon icon={BubbleChatIcon} size={13} />
+                          </button>
+                          {reactOpenFor === m.id && (
+                            <div className="absolute bottom-8 left-0 z-20 flex items-center gap-0.5 rounded-full border border-[#e5e7eb] bg-white px-1.5 py-1 dark:border-[#2a2a30] dark:bg-[#141418]">
+                              {QUICK_EMOJIS.map((em) => (
+                                <button
+                                  key={em}
+                                  type="button"
+                                  onClick={() => toggleQuickEmoji(m.id, em)}
+                                  className="flex h-6 w-6 items-center justify-center rounded-full text-[13px] hover:bg-[#f2f3f5] dark:hover:bg-[#232329]"
+                                >
+                                  {em}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {isEditing ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!editingBody.trim()) return;
+                          editDmMsg.mutate({ id: m.id, body: editingBody.trim() });
+                        }}
+                        className="flex w-full min-w-[240px] gap-1.5"
+                      >
+                        <input
+                          autoFocus
+                          value={editingBody}
+                          onChange={(e) => setEditingBody(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              setEditingMsgId(null);
+                              setEditingBody("");
+                            }
+                          }}
+                          className="h-8 flex-1 rounded-full border border-[#e2e5ea] bg-white px-3 text-[12.5px] outline-none focus:border-[#a1a1aa] dark:border-[#27272c] dark:bg-[#111114] dark:text-white"
+                        />
+                        <button
+                          type="submit"
+                          disabled={editDmMsg.isPending}
+                          className="h-8 rounded-full bg-[#0b6ef6] px-3 text-[11.5px] font-medium text-white"
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
                             setEditingMsgId(null);
                             setEditingBody("");
-                          }
-                        }}
-                        className="h-8 flex-1 rounded-full border border-[#e2e5ea] bg-white px-3 text-[12.5px] outline-none focus:border-[#a1a1aa] dark:border-[#27272c] dark:bg-[#111114] dark:text-white"
-                      />
-                      <button
-                        type="submit"
-                        disabled={editDmMsg.isPending}
-                        className="h-8 rounded-full bg-[#0b6ef6] px-3 text-[11.5px] font-medium text-white"
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingMsgId(null);
-                          setEditingBody("");
-                        }}
-                        className="h-8 rounded-full border border-[#e5e7eb] bg-white px-2.5 text-[11.5px] text-[#52525b] dark:border-[#27272c] dark:bg-[#17171b]"
-                      >
-                        Cancel
-                      </button>
-                    </form>
-                  ) : (
-                    <div
-                      className={cn(
-                        "flow-root rounded-2xl px-3 py-1.5 text-[13px] leading-[1.4]",
-                        mine
-                          ? cn("bg-[#0b6ef6] text-white", isFirstInGroup && "rounded-tr-[4px]")
-                          : cn(
+                          }}
+                          className="h-8 rounded-full border border-[#e5e7eb] bg-white px-2.5 text-[11.5px] text-[#52525b] dark:border-[#27272c] dark:bg-[#17171b]"
+                        >
+                          Cancel
+                        </button>
+                      </form>
+                    ) : (
+                      <div
+                        className={cn(
+                          "flow-root rounded-2xl px-3 py-1.5 text-[13px] leading-[1.4]",
+                          mine
+                            ? cn("bg-[#0b6ef6] text-white", isFirstInGroup && "rounded-tr-[4px]")
+                            : cn(
                               "border border-[#e7e7ea]/90 bg-white text-[#0f172a] dark:border-[#2b2b34] dark:bg-[#1c1c23] dark:text-[#f4f4f5]",
                               isFirstInGroup && "rounded-tl-[4px]"
                             )
-                      )}
-                    >
-                      {quoteLine && (
-                        <div
-                          className={cn(
-                            "mb-1 rounded-[7px] border-l-2 px-2 py-0.5 text-[11px]",
-                            mine
-                              ? "border-white/70 bg-white/15 text-white/90"
-                              : "border-[#0b6ef6] bg-[#f4f5f7] text-[#52525b] dark:bg-[#141418] dark:text-[#a1a1aa]"
-                          )}
-                        >
-                          {quoteLine}
-                        </div>
-                      )}
-                      <span className="whitespace-pre-wrap break-words">{mainBody}</span>
-                      <span
-                        className={cn(
-                          "float-right ml-2 mt-[3px] inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] leading-none",
-                          mine ? "text-white/75" : "text-[#8b8f98]"
                         )}
                       >
-                        {m.isEncrypted && <HIcon icon={LockIcon} size={9} />}
-                        <span>{formatMsgTime(m.createdAt)}</span>
-                        {mine && (
-                          <HIcon
-                            icon={isDelivered ? TickDouble02Icon : Tick02Icon}
-                            size={12}
+                        {quoteLine && (
+                          <div
                             className={cn(
-                              "ml-0.5",
-                              isRead ? "text-[#7dd3fc]" : "text-white/75"
+                              "mb-1 rounded-[7px] border-l-2 px-2 py-0.5 text-[11px]",
+                              mine
+                                ? "border-white/70 bg-white/15 text-white/90"
+                                : "border-[#0b6ef6] bg-[#f4f5f7] text-[#52525b] dark:bg-[#141418] dark:text-[#a1a1aa]"
                             )}
-                          />
+                          >
+                            {quoteLine}
+                          </div>
                         )}
-                      </span>
-                    </div>
-                  )}
-
-                  {emojis.length > 0 && (
-                    <div className="mt-0.5 flex gap-1">
-                      {emojis.map((em) => (
-                        <button
-                          key={em}
-                          type="button"
-                          onClick={() => toggleQuickEmoji(m.id, em)}
-                          className="rounded-full border border-[#e5e7eb] bg-white px-1.5 py-0.5 text-[11px] dark:border-[#2a2a30] dark:bg-[#16161b]"
+                        <span className="whitespace-pre-wrap break-words">{mainBody}</span>
+                        <span
+                          className={cn(
+                            "float-right ml-2 mt-[3px] inline-flex items-center gap-0.5 whitespace-nowrap text-[10px] leading-none",
+                            mine ? "text-white/75" : "text-[#8b8f98]"
+                          )}
                         >
-                          {em}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                          {m.isEncrypted && <HIcon icon={LockIcon} size={9} />}
+                          <span>{formatMsgTime(m.createdAt)}</span>
+                          {mine && (
+                            <HIcon
+                              icon={isDelivered ? TickDouble02Icon : Tick02Icon}
+                              size={12}
+                              className={cn(
+                                "ml-0.5",
+                                isRead ? "text-[#7dd3fc]" : "text-white/75"
+                              )}
+                            />
+                          )}
+                        </span>
+                      </div>
+                    )}
+
+                    {emojis.length > 0 && (
+                      <div className="mt-0.5 flex gap-1">
+                        {emojis.map((em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onClick={() => toggleQuickEmoji(m.id, em)}
+                            className="rounded-full border border-[#e5e7eb] bg-white px-1.5 py-0.5 text-[11px] dark:border-[#2a2a30] dark:bg-[#16161b]"
+                          >
+                            {em}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -872,16 +900,16 @@ export function PersonalDmView({
         <div ref={endRef} />
       </div>
 
-      <ChatComposer
-        value={draft}
-        onChange={setDraft}
-        onSubmit={() => sendMsg.mutate()}
-        placeholder={peer ? `Message ${peer.name}` : "Write a message..."}
-        disabled={sendMsg.isPending}
-        floating
-        replyTo={replyTo}
-        onCancelReply={() => setReplyTo(null)}
-      />
+        <ChatComposer
+          value={draft}
+          onChange={setDraft}
+          onSubmit={() => sendMsg.mutate()}
+          placeholder={peer ? `Message ${peer.name}` : "Write a message..."}
+          disabled={sendMsg.isPending}
+          floating
+          replyTo={replyTo}
+          onCancelReply={() => setReplyTo(null)}
+        />
       </div>
 
       <E2EESetupDialog

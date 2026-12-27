@@ -6,6 +6,7 @@ import {
   BubbleChatIcon,
   Cancel01Icon,
   Delete01Icon,
+  GithubIcon,
   HashtagIcon,
   Link01Icon,
   LockIcon,
@@ -82,6 +83,58 @@ function formatMsgTime(iso: string): string {
   return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
+function formatDiscordStamp(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const datePart = d.toLocaleDateString([], {
+    month: "numeric",
+    day: "numeric",
+    year: "2-digit",
+  });
+  const timePart = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return `${datePart}, ${timePart}`;
+}
+
+function shortAuthorName(author: { username?: string | null; name: string }): string {
+  return author.username || author.name.trim().split(/\s+/)[0] || author.name;
+}
+
+function getDateKey(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function formatDateDivider(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((startOf(now) - startOf(d)) / 86400000);
+  if (diffDays === 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  return d.toLocaleDateString([], {
+    day: "numeric",
+    month: "short",
+    ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+  });
+}
+
+function loadDraftMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem("taskly_chat_drafts");
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveDraftMap(map: Record<string, string>) {
+  try {
+    localStorage.setItem("taskly_chat_drafts", JSON.stringify(map));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 function HIcon({
   icon,
   size = 14,
@@ -108,6 +161,7 @@ export function ChatPage() {
   const tabParam = params.get("tab") || "";
 
   const [draft, setDraft] = useState("");
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
   const [dmReplyTo, setDmReplyTo] = useState<{ authorName: string; body: string } | null>(null);
   const [forumTitleDraft, setForumTitleDraft] = useState("");
   const [threadParentId, setThreadParentId] = useState<string | null>(null);
@@ -147,6 +201,10 @@ export function ChatPage() {
 
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
+  const draftsRef = useRef<Record<string, string>>(loadDraftMap());
+  const prevChannelRef = useRef<string>("");
+  const prevLastMsgIdRef = useRef<string | null>(null);
+  const loadingOlderRef = useRef<boolean>(false);
 
   const { data: channels = [] } = useQuery({
     queryKey: ["channels", wid],
@@ -241,16 +299,14 @@ export function ChatPage() {
     setUnreadSince(null);
     setHasMoreHistory(false);
     setNextCursor(null);
+    setHighlightedMsgId(null);
+    // Restore persisted draft for this channel
+    setDraft(activeChannelId ? draftsRef.current[activeChannelId] ?? "" : "");
+    prevLastMsgIdRef.current = null;
     if (wid && activeChannelId) {
-      const cachedMembers = qc.getQueryData<{ userId: string; lastReadAt: string | null }[]>([
-        "channel-members",
-        wid,
-        activeChannelId,
-      ]);
       const chObj = channels.find((c) => c.id === activeChannelId);
-      const myPriorRead = cachedMembers?.find((cm) => cm.userId === user?.id)?.lastReadAt ?? null;
-      if (chObj && (chObj.unreadCount ?? 0) > 0 && myPriorRead) {
-        setUnreadSince(myPriorRead);
+      if (chObj && (chObj.unreadCount ?? 0) > 0 && chObj.lastReadAt) {
+        setUnreadSince(chObj.lastReadAt);
       }
       api.post(`/workspaces/${wid}/channels/${activeChannelId}/read`, {}).then(() => {
         qc.invalidateQueries({ queryKey: ["channels", wid] });
@@ -300,6 +356,7 @@ export function ChatPage() {
 
   const loadOlderMessages = async () => {
     if (!wid || !activeChannelId || !nextCursor || loadingOlder) return;
+    loadingOlderRef.current = true;
     setLoadingOlder(true);
     try {
       const apiBase = import.meta.env.VITE_API_URL || "/api/v1";
@@ -325,6 +382,9 @@ export function ChatPage() {
       toast.error(err instanceof Error ? err.message : "Could not load earlier messages");
     } finally {
       setLoadingOlder(false);
+      window.setTimeout(() => {
+        loadingOlderRef.current = false;
+      }, 150);
     }
   };
 
@@ -392,9 +452,55 @@ export function ChatPage() {
   );
   const threadTotalCount = threadParentId ? countDescendants(threadParentId) : 0;
 
+  const getThreadSummary = (id: string): { count: number; authors: MessageDTO["author"][]; lastAt: string | null } => {
+    const authorsMap = new Map<string, MessageDTO["author"]>();
+    let count = 0;
+    let lastAt: string | null = null;
+    const walk = (parentId: string) => {
+      for (const child of childrenByParent.get(parentId) ?? []) {
+        count += 1;
+        if (!authorsMap.has(child.author.id)) authorsMap.set(child.author.id, child.author);
+        if (!lastAt || child.createdAt > lastAt) lastAt = child.createdAt;
+        walk(child.id);
+      }
+    };
+    walk(id);
+    return { count, authors: Array.from(authorsMap.values()).slice(0, 3), lastAt };
+  };
+
+  const jumpToMessage = (target: MessageDTO) => {
+    const rootId = target.parentId ?? target.id;
+    if (target.parentId && activeChannel?.type !== "DM") {
+      setThreadParentId(target.parentId);
+    }
+    setRightPanel(null);
+    setSearchOpen(false);
+    window.setTimeout(() => {
+      const el = document.querySelector(`[data-msg-id="${rootId}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        setHighlightedMsgId(rootId);
+        window.setTimeout(() => {
+          setHighlightedMsgId((cur) => (cur === rootId ? null : cur));
+        }, 1800);
+      }
+    }, 60);
+  };
+
   useEffect(() => {
-    listEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [activeChannelId, topMessages.length]);
+    const lastId = topMessages[topMessages.length - 1]?.id ?? null;
+    if (loadingOlderRef.current) {
+      prevLastMsgIdRef.current = lastId;
+      return;
+    }
+    const switchedChannel = prevChannelRef.current !== activeChannelId;
+    const appendedNewBottom = Boolean(lastId && lastId !== prevLastMsgIdRef.current);
+    if (switchedChannel || appendedNewBottom) {
+      listEndRef.current?.scrollIntoView({ behavior: switchedChannel ? "auto" : "smooth" });
+    }
+    prevChannelRef.current = activeChannelId;
+    prevLastMsgIdRef.current = lastId;
+  }, [activeChannelId, topMessages]);
 
   useEffect(() => {
     let active = true;
@@ -522,6 +628,11 @@ export function ChatPage() {
 
   const handleDraftChange = (val: string) => {
     setDraft(val);
+    if (activeChannelId) {
+      if (val) draftsRef.current[activeChannelId] = val;
+      else delete draftsRef.current[activeChannelId];
+      saveDraftMap(draftsRef.current);
+    }
     emitTyping(val.trim().length > 0);
     if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
     typingTimerRef.current = window.setTimeout(() => emitTyping(false), 1800);
@@ -577,6 +688,10 @@ export function ChatPage() {
         }
       } else {
         setDraft("");
+        if (activeChannelId) {
+          delete draftsRef.current[activeChannelId];
+          saveDraftMap(draftsRef.current);
+        }
         setDmReplyTo(null);
         setForumTitleDraft("");
         emitTyping(false);
@@ -813,8 +928,38 @@ export function ChatPage() {
     );
 
     if (m.isSystem) {
+      const isGithub = /github|pull request|\bpr\b|issue #|commit|pushed|merged/i.test(m.body);
+      if (isGithub) {
+        return (
+          <div
+            key={m.id}
+            data-msg-id={m.id}
+            className="group relative -mx-5 flex items-start gap-2.5 px-5 py-1.5 transition-colors hover:bg-[#f4f4f5] dark:hover:bg-[#1e1e24]"
+          >
+            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]">
+              <HIcon icon={GithubIcon} size={14} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[13px] font-semibold text-[#0f172a] dark:text-white">
+                  GitHub
+                </span>
+                <span className="rounded bg-[#e7e8ec] px-1.5 py-0.5 text-[9.5px] font-medium text-[#52525b] dark:bg-[#232329] dark:text-[#a1a1aa]">
+                  App
+                </span>
+                <span className="text-[10.5px] text-[#8b8f98]">
+                  {formatDiscordStamp(m.createdAt)}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[13px] leading-[1.45] text-[#374151] dark:text-[#d4d4d8]">
+                {m.body}
+              </p>
+            </div>
+          </div>
+        );
+      }
       return (
-        <div key={m.id} className="flex justify-center py-1">
+        <div key={m.id} data-msg-id={m.id} className="flex justify-center py-1">
           <span className="rounded-full border border-[#eceef1] bg-[#f9f9f8] px-3 py-1 text-[11px] text-[#71717a] dark:border-[#232327] dark:bg-[#16161b] dark:text-[#a1a1aa]">
             {m.body}
           </span>
@@ -1112,7 +1257,9 @@ export function ChatPage() {
       </div>
     ) : null;
 
-    const totalReplies = countDescendants(m.id);
+    const threadMeta = getThreadSummary(m.id);
+    const totalReplies = threadMeta.count;
+    const isHighlighted = highlightedMsgId === m.id;
     const isReadByPeer =
       isDmChannel &&
       isAuthor &&
@@ -1122,95 +1269,100 @@ export function ChatPage() {
       isAuthor &&
       (isReadByPeer || Boolean(dmPeer && onlineUserIds.includes(dmPeer.id)));
 
-    // ---- Forum Topic Card layout (Channels with kind === "FORUM") ----
+    // ---- Forum Topic row (Discord anatomy: avatar left, username + date/time top, title + msg below, highlight ONLY on hover) ----
     if (!isDmChannel && isForumChannel) {
       return (
         <div
           key={m.id}
+          data-msg-id={m.id}
           onClick={() => {
             if (!isEditing) setThreadParentId(m.id);
           }}
-          className="group relative my-2 cursor-pointer rounded-[12px] border border-[#e5e7eb] bg-white p-3.5 transition hover:border-[#cbd5e1] hover:bg-[#fafafa] dark:border-[#232327] dark:bg-[#141418] dark:hover:border-[#34343c]"
+          className={cn(
+            "group relative -mx-5 flex cursor-pointer items-start justify-between gap-4 px-5 py-2 transition-colors",
+            isHighlighted
+              ? "bg-[#eef4ff]/70 dark:bg-[#17213a]/40"
+              : "hover:bg-[#f4f4f5] dark:hover:bg-[#1e1e24]"
+          )}
         >
           <div onClick={(e) => e.stopPropagation()}>{hoverActionsBar}</div>
-          <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <UserAvatar user={m.author} size="sm" className="mt-0.5 shrink-0" />
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <UserAvatar user={m.author} size="xs" />
-                <span className="text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]">
-                  {m.author.name}
+              <div className="flex flex-wrap items-baseline gap-2">
+                <span className="text-[13px] font-semibold text-[#0f172a] dark:text-white">
+                  {shortAuthorName(m.author)}
                 </span>
-                <span className="text-[10.5px] text-[#8b8f98]">{formatMsgTime(m.createdAt)}</span>
+                <span className="text-[10.5px] text-[#8b8f98]">
+                  {formatDiscordStamp(m.createdAt)}
+                </span>
                 {m.isPinned && (
-                  <span className="inline-flex items-center gap-0.5 rounded-full bg-[#eef4ff] px-1.5 py-0.5 text-[10px] font-medium text-[#0b6ef6]">
+                  <span className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-[#0b6ef6]">
                     <HIcon icon={PinIcon} size={9} /> Pinned
                   </span>
                 )}
+                {m.linkedTask && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openTask(m.linkedTask!.id);
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded bg-[#eef4ff] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#0b6ef6]"
+                  >
+                    {m.linkedTask.code}
+                  </button>
+                )}
               </div>
               {m.forumTitle && (
-                <h3 className="mt-1.5 text-[14px] font-semibold text-[#0f172a] dark:text-white">
+                <h3 className="mt-0.5 text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
                   {m.forumTitle}
                 </h3>
               )}
-              <div className="mt-1 text-[12.5px] leading-[1.45] text-[#52525b] dark:text-[#a1a1aa]">
-                <MessageText body={displayBody} />
+              <div className="mt-0.5 text-[13px] leading-[1.45] text-[#1f2937] dark:text-[#e4e4e7]">
+                <MessageText body={displayBody} className="inline" />
+                {m.editedAt && (
+                  <span className="ml-1.5 text-[10.5px] text-[#9ca3af]">(edited)</span>
+                )}
               </div>
             </div>
           </div>
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#f2f3f5] px-2.5 py-0.5 text-[11px] font-medium text-[#374151] dark:bg-[#232329] dark:text-[#d4d4d8]">
-              <HIcon icon={BubbleChatIcon} size={11} />
-              {totalReplies} {totalReplies === 1 ? "reply" : "replies"}
-            </span>
-            {reactionEntries.map(([emoji, ids]) => {
-              const mine = user ? ids.includes(user.id) : false;
-              return (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    reactMutation.mutate({ id: m.id, emoji });
-                  }}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]",
-                    mine
-                      ? "border-[#111113] bg-[#f1f2f4] font-medium text-[#0f172a]"
-                      : "border-[#e5e7eb] bg-white text-[#52525b]"
-                  )}
-                >
-                  <span>{emoji}</span>
-                  <span className="tabular-nums">{ids.length}</span>
-                </button>
-              );
-            })}
-            {m.linkedTask && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openTask(m.linkedTask!.id);
-                }}
-                className="inline-flex items-center gap-1 rounded-full border border-[#e5e7eb] bg-white px-2 py-0.5 text-[11px] text-[#374151]"
-              >
-                <span className="font-mono text-[10px] font-semibold text-[#0b6ef6]">
-                  {m.linkedTask.code}
+
+          {totalReplies > 0 && (
+            <div className="mt-1 flex shrink-0 items-center gap-1.5">
+              {threadMeta.authors.length > 0 && (
+                <span className="hidden -space-x-1.5 sm:flex">
+                  {threadMeta.authors.map((a) => (
+                    <UserAvatar
+                      key={a.id}
+                      user={a}
+                      size="xs"
+                      className="h-4 w-4 ring-1 ring-white dark:ring-[#111114]"
+                    />
+                  ))}
                 </span>
-                <span className="max-w-[180px] truncate">{m.linkedTask.title}</span>
-              </button>
-            )}
-          </div>
+              )}
+              <span className="inline-flex items-center gap-1 text-[11px] font-medium tabular-nums text-[#0b6ef6]">
+                <HIcon icon={BubbleChatIcon} size={11} />
+                {totalReplies}
+              </span>
+            </div>
+          )}
         </div>
       );
     }
 
-    // ---- Discord/Slack-style left-aligned full-width rows (standard Channels) ----
+    // ---- Discord-style channel row (avatar left, username + date/time top, msg below, highlight ONLY on hover) ----
     if (!isDmChannel) {
       return (
         <div
           key={m.id}
+          data-msg-id={m.id}
           className={cn(
-            "group relative -mx-5 flex items-start gap-2.5 px-5 transition-colors hover:bg-[#f6f6f7] dark:hover:bg-[#17171d]",
+            "group relative -mx-5 flex items-start gap-2.5 px-5 transition-colors",
+            isHighlighted
+              ? "bg-[#eef4ff]/70 dark:bg-[#17213a]/40"
+              : "hover:bg-[#f4f4f5] dark:hover:bg-[#1e1e24]",
             isFirstInGroup ? "mt-2 py-1 first:mt-0" : "py-0.5"
           )}
         >
@@ -1218,7 +1370,7 @@ export function ChatPage() {
           {isFirstInGroup ? (
             <UserAvatar user={m.author} size="sm" className="mt-0.5 shrink-0" />
           ) : (
-            <span className="w-7 shrink-0 pt-0.5 text-right text-[9.5px] text-transparent transition-colors group-hover:text-[#a1a1aa]">
+            <span className="w-7 shrink-0 pt-0.5 text-right text-[9.5px] text-transparent transition-colors group-hover:text-[#9ca3af]">
               {formatMsgTime(m.createdAt)}
             </span>
           )}
@@ -1226,18 +1378,15 @@ export function ChatPage() {
             {isFirstInGroup && (
               <div className="flex items-baseline gap-2">
                 <span className="text-[13px] font-semibold text-[#0f172a] dark:text-white">
-                  {m.author.name}
+                  {shortAuthorName(m.author)}
                 </span>
                 <span className="text-[10.5px] text-[#8b8f98]">
-                  {formatMsgTime(m.createdAt)}
+                  {formatDiscordStamp(m.createdAt)}
                 </span>
                 {m.isPinned && (
                   <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#0b6ef6]">
                     <HIcon icon={PinIcon} size={9} /> Pinned
                   </span>
-                )}
-                {m.editedAt && (
-                  <span className="text-[10px] text-[#9ca3af]">(edited)</span>
                 )}
               </div>
             )}
@@ -1281,7 +1430,10 @@ export function ChatPage() {
               </form>
             ) : (
               <div className="text-[13px] leading-[1.48] text-[#1f2937] dark:text-[#e4e4e7]">
-                <MessageText body={displayBody} />
+                <MessageText body={displayBody} className="inline" />
+                {m.editedAt && (
+                  <span className="ml-1.5 text-[10.5px] text-[#9ca3af]">(edited)</span>
+                )}
               </div>
             )}
             {m.linkedTask && (
@@ -1323,10 +1475,23 @@ export function ChatPage() {
               <button
                 type="button"
                 onClick={() => setThreadParentId(m.id)}
-                className="mt-1 inline-flex items-center gap-1 rounded-[7px] px-1.5 py-0.5 text-[11.5px] font-medium text-[#0b6ef6] transition hover:bg-[#eef4ff] dark:hover:bg-[#17213a]"
+                className="mt-1 inline-flex items-center gap-1.5 rounded-[7px] px-1.5 py-0.5 text-[11.5px] font-medium text-[#0b6ef6] transition hover:bg-[#eef4ff] dark:hover:bg-[#17213a]"
               >
-                <HIcon icon={BubbleChatIcon} size={12} />
-                {totalReplies} {totalReplies === 1 ? "reply" : "replies"}
+                {threadMeta.authors.length > 0 && (
+                  <span className="flex -space-x-1">
+                    {threadMeta.authors.map((a) => (
+                      <UserAvatar key={a.id} user={a} size="xs" className="h-4 w-4 ring-1 ring-white dark:ring-[#111114]" />
+                    ))}
+                  </span>
+                )}
+                <span>
+                  {totalReplies} {totalReplies === 1 ? "reply" : "replies"}
+                </span>
+                {threadMeta.lastAt && (
+                  <span className="text-[10.5px] font-normal text-[#8b8f98]">
+                    · Last reply {timeAgo(threadMeta.lastAt)}
+                  </span>
+                )}
               </button>
             )}
           </div>
@@ -1338,9 +1503,11 @@ export function ChatPage() {
     return (
       <div
         key={m.id}
+        data-msg-id={m.id}
         className={cn(
-          "flex items-start gap-2",
+          "flex items-start gap-2 rounded-[10px] transition-colors",
           isAuthor ? "justify-end" : "justify-start",
+          isHighlighted && "bg-[#eef4ff]/60 p-1 dark:bg-[#17213a]/40",
           isFirstInGroup ? "mt-2.5 first:mt-0" : "mt-1"
         )}
       >
@@ -1853,9 +2020,7 @@ export function ChatPage() {
                   searchHits.map((hit) => (
                     <div
                       key={hit.id}
-                      onClick={() => {
-                        if (activeChannel.type !== "DM") setThreadParentId(hit.parentId ?? hit.id);
-                      }}
+                      onClick={() => jumpToMessage(hit)}
                       className="cursor-pointer rounded-[8px] border border-[#eceef1] bg-white px-2.5 py-1.5 text-[12px] hover:bg-[#f2f3f5] dark:border-[#232327] dark:bg-[#111114]"
                     >
                       <div className="flex items-center justify-between gap-2 text-[11px] text-[#8b8f98]">
@@ -1945,11 +2110,30 @@ export function ChatPage() {
           ) : (
             topMessages.map((m, idx) => {
               const prev = idx > 0 ? topMessages[idx - 1] : null;
+              const showDateDivider =
+                !prev || getDateKey(prev.createdAt) !== getDateKey(m.createdAt);
               const isFirstInGroup =
-                !prev || prev.author.id !== m.author.id || prev.isSystem;
+                !prev ||
+                prev.author.id !== m.author.id ||
+                prev.isSystem ||
+                showDateDivider;
               const showUnreadDivider = firstUnreadMsgId === m.id;
               return (
                 <div key={m.id}>
+                  {showDateDivider && (
+                    <div className="my-3 flex justify-center">
+                      <span
+                        className={cn(
+                          "rounded-full border px-3 py-0.5 text-[11px] font-medium",
+                          activeChannel.type === "DM"
+                            ? "border-[#e5e7eb]/80 bg-white/85 text-[#52525b] backdrop-blur-[2px] dark:border-[#2a2a33] dark:bg-[#1c1c23]/90 dark:text-[#a1a1aa]"
+                            : "border-[#eceef1] bg-[#fafafa] text-[#71717a] dark:border-[#232327] dark:bg-[#17171b] dark:text-[#a1a1aa]"
+                        )}
+                      >
+                        {formatDateDivider(m.createdAt)}
+                      </span>
+                    </div>
+                  )}
                   {showUnreadDivider && (
                     <div className="my-2.5 flex items-center gap-2">
                       <span className="h-[1px] flex-1 bg-rose-300/80 dark:bg-rose-700/60" />
@@ -2068,9 +2252,20 @@ export function ChatPage() {
         </div>
       </div>
 
+      {/* Mobile Backdrop for Slide-Over Drawers */}
+      {(rightPanel || (activeChannel.type !== "DM" && threadParent)) && (
+        <div
+          className="fixed inset-0 z-30 bg-black/25 md:hidden"
+          onClick={() => {
+            setRightPanel(null);
+            setThreadParentId(null);
+          }}
+        />
+      )}
+
       {/* Right-Side Shared Links Drawer */}
       {!threadParent && rightPanel === "links" && (
-        <div className="hidden w-[320px] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:flex dark:border-[#232327] dark:bg-[#0f0f13]">
+        <div className="fixed inset-y-0 right-0 z-40 flex w-[min(320px,92vw)] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:static md:w-[320px] dark:border-[#232327] dark:bg-[#0f0f13]">
           <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-4 dark:border-[#232327]">
             <div className="flex items-center gap-1.5">
               <HIcon icon={Link01Icon} size={14} className="text-[#71717a]" />
@@ -2089,9 +2284,9 @@ export function ChatPage() {
               <HIcon icon={Cancel01Icon} size={14} />
             </button>
           </div>
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="min-h-0 flex-1 divide-y divide-[#eceef1] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden dark:divide-[#232327]">
             {sharedLinks.length === 0 ? (
-              <p className="py-10 text-center text-[12px] text-[#8b8f98]">
+              <p className="px-4 py-10 text-center text-[12px] text-[#8b8f98]">
                 No links shared yet.
               </p>
             ) : (
@@ -2101,7 +2296,7 @@ export function ChatPage() {
                   href={lnk.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="block rounded-[10px] border border-[#e5e7eb] bg-white p-2.5 transition hover:border-[#cbd5e1] dark:border-[#232327] dark:bg-[#141418]"
+                  className="block px-4 py-2.5 transition hover:bg-[#f2f3f5]/70 dark:hover:bg-[#17171d]"
                 >
                   <p className="truncate text-[12px] font-semibold text-[#0b6ef6]">
                     {lnk.host}
@@ -2121,7 +2316,7 @@ export function ChatPage() {
 
       {/* Right-Side Pinned Messages Drawer */}
       {!threadParent && rightPanel === "pins" && (
-        <div className="hidden w-[340px] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:flex dark:border-[#232327] dark:bg-[#0f0f13]">
+        <div className="fixed inset-y-0 right-0 z-40 flex w-[min(340px,92vw)] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:static md:w-[340px] dark:border-[#232327] dark:bg-[#0f0f13]">
           <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-4 dark:border-[#232327]">
             <div className="flex items-center gap-1.5">
               <HIcon icon={PinIcon} size={14} className="text-[#71717a]" />
@@ -2140,16 +2335,17 @@ export function ChatPage() {
               <HIcon icon={Cancel01Icon} size={14} />
             </button>
           </div>
-          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="min-h-0 flex-1 divide-y divide-[#eceef1] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden dark:divide-[#232327]">
             {pinnedMessages.length === 0 ? (
-              <p className="py-10 text-center text-[12px] text-[#8b8f98]">
+              <p className="px-4 py-10 text-center text-[12px] text-[#8b8f98]">
                 No pinned messages yet.
               </p>
             ) : (
               pinnedMessages.map((pm) => (
                 <div
                   key={pm.id}
-                  className="rounded-[10px] border border-[#e5e7eb] bg-white p-2.5 dark:border-[#232327] dark:bg-[#141418]"
+                  onClick={() => jumpToMessage(pm)}
+                  className="cursor-pointer px-4 py-2.5 transition hover:bg-[#f2f3f5]/70 dark:hover:bg-[#17171d]"
                 >
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1.5">
@@ -2161,7 +2357,10 @@ export function ChatPage() {
                     {can("projects:manage") && (
                       <button
                         type="button"
-                        onClick={() => pinMutation.mutate(pm.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          pinMutation.mutate(pm.id);
+                        }}
                         title="Unpin"
                         className="text-[#8b8f98] hover:text-rose-600"
                       >
@@ -2184,8 +2383,22 @@ export function ChatPage() {
           (m) => !channelMembers.some((cm) => cm.userId === m.userId)
         );
         const canRemoveOthers = can("projects:manage");
-        const onlineList = channelMembers.filter((cm) => onlineUserIds.includes(cm.userId));
-        const offlineList = channelMembers.filter((cm) => !onlineUserIds.includes(cm.userId));
+        const roleGroups: { key: string; label: string; rows: typeof channelMembers }[] = [
+          { key: "OWNER", label: "Owner", rows: [] },
+          { key: "ADMIN", label: "Admins", rows: [] },
+          { key: "TEAM_LEAD", label: "Team leads", rows: [] },
+          { key: "MEMBER", label: "Members", rows: [] },
+          { key: "VIEWER", label: "Viewers", rows: [] },
+        ];
+        const byKey = new Map(roleGroups.map((g) => [g.key, g]));
+        const sortedMembers = [...channelMembers].sort(
+          (a, b) =>
+            Number(onlineUserIds.includes(b.userId)) -
+            Number(onlineUserIds.includes(a.userId))
+        );
+        for (const cm of sortedMembers) {
+          (byKey.get(cm.role || "MEMBER") ?? byKey.get("MEMBER")!).rows.push(cm);
+        }
 
         const renderMemberRow = (cm: (typeof channelMembers)[number]) => {
           const isSelf = cm.userId === user?.id;
@@ -2228,7 +2441,7 @@ export function ChatPage() {
         };
 
         return (
-          <div className="hidden w-[300px] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:flex dark:border-[#232327] dark:bg-[#0f0f13]">
+          <div className="fixed inset-y-0 right-0 z-40 flex w-[min(300px,92vw)] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:static md:w-[300px] dark:border-[#232327] dark:bg-[#0f0f13]">
             <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-4 dark:border-[#232327]">
               <div className="flex items-center gap-1.5">
                 <HIcon icon={UserGroupIcon} size={14} className="text-[#71717a]" />
@@ -2304,22 +2517,16 @@ export function ChatPage() {
             )}
 
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {onlineList.length > 0 && (
-                <div className="space-y-0.5">
-                  <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
-                    Online — {onlineList.length}
-                  </p>
-                  {onlineList.map(renderMemberRow)}
-                </div>
-              )}
-              {offlineList.length > 0 && (
-                <div className="space-y-0.5">
-                  <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
-                    Offline — {offlineList.length}
-                  </p>
-                  {offlineList.map(renderMemberRow)}
-                </div>
-              )}
+              {roleGroups
+                .filter((g) => g.rows.length > 0)
+                .map((g) => (
+                  <div key={g.key} className="space-y-0.5">
+                    <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">
+                      {g.label} — {g.rows.length}
+                    </p>
+                    {g.rows.map(renderMemberRow)}
+                  </div>
+                ))}
               {channelMembers.length === 0 && (
                 <p className="py-6 text-center text-[12px] text-[#8b8f98]">
                   No explicit members yet.
@@ -2427,7 +2634,7 @@ export function ChatPage() {
         };
 
         return (
-          <div className="hidden w-[400px] max-w-[46vw] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:flex dark:border-[#232327] dark:bg-[#0f0f13]">
+          <div className="fixed inset-y-0 right-0 z-40 flex w-[min(400px,92vw)] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:static md:w-[400px] md:max-w-[46vw] dark:border-[#232327] dark:bg-[#0f0f13]">
             <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-4 dark:border-[#232327]">
               <div className="flex items-center gap-1.5">
                 <HIcon icon={BubbleChatIcon} size={14} className="text-[#71717a]" />

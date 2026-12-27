@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
@@ -63,6 +63,14 @@ export function ChatComposer({
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [value]);
 
   const handlePickedFile = (file: File | undefined, kind: "Image" | "File") => {
     if (!file) return;
@@ -186,7 +194,7 @@ export function ChatComposer({
           onSubmit();
         }}
         className={cn(
-          "flex h-[44px] items-center gap-1 rounded-full border border-[#e2e5ea] px-1.5 transition focus-within:border-[#a1a1aa] dark:border-[#2d2d36] dark:focus-within:border-[#52525b]",
+          "flex min-h-[44px] items-end gap-1 rounded-[22px] border border-[#e2e5ea] px-1.5 py-1.5 transition focus-within:border-[#a1a1aa] dark:border-[#2d2d36] dark:focus-within:border-[#52525b]",
           floating
             ? "bg-white dark:bg-[#1c1c22]"
             : "bg-[#fafafa] focus-within:bg-white dark:bg-[#17171b] dark:focus-within:bg-[#141418]"
@@ -244,11 +252,19 @@ export function ChatComposer({
           </PopoverPrimitive.Portal>
         </PopoverPrimitive.Root>
 
-        <input
+        <textarea
+          ref={textareaRef}
+          rows={1}
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              if (value.trim() && !disabled) onSubmit();
+            }
+          }}
           placeholder={listening ? "Listening... speak now" : placeholder}
-          className="h-full min-w-0 flex-1 bg-transparent px-1 text-[13px] text-[#0f172a] outline-none placeholder:text-[#9ca3af] dark:text-white"
+          className="max-h-[140px] min-h-[30px] min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-[13px] leading-[1.4] text-[#0f172a] outline-none placeholder:text-[#9ca3af] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden dark:text-white"
         />
 
         {/* Voice-to-text Mic button inside pill */}
