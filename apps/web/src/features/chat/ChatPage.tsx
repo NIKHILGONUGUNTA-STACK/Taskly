@@ -7,6 +7,7 @@ import {
   Cancel01Icon,
   Delete01Icon,
   HashtagIcon,
+  Link01Icon,
   LockIcon,
   Logout01Icon,
   Megaphone01Icon,
@@ -119,7 +120,8 @@ export function ChatPage() {
   const [editingBody, setEditingBody] = useState("");
   const [reactOpenFor, setReactOpenFor] = useState<string | null>(null);
 
-  const [rightPanel, setRightPanel] = useState<"pins" | "members" | null>(null);
+  const [rightPanel, setRightPanel] = useState<"pins" | "members" | "links" | null>(null);
+  const [unreadSince, setUnreadSince] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [channelSearchQ, setChannelSearchQ] = useState("");
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
@@ -236,9 +238,20 @@ export function ChatPage() {
     setForumTitleDraft("");
     setDmReplyTo(null);
     setRightPanel(null);
+    setUnreadSince(null);
     setHasMoreHistory(false);
     setNextCursor(null);
     if (wid && activeChannelId) {
+      const cachedMembers = qc.getQueryData<{ userId: string; lastReadAt: string | null }[]>([
+        "channel-members",
+        wid,
+        activeChannelId,
+      ]);
+      const chObj = channels.find((c) => c.id === activeChannelId);
+      const myPriorRead = cachedMembers?.find((cm) => cm.userId === user?.id)?.lastReadAt ?? null;
+      if (chObj && (chObj.unreadCount ?? 0) > 0 && myPriorRead) {
+        setUnreadSince(myPriorRead);
+      }
       api.post(`/workspaces/${wid}/channels/${activeChannelId}/read`, {}).then(() => {
         qc.invalidateQueries({ queryKey: ["channels", wid] });
       }).catch(() => {});
@@ -317,6 +330,38 @@ export function ChatPage() {
 
   // Build full recursive parent -> children map for Reddit-style nested threads
   const topMessages = useMemo(() => messages.filter((m) => !m.parentId), [messages]);
+  const sharedLinks = useMemo(() => {
+    const urlRe = /https?:\/\/[^\s<>()]+/gi;
+    const seen = new Set<string>();
+    const out: { url: string; host: string; author: MessageDTO["author"]; createdAt: string; msgId: string }[] = [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.isEncrypted) continue;
+      const matches = m.body.match(urlRe);
+      if (!matches) continue;
+      for (const raw of matches) {
+        const clean = raw.replace(/[.,;!?]+$/, "");
+        if (seen.has(clean)) continue;
+        seen.add(clean);
+        let host = clean;
+        try {
+          host = new URL(clean).hostname.replace(/^www\./, "");
+        } catch {
+          // keep raw
+        }
+        out.push({ url: clean, host, author: m.author, createdAt: m.createdAt, msgId: m.id });
+      }
+    }
+    return out;
+  }, [messages]);
+  const firstUnreadMsgId = useMemo(() => {
+    if (!unreadSince) return null;
+    const cutoff = new Date(unreadSince).getTime();
+    const hit = topMessages.find(
+      (m) => m.author.id !== user?.id && !m.isSystem && new Date(m.createdAt).getTime() > cutoff
+    );
+    return hit?.id ?? null;
+  }, [unreadSince, topMessages, user?.id]);
   const childrenByParent = useMemo(() => {
     const map = new Map<string, MessageDTO[]>();
     for (const m of messages) {
@@ -956,11 +1001,14 @@ export function ChatPage() {
     }
 
     const isDmChannel = activeChannel.type === "DM";
+    const isForumChannel = activeChannel.kind === "FORUM";
     const hoverActionsBar = !isEditing ? (
       <div
         className={cn(
-          "absolute top-1/2 z-10 flex -translate-y-1/2 items-center transition-opacity duration-100",
-          isAuthor ? "right-full pr-1.5" : "left-full pl-1.5",
+          "absolute z-10 flex items-center transition-opacity duration-100",
+          isDmChannel
+            ? cn("top-1/2 -translate-y-1/2", isAuthor ? "right-full pr-1.5" : "left-full pl-1.5")
+            : "right-4 -top-2.5",
           reactOpenFor === m.id
             ? "opacity-100 pointer-events-auto"
             : "opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto"
@@ -1074,6 +1122,219 @@ export function ChatPage() {
       isAuthor &&
       (isReadByPeer || Boolean(dmPeer && onlineUserIds.includes(dmPeer.id)));
 
+    // ---- Forum Topic Card layout (Channels with kind === "FORUM") ----
+    if (!isDmChannel && isForumChannel) {
+      return (
+        <div
+          key={m.id}
+          onClick={() => {
+            if (!isEditing) setThreadParentId(m.id);
+          }}
+          className="group relative my-2 cursor-pointer rounded-[12px] border border-[#e5e7eb] bg-white p-3.5 transition hover:border-[#cbd5e1] hover:bg-[#fafafa] dark:border-[#232327] dark:bg-[#141418] dark:hover:border-[#34343c]"
+        >
+          <div onClick={(e) => e.stopPropagation()}>{hoverActionsBar}</div>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <UserAvatar user={m.author} size="xs" />
+                <span className="text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]">
+                  {m.author.name}
+                </span>
+                <span className="text-[10.5px] text-[#8b8f98]">{formatMsgTime(m.createdAt)}</span>
+                {m.isPinned && (
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-[#eef4ff] px-1.5 py-0.5 text-[10px] font-medium text-[#0b6ef6]">
+                    <HIcon icon={PinIcon} size={9} /> Pinned
+                  </span>
+                )}
+              </div>
+              {m.forumTitle && (
+                <h3 className="mt-1.5 text-[14px] font-semibold text-[#0f172a] dark:text-white">
+                  {m.forumTitle}
+                </h3>
+              )}
+              <div className="mt-1 text-[12.5px] leading-[1.45] text-[#52525b] dark:text-[#a1a1aa]">
+                <MessageText body={displayBody} />
+              </div>
+            </div>
+          </div>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#f2f3f5] px-2.5 py-0.5 text-[11px] font-medium text-[#374151] dark:bg-[#232329] dark:text-[#d4d4d8]">
+              <HIcon icon={BubbleChatIcon} size={11} />
+              {totalReplies} {totalReplies === 1 ? "reply" : "replies"}
+            </span>
+            {reactionEntries.map(([emoji, ids]) => {
+              const mine = user ? ids.includes(user.id) : false;
+              return (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    reactMutation.mutate({ id: m.id, emoji });
+                  }}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]",
+                    mine
+                      ? "border-[#111113] bg-[#f1f2f4] font-medium text-[#0f172a]"
+                      : "border-[#e5e7eb] bg-white text-[#52525b]"
+                  )}
+                >
+                  <span>{emoji}</span>
+                  <span className="tabular-nums">{ids.length}</span>
+                </button>
+              );
+            })}
+            {m.linkedTask && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openTask(m.linkedTask!.id);
+                }}
+                className="inline-flex items-center gap-1 rounded-full border border-[#e5e7eb] bg-white px-2 py-0.5 text-[11px] text-[#374151]"
+              >
+                <span className="font-mono text-[10px] font-semibold text-[#0b6ef6]">
+                  {m.linkedTask.code}
+                </span>
+                <span className="max-w-[180px] truncate">{m.linkedTask.title}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ---- Discord/Slack-style left-aligned full-width rows (standard Channels) ----
+    if (!isDmChannel) {
+      return (
+        <div
+          key={m.id}
+          className={cn(
+            "group relative -mx-5 flex items-start gap-2.5 px-5 transition-colors hover:bg-[#f6f6f7] dark:hover:bg-[#17171d]",
+            isFirstInGroup ? "mt-2 py-1 first:mt-0" : "py-0.5"
+          )}
+        >
+          {hoverActionsBar}
+          {isFirstInGroup ? (
+            <UserAvatar user={m.author} size="sm" className="mt-0.5 shrink-0" />
+          ) : (
+            <span className="w-7 shrink-0 pt-0.5 text-right text-[9.5px] text-transparent transition-colors group-hover:text-[#a1a1aa]">
+              {formatMsgTime(m.createdAt)}
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
+            {isFirstInGroup && (
+              <div className="flex items-baseline gap-2">
+                <span className="text-[13px] font-semibold text-[#0f172a] dark:text-white">
+                  {m.author.name}
+                </span>
+                <span className="text-[10.5px] text-[#8b8f98]">
+                  {formatMsgTime(m.createdAt)}
+                </span>
+                {m.isPinned && (
+                  <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#0b6ef6]">
+                    <HIcon icon={PinIcon} size={9} /> Pinned
+                  </span>
+                )}
+                {m.editedAt && (
+                  <span className="text-[10px] text-[#9ca3af]">(edited)</span>
+                )}
+              </div>
+            )}
+            {isEditing ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!editingBody.trim()) return;
+                  editMsgMutation.mutate({ id: m.id, body: editingBody.trim() });
+                }}
+                className="mt-1 flex max-w-xl gap-1.5"
+              >
+                <input
+                  autoFocus
+                  value={editingBody}
+                  onChange={(e) => setEditingBody(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setEditingMsgId(null);
+                      setEditingBody("");
+                    }
+                  }}
+                  className="h-8 flex-1 rounded-[8px] border border-[#e2e5ea] bg-white px-2.5 text-[12.5px] outline-none focus:border-[#a1a1aa] dark:border-[#27272c] dark:bg-[#111114] dark:text-white"
+                />
+                <button
+                  type="submit"
+                  className="h-8 rounded-[8px] bg-[#0b6ef6] px-3 text-[11.5px] font-medium text-white"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingMsgId(null);
+                    setEditingBody("");
+                  }}
+                  className="h-8 rounded-[8px] border border-[#e5e7eb] px-2.5 text-[11.5px] text-[#52525b]"
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <div className="text-[13px] leading-[1.48] text-[#1f2937] dark:text-[#e4e4e7]">
+                <MessageText body={displayBody} />
+              </div>
+            )}
+            {m.linkedTask && (
+              <button
+                type="button"
+                onClick={() => openTask(m.linkedTask!.id)}
+                className="mt-1 inline-flex items-center gap-1.5 rounded-[7px] border border-[#e5e7eb] bg-white px-2 py-0.5 text-[11.5px] text-[#374151] hover:bg-[#f2f3f5] dark:border-[#2a2a30] dark:bg-[#111114] dark:text-[#d4d4d8]"
+              >
+                <span className="font-mono text-[10.5px] font-semibold text-[#0b6ef6]">
+                  {m.linkedTask.code}
+                </span>
+                <span className="max-w-[260px] truncate">{m.linkedTask.title}</span>
+              </button>
+            )}
+            {reactionEntries.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {reactionEntries.map(([emoji, ids]) => {
+                  const mine = user ? ids.includes(user.id) : false;
+                  return (
+                    <button
+                      key={emoji}
+                      type="button"
+                      onClick={() => reactMutation.mutate({ id: m.id, emoji })}
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition",
+                        mine
+                          ? "border-[#111113] bg-[#f1f2f4] font-medium text-[#0f172a] dark:border-white dark:bg-[#232329] dark:text-white"
+                          : "border-[#e5e7eb] bg-white text-[#52525b] hover:bg-[#f5f6f8] dark:border-[#27272c] dark:bg-[#141418] dark:text-[#a1a1aa]"
+                      )}
+                    >
+                      <span>{emoji}</span>
+                      <span className="tabular-nums">{ids.length}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {totalReplies > 0 && (
+              <button
+                type="button"
+                onClick={() => setThreadParentId(m.id)}
+                className="mt-1 inline-flex items-center gap-1 rounded-[7px] px-1.5 py-0.5 text-[11.5px] font-medium text-[#0b6ef6] transition hover:bg-[#eef4ff] dark:hover:bg-[#17213a]"
+              >
+                <HIcon icon={BubbleChatIcon} size={12} />
+                {totalReplies} {totalReplies === 1 ? "reply" : "replies"}
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ---- WhatsApp-style bubbles (1:1 workspace DM channels) ----
     return (
       <div
         key={m.id}
@@ -1405,6 +1666,28 @@ export function ChatPage() {
             </button>
 
             {activeChannel.type !== "DM" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setThreadParentId(null);
+                  setRightPanel((v) => (v === "links" ? null : "links"));
+                }}
+                title="Shared links"
+                className={cn(
+                  "inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium transition",
+                  rightPanel === "links"
+                    ? "bg-[#e9eaee] text-[#0f172a] dark:bg-[#25252d] dark:text-white"
+                    : "text-[#71717a] hover:bg-[#f2f3f5] dark:hover:bg-[#1e1e24]"
+                )}
+              >
+                <HIcon icon={Link01Icon} size={13} />
+                {sharedLinks.length > 0 && (
+                  <span className="tabular-nums">{sharedLinks.length}</span>
+                )}
+              </button>
+            )}
+
+            {activeChannel.type !== "DM" && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
@@ -1664,7 +1947,21 @@ export function ChatPage() {
               const prev = idx > 0 ? topMessages[idx - 1] : null;
               const isFirstInGroup =
                 !prev || prev.author.id !== m.author.id || prev.isSystem;
-              return renderMessageRow(m, false, isFirstInGroup);
+              const showUnreadDivider = firstUnreadMsgId === m.id;
+              return (
+                <div key={m.id}>
+                  {showUnreadDivider && (
+                    <div className="my-2.5 flex items-center gap-2">
+                      <span className="h-[1px] flex-1 bg-rose-300/80 dark:bg-rose-700/60" />
+                      <span className="text-[10.5px] font-semibold text-rose-500">
+                        New messages
+                      </span>
+                      <span className="h-[1px] flex-1 bg-rose-300/80 dark:bg-rose-700/60" />
+                    </div>
+                  )}
+                  {renderMessageRow(m, false, isFirstInGroup)}
+                </div>
+              );
             })
           )}
           <div ref={listEndRef} />
@@ -1770,6 +2067,57 @@ export function ChatPage() {
           ))}
         </div>
       </div>
+
+      {/* Right-Side Shared Links Drawer */}
+      {!threadParent && rightPanel === "links" && (
+        <div className="hidden w-[320px] shrink-0 flex-col border-l border-[#eceef1] bg-[#fafafa] md:flex dark:border-[#232327] dark:bg-[#0f0f13]">
+          <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-4 dark:border-[#232327]">
+            <div className="flex items-center gap-1.5">
+              <HIcon icon={Link01Icon} size={14} className="text-[#71717a]" />
+              <span className="text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
+                Shared links
+              </span>
+              <span className="text-[11px] tabular-nums text-[#8b8f98]">
+                {sharedLinks.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRightPanel(null)}
+              className="flex h-6 w-6 items-center justify-center rounded-[6px] text-[#71717a] hover:bg-[#eceef1]"
+            >
+              <HIcon icon={Cancel01Icon} size={14} />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {sharedLinks.length === 0 ? (
+              <p className="py-10 text-center text-[12px] text-[#8b8f98]">
+                No links shared yet.
+              </p>
+            ) : (
+              sharedLinks.map((lnk) => (
+                <a
+                  key={lnk.url}
+                  href={lnk.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block rounded-[10px] border border-[#e5e7eb] bg-white p-2.5 transition hover:border-[#cbd5e1] dark:border-[#232327] dark:bg-[#141418]"
+                >
+                  <p className="truncate text-[12px] font-semibold text-[#0b6ef6]">
+                    {lnk.host}
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-[#52525b] dark:text-[#a1a1aa]">
+                    {lnk.url}
+                  </p>
+                  <p className="mt-1 text-[10px] text-[#8b8f98]">
+                    {lnk.author.name} · {timeAgo(lnk.createdAt)}
+                  </p>
+                </a>
+              ))
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Right-Side Pinned Messages Drawer */}
       {!threadParent && rightPanel === "pins" && (

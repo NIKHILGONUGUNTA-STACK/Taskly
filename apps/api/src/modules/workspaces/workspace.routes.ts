@@ -151,6 +151,20 @@ workspaceRouter.post(
   validateBody(createWorkspaceSchema),
   asyncHandler(async (req, res) => {
     const { name, description, type } = req.body;
+    const ownedCount = await prisma.workspaceMember.count({
+      where: {
+        userId: req.user!.id,
+        role: "OWNER",
+        workspace: { type },
+      },
+    });
+    if (type === "PERSONAL" && ownedCount >= 1) {
+      throw AppError.badRequest("Each account can have only 1 Personal Plan workspace");
+    }
+    if (type === "TEAM" && ownedCount >= 2) {
+      throw AppError.badRequest("Each account can own at most 2 Team Plan workspaces");
+    }
+
     const ws = await prisma.workspace.create({
       data: {
         name,
