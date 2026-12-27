@@ -330,14 +330,24 @@ export const createDependencySchema = z.object({
 });
 
 export const createMessageSchema = z.object({
-  body: z.string().trim().min(1).max(4000),
+  body: z.string().trim().min(1).max(12000),
   forumTitle: z.string().trim().min(1).max(140).nullable().optional(),
   parentId: z.string().cuid().nullable().optional(),
   linkedTaskId: z.string().cuid().nullable().optional(),
+  isEncrypted: z.boolean().optional(),
+  encryptionAlgo: z.string().trim().max(80).nullable().optional(),
+  encryptionIv: z.string().trim().max(128).nullable().optional(),
+  senderKeyVersion: z.number().int().min(1).nullable().optional(),
+  recipientKeyVersion: z.number().int().min(1).nullable().optional(),
 });
 
 export const updateMessageSchema = z.object({
-  body: z.string().trim().min(1).max(4000),
+  body: z.string().trim().min(1).max(12000),
+  isEncrypted: z.boolean().optional(),
+  encryptionAlgo: z.string().trim().max(80).nullable().optional(),
+  encryptionIv: z.string().trim().max(128).nullable().optional(),
+  senderKeyVersion: z.number().int().min(1).nullable().optional(),
+  recipientKeyVersion: z.number().int().min(1).nullable().optional(),
 });
 
 export const reactMessageSchema = z.object({

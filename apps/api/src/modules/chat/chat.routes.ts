@@ -61,6 +61,11 @@ function serializeMessage(m: {
   channelId: string;
   forumTitle: string | null;
   body: string;
+  isEncrypted: boolean;
+  encryptionAlgo: string | null;
+  encryptionIv: string | null;
+  senderKeyVersion: number | null;
+  recipientKeyVersion: number | null;
   parentId: string | null;
   linkedTaskId: string | null;
   linkedTask: { id: string; code: string; title: string; status: string } | null;
@@ -79,6 +84,11 @@ function serializeMessage(m: {
     channelId: m.channelId,
     forumTitle: m.forumTitle,
     body: m.body,
+    isEncrypted: m.isEncrypted,
+    encryptionAlgo: m.encryptionAlgo,
+    encryptionIv: m.encryptionIv,
+    senderKeyVersion: m.senderKeyVersion,
+    recipientKeyVersion: m.recipientKeyVersion,
     parentId: m.parentId,
     linkedTaskId: m.linkedTaskId,
     linkedTask: m.linkedTask,
@@ -278,7 +288,7 @@ chatRouter.get(
         messages: {
           orderBy: { createdAt: "desc" },
           take: 1,
-          select: { body: true, createdAt: true },
+          select: { body: true, isEncrypted: true, createdAt: true },
         },
       },
       orderBy: [{ sortOrder: "asc" }, { type: "asc" }, { name: "asc" }],
@@ -335,7 +345,11 @@ chatRouter.get(
           notifyLevel: c.members[0]?.notifyLevel ?? "ALL",
           unreadCount: stats[idx].unreadCount,
           lastMessageAt: stats[idx].latestVisible?.createdAt.toISOString() ?? null,
-          lastMessagePreview: stats[idx].latestVisible?.body.slice(0, 80) ?? null,
+          lastMessagePreview: stats[idx].latestVisible
+            ? stats[idx].latestVisible!.isEncrypted
+              ? "Encrypted message"
+              : stats[idx].latestVisible!.body.slice(0, 80)
+            : null,
         })
       )
     );
@@ -747,6 +761,7 @@ chatRouter.get(
     const hits = await prisma.message.findMany({
       where: {
         channelId: channel.id,
+        isEncrypted: false,
         ...(cutoff ? { createdAt: { gte: cutoff } } : {}),
         OR: [
           { body: { contains: q, mode: "insensitive" } },
@@ -787,12 +802,22 @@ chatRouter.post(
       );
     }
 
+    const isEncrypted = Boolean(req.body.isEncrypted);
+    if (isEncrypted && (!req.body.encryptionIv || !req.body.encryptionAlgo)) {
+      throw AppError.badRequest("Encrypted message is missing IV or algorithm metadata");
+    }
+
     const msg = await prisma.message.create({
       data: {
         channelId: channel.id,
         authorId: req.user!.id,
         forumTitle: req.body.forumTitle ?? null,
         body: req.body.body,
+        isEncrypted,
+        encryptionAlgo: isEncrypted ? req.body.encryptionAlgo ?? null : null,
+        encryptionIv: isEncrypted ? req.body.encryptionIv ?? null : null,
+        senderKeyVersion: isEncrypted ? req.body.senderKeyVersion ?? null : null,
+        recipientKeyVersion: isEncrypted ? req.body.recipientKeyVersion ?? null : null,
         parentId: req.body.parentId ?? null,
         linkedTaskId: req.body.linkedTaskId ?? null,
       },
@@ -835,7 +860,7 @@ chatRouter.post(
                 ? `${msg.author.name} replied in your direct message`
                 : `${msg.author.name} replied to your comment in #${channel.name}`,
             subtitle: channel.type === "DM" ? "Direct message" : `#${channel.name}`,
-            body: msg.body.slice(0, 180),
+            body: msg.isEncrypted ? "Encrypted message" : msg.body.slice(0, 180),
             channelId: channel.id,
           },
           include: { actor: { select: userSummarySelect } },
@@ -873,7 +898,7 @@ chatRouter.post(
               type: "COMMENT",
               title: `${msg.author.name} sent you a direct message`,
               subtitle: "Direct message",
-              body: msg.body.slice(0, 180),
+              body: msg.isEncrypted ? "Encrypted message" : msg.body.slice(0, 180),
               channelId: channel.id,
             },
             include: { actor: { select: userSummarySelect } },
@@ -939,7 +964,7 @@ chatRouter.post(
       channelId: channel.id,
       channelName: channel.name,
       author: msg.author.name,
-      body: msg.body.slice(0, 200),
+      body: msg.isEncrypted ? "Encrypted message" : msg.body.slice(0, 200),
     });
 
     res.status(201).json(dto);
@@ -962,7 +987,21 @@ chatRouter.patch(
     }
     const updated = await prisma.message.update({
       where: { id: msg.id },
-      data: { body: req.body.body, editedAt: new Date() },
+      data: {
+        body: req.body.body,
+        ...(req.body.isEncrypted !== undefined
+          ? {
+              isEncrypted: Boolean(req.body.isEncrypted),
+              encryptionAlgo: req.body.isEncrypted ? req.body.encryptionAlgo ?? null : null,
+              encryptionIv: req.body.isEncrypted ? req.body.encryptionIv ?? null : null,
+              senderKeyVersion: req.body.isEncrypted ? req.body.senderKeyVersion ?? null : null,
+              recipientKeyVersion: req.body.isEncrypted
+                ? req.body.recipientKeyVersion ?? null
+                : null,
+            }
+          : {}),
+        editedAt: new Date(),
+      },
       include: {
         author: { select: userSummarySelect },
         linkedTask: { select: { id: true, code: true, title: true, status: true } },
@@ -1108,8 +1147,10 @@ chatRouter.post(
         workspaceId: req.workspaceId!,
         projectId: project.id,
         code,
-        title: req.body.title || msg.body.slice(0, 120),
-        description: `Created from #${msg.channel.name}:\n\n${msg.body}`,
+        title: req.body.title || (msg.isEncrypted ? "Task from encrypted message" : msg.body.slice(0, 120)),
+        description: msg.isEncrypted
+          ? `Created from encrypted message in #${msg.channel.name}.`
+          : `Created from #${msg.channel.name}:\n\n${msg.body}`,
         status: "TODO",
         priority: req.body.priority,
         assigneeId: req.body.assigneeId ?? msg.authorId,

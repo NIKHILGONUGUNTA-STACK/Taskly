@@ -259,7 +259,7 @@ dmRouter.get(
           prisma.directMessage.findFirst({
             where: { pairKey: r.pairKey },
             orderBy: { createdAt: "desc" },
-            select: { body: true, createdAt: true },
+            select: { body: true, isEncrypted: true, createdAt: true },
           }),
           prisma.directMessage.count({
             where: {
@@ -273,7 +273,11 @@ dmRouter.get(
           pairKey: r.pairKey,
           peer,
           unreadCount,
-          lastMessagePreview: lastMsg?.body.slice(0, 80) ?? null,
+          lastMessagePreview: lastMsg
+            ? lastMsg.isEncrypted
+              ? "Encrypted message"
+              : lastMsg.body.slice(0, 80)
+            : null,
           lastMessageAt: lastMsg?.createdAt.toISOString() ?? null,
         };
       })
@@ -329,6 +333,11 @@ dmRouter.get(
         senderId: m.senderId,
         recipientId: m.recipientId,
         body: m.body,
+        isEncrypted: m.isEncrypted,
+        encryptionAlgo: m.encryptionAlgo,
+        encryptionIv: m.encryptionIv,
+        senderKeyVersion: m.senderKeyVersion,
+        recipientKeyVersion: m.recipientKeyVersion,
         sender: m.sender,
         readAt: m.readAt?.toISOString() ?? null,
         createdAt: m.createdAt.toISOString(),
@@ -344,8 +353,31 @@ dmRouter.post(
     const uid = req.user!.id;
     const peerId = req.params.peerId;
     const body = typeof req.body?.body === "string" ? req.body.body.trim() : "";
+    const isEncrypted = Boolean(req.body?.isEncrypted);
+    const encryptionAlgo =
+      isEncrypted && typeof req.body?.encryptionAlgo === "string"
+        ? req.body.encryptionAlgo.trim().slice(0, 80)
+        : null;
+    const encryptionIv =
+      isEncrypted && typeof req.body?.encryptionIv === "string"
+        ? req.body.encryptionIv.trim().slice(0, 128)
+        : null;
+    const senderKeyVersion =
+      isEncrypted && Number.isInteger(Number(req.body?.senderKeyVersion))
+        ? Number(req.body.senderKeyVersion)
+        : null;
+    const recipientKeyVersion =
+      isEncrypted && Number.isInteger(Number(req.body?.recipientKeyVersion))
+        ? Number(req.body.recipientKeyVersion)
+        : null;
+
     if (!body) throw AppError.badRequest("Message cannot be empty");
-    if (body.length > 4000) throw AppError.badRequest("Message is too long (max 4000 chars)");
+    if (body.length > (isEncrypted ? 12000 : 4000)) {
+      throw AppError.badRequest("Message is too long");
+    }
+    if (isEncrypted && (!encryptionIv || !encryptionAlgo)) {
+      throw AppError.badRequest("Encrypted message is missing IV or algorithm metadata");
+    }
 
     const pairKey = makePairKey(uid, peerId);
     const conn = await prisma.dmRequest.findFirst({
@@ -361,6 +393,11 @@ dmRouter.post(
         senderId: uid,
         recipientId: peerId,
         body,
+        isEncrypted,
+        encryptionAlgo,
+        encryptionIv,
+        senderKeyVersion,
+        recipientKeyVersion,
       },
       include: { sender: { select: userSummarySelect } },
     });
@@ -371,6 +408,11 @@ dmRouter.post(
       senderId: msg.senderId,
       recipientId: msg.recipientId,
       body: msg.body,
+      isEncrypted: msg.isEncrypted,
+      encryptionAlgo: msg.encryptionAlgo,
+      encryptionIv: msg.encryptionIv,
+      senderKeyVersion: msg.senderKeyVersion,
+      recipientKeyVersion: msg.recipientKeyVersion,
       sender: msg.sender,
       readAt: null,
       createdAt: msg.createdAt.toISOString(),

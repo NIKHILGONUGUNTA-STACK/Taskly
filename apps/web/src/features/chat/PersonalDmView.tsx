@@ -4,6 +4,7 @@ import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
   BubbleChatIcon,
   CheckmarkCircle02Icon,
+  LockIcon,
   Mail01Icon,
   Message01Icon,
   SentIcon,
@@ -11,13 +12,16 @@ import {
   UserAdd01Icon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
-import type { UserSummary } from "@taskly/shared";
+import type { E2EEPublicKeyDTO, UserSummary } from "@taskly/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { useE2EE } from "@/hooks/useE2EE";
+import { decryptMessage, encryptMessage, makePairKey } from "@/lib/e2ee";
 import { getSocket } from "@/lib/socket";
 import { cn, timeAgo } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared";
 import { ChatComposer } from "@/components/chat/ChatComposer";
+import { E2EESetupDialog, type E2EEDialogMode } from "@/components/chat/E2EESetupDialog";
 import { Input, Label } from "@/components/ui/input";
 
 const QUICK_EMOJIS = ["👍", "❤️", "🔥", "✅", "👀"];
@@ -28,6 +32,11 @@ export interface DmMessageDTO {
   senderId: string;
   recipientId: string;
   body: string;
+  isEncrypted?: boolean;
+  encryptionAlgo?: string | null;
+  encryptionIv?: string | null;
+  senderKeyVersion?: number | null;
+  recipientKeyVersion?: number | null;
   sender: UserSummary;
   readAt: string | null;
   createdAt: string;
@@ -75,7 +84,18 @@ export function PersonalDmView({
   const [replyTo, setReplyTo] = useState<{ authorName: string; body: string } | null>(null);
   const [reactOpenFor, setReactOpenFor] = useState<string | null>(null);
   const [localReactions, setLocalReactions] = useState<Record<string, string[]>>({});
+  const [e2eeDialog, setE2EEDialog] = useState<E2EEDialogMode>(null);
+  const [decryptedMap, setDecryptedMap] = useState<Record<string, string>>({});
+  const e2ee = useE2EE();
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  const { data: peerKey = null } = useQuery({
+    queryKey: ["e2ee-peer", peerId],
+    queryFn: () => api.get<E2EEPublicKeyDTO | null>(`/e2ee/users/${peerId}`),
+    enabled: Boolean(peerId),
+  });
+  const e2eeActive = e2ee.status === "ready" && Boolean(peerKey);
+  const scopeId = user?.id && peerId ? makePairKey(user.id, peerId) : "";
 
   const { data: requests = { incoming: [], outgoing: [] } } = useQuery({
     queryKey: ["dm-requests"],
@@ -112,6 +132,36 @@ export function PersonalDmView({
   }, [peerId, messages.length]);
 
   useEffect(() => {
+    let active = true;
+    if (!scopeId || e2ee.status !== "ready" || !peerKey) {
+      setDecryptedMap({});
+      return;
+    }
+    const encryptedRows = messages.filter((m) => m.isEncrypted && m.encryptionIv);
+    if (encryptedRows.length === 0) return;
+
+    (async () => {
+      const aes = await e2ee.deriveAesForPeer(peerKey, scopeId);
+      if (!aes || !active) return;
+      const updates: Record<string, string> = {};
+      await Promise.all(
+        encryptedRows.map(async (m) => {
+          try {
+            updates[m.id] = await decryptMessage(aes, m.body, m.encryptionIv!, scopeId);
+          } catch {
+            updates[m.id] = "Encrypted message (could not decrypt with current key)";
+          }
+        })
+      );
+      if (active) setDecryptedMap((prev) => ({ ...prev, ...updates }));
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [messages, scopeId, peerKey, e2ee.status, e2ee.deriveAesForPeer]);
+
+  useEffect(() => {
     const sock = getSocket();
     if (!sock || !peerId) return;
 
@@ -135,12 +185,23 @@ export function PersonalDmView({
   }, [peerId, qc]);
 
   const sendMsg = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const text = draft.trim();
-      const body = replyTo
+      const plain = replyTo
         ? `> ${replyTo.authorName}: ${replyTo.body.slice(0, 80)}\n${text}`
         : text;
-      return api.post<DmMessageDTO>(`/dm/threads/${peerId}/messages`, { body });
+      if (e2eeActive && peerKey && scopeId && e2ee.localKey) {
+        const aes = await e2ee.deriveAesForPeer(peerKey, scopeId);
+        if (aes) {
+          const enc = await encryptMessage(aes, plain, scopeId);
+          return api.post<DmMessageDTO>(`/dm/threads/${peerId}/messages`, {
+            ...enc,
+            senderKeyVersion: e2ee.localKey.keyVersion,
+            recipientKeyVersion: peerKey.keyVersion,
+          });
+        }
+      }
+      return api.post<DmMessageDTO>(`/dm/threads/${peerId}/messages`, { body: plain });
     },
     onSuccess: (created) => {
       setDraft("");
@@ -372,7 +433,7 @@ export function PersonalDmView({
   // Clean borderless WhatsApp-style 1:1 DM view
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-[#eceef1] px-5 dark:border-[#232327]">
+      <div className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-b border-[#eceef1] px-5 dark:border-[#232327]">
         {peer ? (
           <div className="flex min-w-0 items-center gap-2.5">
             <UserAvatar user={peer} size="sm" online={onlineUserIds.includes(peer.id)} />
@@ -388,6 +449,41 @@ export function PersonalDmView({
           </div>
         ) : (
           <span className="text-[13.5px] font-medium text-[#8b8f98]">Direct Message</span>
+        )}
+        {peer && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {e2eeActive ? (
+              <span
+                title={`Safety number: ${peerKey?.fingerprint}`}
+                className="inline-flex h-6 items-center gap-1 rounded-full bg-emerald-50 px-2.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+              >
+                <HIcon icon={LockIcon} size={11} />
+                Encrypted
+              </span>
+            ) : e2ee.status === "missing" ? (
+              <button
+                type="button"
+                onClick={() => setE2EEDialog("enable")}
+                className="inline-flex h-6 items-center gap-1 rounded-full border border-[#e5e7eb] px-2.5 text-[11px] font-medium text-[#52525b] hover:bg-[#f2f3f5] dark:border-[#27272c] dark:text-[#d4d4d8]"
+              >
+                <HIcon icon={LockIcon} size={11} />
+                Enable E2EE
+              </button>
+            ) : e2ee.status === "locked" ? (
+              <button
+                type="button"
+                onClick={() => setE2EEDialog(e2ee.hasBackup ? "unlock" : "reset")}
+                className="inline-flex h-6 items-center gap-1 rounded-full bg-amber-50 px-2.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300"
+              >
+                <HIcon icon={LockIcon} size={11} />
+                Unlock keys
+              </button>
+            ) : (
+              <span className="text-[11px] text-[#8b8f98]">
+                Not encrypted · waiting for key
+              </span>
+            )}
+          </div>
         )}
       </div>
 
@@ -411,10 +507,18 @@ export function PersonalDmView({
           messages.map((m) => {
             const mine = m.senderId === user?.id;
             const emojis = localReactions[m.id] ?? [];
-            const lines = m.body.split("\n");
+            const resolvedBody = m.isEncrypted
+              ? decryptedMap[m.id] ??
+                (e2ee.status === "locked"
+                  ? "Locked encrypted message"
+                  : e2ee.status === "missing"
+                  ? "Enable encryption to view this message"
+                  : "Decrypting...")
+              : m.body;
+            const lines = resolvedBody.split("\n");
             const hasQuote = lines[0]?.startsWith("> ");
             const quoteLine = hasQuote ? lines[0].slice(2) : null;
-            const mainBody = hasQuote ? lines.slice(1).join("\n") : m.body;
+            const mainBody = hasQuote ? lines.slice(1).join("\n") : resolvedBody;
 
             return (
               <div
@@ -486,11 +590,12 @@ export function PersonalDmView({
                     <p className="whitespace-pre-wrap break-words">{mainBody}</p>
                     <p
                       className={cn(
-                        "mt-1 text-right text-[10px]",
+                        "mt-1 flex items-center justify-end gap-1 text-[10px]",
                         mine ? "text-white/70" : "text-[#8b8f98]"
                       )}
                     >
-                      {timeAgo(m.createdAt)}
+                      {m.isEncrypted && <HIcon icon={LockIcon} size={10} />}
+                      <span>{timeAgo(m.createdAt)}</span>
                     </p>
                   </div>
                   {emojis.length > 0 && (
@@ -559,6 +664,16 @@ export function PersonalDmView({
         disabled={sendMsg.isPending}
         replyTo={replyTo}
         onCancelReply={() => setReplyTo(null)}
+      />
+
+      <E2EESetupDialog
+        mode={e2eeDialog}
+        hasBackup={e2ee.hasBackup}
+        onClose={() => setE2EEDialog(null)}
+        onEnable={() => e2ee.enableKeys(false)}
+        onSaveBackup={(p) => e2ee.saveBackup(p)}
+        onUnlock={(p) => e2ee.unlockWithPassphrase(p)}
+        onReset={() => e2ee.resetKeys()}
       />
     </div>
   );

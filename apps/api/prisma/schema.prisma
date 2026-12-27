@@ -149,6 +149,26 @@ model User {
   dmRequestsReceived  DmRequest[]           @relation("DmRecipient")
   directMessagesSent  DirectMessage[]       @relation("DirectMsgSender")
   directMessagesRecv  DirectMessage[]       @relation("DirectMsgRecipient")
+  e2eeKey             UserKey?
+}
+
+model UserKey {
+  id                  String    @id @default(cuid())
+  userId              String    @unique
+  keyVersion          Int       @default(1)
+  algorithm           String    @default("ECDH-P256")
+  publicKeyJwk        Json
+  fingerprint         String
+  encryptedPrivateKey String?
+  backupSalt          String?
+  backupIv            String?
+  backupIterations    Int?
+  backupAlgorithm     String?
+  backupUpdatedAt     DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model EmailVerificationToken {
@@ -661,9 +681,14 @@ model Message {
   authorId     String
   parentId     String?
   linkedTaskId String?
-  forumTitle   String?
-  body         String
-  isSystem     Boolean   @default(false)
+  forumTitle          String?
+  body                String
+  isEncrypted         Boolean   @default(false)
+  encryptionAlgo      String?
+  encryptionIv        String?
+  senderKeyVersion    Int?
+  recipientKeyVersion Int?
+  isSystem            Boolean   @default(false)
   isPinned     Boolean   @default(false)
   pinnedAt     DateTime?
   pinnedById   String?
@@ -839,10 +864,15 @@ model DmRequest {
 model DirectMessage {
   id          String    @id @default(cuid())
   pairKey     String
-  senderId    String
-  recipientId String
-  body        String
-  readAt      DateTime?
+  senderId            String
+  recipientId         String
+  body                String
+  isEncrypted         Boolean   @default(false)
+  encryptionAlgo      String?
+  encryptionIv        String?
+  senderKeyVersion    Int?
+  recipientKeyVersion Int?
+  readAt              DateTime?
   createdAt   DateTime  @default(now())
 
   sender    User @relation("DirectMsgSender", fields: [senderId], references: [id], onDelete: Cascade)

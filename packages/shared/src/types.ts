@@ -303,11 +303,45 @@ export interface ChannelDTO {
   lastMessagePreview: string | null;
 }
 
+export interface PublicP256Jwk {
+  kty?: string;
+  crv?: string;
+  x?: string;
+  y?: string;
+  ext?: boolean;
+}
+
+export interface E2EEPublicKeyDTO {
+  userId: string;
+  keyVersion: number;
+  algorithm: string;
+  publicKeyJwk: PublicP256Jwk;
+  fingerprint: string;
+  hasBackup: boolean;
+  backupUpdatedAt: string | null;
+}
+
+export interface E2EEBackupBundleDTO {
+  keyVersion: number;
+  publicKeyJwk: PublicP256Jwk;
+  fingerprint: string;
+  encryptedPrivateKey: string;
+  backupSalt: string;
+  backupIv: string;
+  backupIterations: number;
+  backupAlgorithm: string;
+}
+
 export interface MessageDTO {
   id: string;
   channelId: string;
   forumTitle?: string | null;
   body: string;
+  isEncrypted?: boolean;
+  encryptionAlgo?: string | null;
+  encryptionIv?: string | null;
+  senderKeyVersion?: number | null;
+  recipientKeyVersion?: number | null;
   parentId: string | null;
   linkedTaskId: string | null;
   linkedTask: { id: string; code: string; title: string; status: TaskStatus } | null;

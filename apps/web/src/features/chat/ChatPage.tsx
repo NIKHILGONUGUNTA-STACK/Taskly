@@ -32,6 +32,7 @@ import {
   type ChannelDTO,
   type ChannelKind,
   type ChannelNotifyLevel,
+  type E2EEPublicKeyDTO,
   type HistoryMode,
   type MessageDTO,
   type ProjectDTO,
@@ -40,11 +41,14 @@ import {
 } from "@taskly/shared";
 import { api, getAccessToken } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { useE2EE } from "@/hooks/useE2EE";
+import { decryptMessage, encryptMessage } from "@/lib/e2ee";
 import { getSocket } from "@/lib/socket";
 import { cn, timeAgo } from "@/lib/utils";
 import type { OutletContextValue } from "@/components/layout/AppShell";
 import { UserAvatar } from "@/components/shared";
 import { ChatComposer } from "@/components/chat/ChatComposer";
+import { E2EESetupDialog, type E2EEDialogMode } from "@/components/chat/E2EESetupDialog";
 import { MessageText } from "@/components/chat/MessageText";
 import { PersonalDmView } from "@/features/chat/PersonalDmView";
 import {
@@ -120,6 +124,9 @@ export function ChatPage() {
   const [editChCategoryId, setEditChCategoryId] = useState("");
   const [addMemberUid, setAddMemberUid] = useState("");
   const [addHistoryMode, setAddHistoryMode] = useState<HistoryMode>("NONE");
+  const [e2eeDialog, setE2EEDialog] = useState<E2EEDialogMode>(null);
+  const [decryptedDmMap, setDecryptedDmMap] = useState<Record<string, string>>({});
+  const e2ee = useE2EE();
 
   const [convertMsg, setConvertMsg] = useState<MessageDTO | null>(null);
   const [cvProjectId, setCvProjectId] = useState("");
@@ -187,6 +194,14 @@ export function ChatPage() {
     if (activeChannel?.type !== "DM") return null;
     return channelMembers.find((cm) => cm.userId !== user?.id)?.user ?? null;
   }, [activeChannel?.type, channelMembers, user?.id]);
+
+  const { data: dmPeerKey = null } = useQuery({
+    queryKey: ["e2ee-peer", dmPeer?.id],
+    queryFn: () => api.get<E2EEPublicKeyDTO | null>(`/e2ee/users/${dmPeer!.id}`),
+    enabled: Boolean(activeChannel?.type === "DM" && dmPeer?.id),
+  });
+  const dmE2EEActive =
+    activeChannel?.type === "DM" && e2ee.status === "ready" && Boolean(dmPeerKey);
 
   useEffect(() => {
     if (!channelIdParam && !dmPeerParam && tabParam !== "requests" && activeChannelId) {
@@ -321,6 +336,36 @@ export function ChatPage() {
     listEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [activeChannelId, topMessages.length]);
 
+  useEffect(() => {
+    let active = true;
+    if (activeChannel?.type !== "DM" || !activeChannelId || e2ee.status !== "ready" || !dmPeerKey) {
+      setDecryptedDmMap({});
+      return;
+    }
+    const encRows = messages.filter((m) => m.isEncrypted && m.encryptionIv);
+    if (encRows.length === 0) return;
+
+    (async () => {
+      const aes = await e2ee.deriveAesForPeer(dmPeerKey, activeChannelId);
+      if (!aes || !active) return;
+      const updates: Record<string, string> = {};
+      await Promise.all(
+        encRows.map(async (m) => {
+          try {
+            updates[m.id] = await decryptMessage(aes, m.body, m.encryptionIv!, activeChannelId);
+          } catch {
+            updates[m.id] = "Encrypted message (could not decrypt with current key)";
+          }
+        })
+      );
+      if (active) setDecryptedDmMap((prev) => ({ ...prev, ...updates }));
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [messages, activeChannel?.type, activeChannelId, dmPeerKey, e2ee.status, e2ee.deriveAesForPeer]);
+
   // Real-time Socket.IO room subscription & events
   useEffect(() => {
     const sock = getSocket();
@@ -412,7 +457,7 @@ export function ChatPage() {
   };
 
   const sendMutation = useMutation({
-    mutationFn: ({
+    mutationFn: async ({
       body,
       parentId,
       forumTitle,
@@ -420,12 +465,28 @@ export function ChatPage() {
       body: string;
       parentId?: string;
       forumTitle?: string;
-    }) =>
-      api.post<MessageDTO>(`/workspaces/${wid}/channels/${activeChannelId}/messages`, {
+    }) => {
+      if (dmE2EEActive && dmPeerKey && activeChannelId && e2ee.localKey) {
+        const aes = await e2ee.deriveAesForPeer(dmPeerKey, activeChannelId);
+        if (aes) {
+          const enc = await encryptMessage(aes, body, activeChannelId);
+          return api.post<MessageDTO>(
+            `/workspaces/${wid}/channels/${activeChannelId}/messages`,
+            {
+              ...enc,
+              parentId: parentId ?? null,
+              senderKeyVersion: e2ee.localKey.keyVersion,
+              recipientKeyVersion: dmPeerKey.keyVersion,
+            }
+          );
+        }
+      }
+      return api.post<MessageDTO>(`/workspaces/${wid}/channels/${activeChannelId}/messages`, {
         body,
         parentId: parentId ?? null,
         forumTitle: forumTitle?.trim() || null,
-      }),
+      });
+    },
     onSuccess: (created, vars) => {
       qc.setQueryData<MessageDTO[]>(["messages", wid, activeChannelId], (prev = []) => {
         if (prev.some((m) => m.id === created.id)) return prev;
@@ -487,8 +548,21 @@ export function ChatPage() {
   });
 
   const editMsgMutation = useMutation({
-    mutationFn: ({ id, body }: { id: string; body: string }) =>
-      api.patch<MessageDTO>(`/workspaces/${wid}/messages/${id}`, { body }),
+    mutationFn: async ({ id, body }: { id: string; body: string }) => {
+      const target = messages.find((m) => m.id === id);
+      if (target?.isEncrypted && dmE2EEActive && dmPeerKey && activeChannelId && e2ee.localKey) {
+        const aes = await e2ee.deriveAesForPeer(dmPeerKey, activeChannelId);
+        if (aes) {
+          const enc = await encryptMessage(aes, body, activeChannelId);
+          return api.patch<MessageDTO>(`/workspaces/${wid}/messages/${id}`, {
+            ...enc,
+            senderKeyVersion: e2ee.localKey.keyVersion,
+            recipientKeyVersion: dmPeerKey.keyVersion,
+          });
+        }
+      }
+      return api.patch<MessageDTO>(`/workspaces/${wid}/messages/${id}`, { body });
+    },
     onSuccess: (updated) => {
       qc.setQueryData<MessageDTO[]>(["messages", wid, activeChannelId], (prev = []) =>
         prev.map((m) => (m.id === updated.id ? updated : m))
@@ -615,7 +689,7 @@ export function ChatPage() {
   const openConvertModal = (m: MessageDTO) => {
     setConvertMsg(m);
     setCvProjectId(activeChannel?.projectId || projects[0]?.id || "");
-    setCvTitle(m.body.slice(0, 120));
+    setCvTitle(m.isEncrypted ? decryptedDmMap[m.id]?.slice(0, 120) || "" : m.body.slice(0, 120));
     setCvPriority("MEDIUM");
     setCvAssigneeId(m.author.id);
   };
@@ -654,6 +728,14 @@ export function ChatPage() {
   const renderMessageRow = (m: MessageDTO, inThread = false) => {
     const isAuthor = m.author.id === user?.id;
     const isEditing = editingMsgId === m.id;
+    const displayBody = m.isEncrypted
+      ? decryptedDmMap[m.id] ??
+        (e2ee.status === "locked"
+          ? "Locked encrypted message"
+          : e2ee.status === "missing"
+          ? "Enable encryption to view this message"
+          : "Decrypting...")
+      : m.body;
     const reactionEntries = Object.entries(m.reactions || {}).filter(
       ([, ids]) => Array.isArray(ids) && ids.length > 0
     );
@@ -722,9 +804,7 @@ export function ChatPage() {
                 </button>
               </form>
             ) : (
-              <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] leading-[1.5] text-[#27272a] dark:text-[#e4e4e7]">
-                {m.body}
-              </p>
+              <MessageText body={displayBody} className="mt-0.5 text-[13px] leading-[1.5] text-[#27272a] dark:text-[#e4e4e7]" />
             )}
 
             {m.linkedTask && (
@@ -823,7 +903,7 @@ export function ChatPage() {
                   title="Edit message"
                   onClick={() => {
                     setEditingMsgId(m.id);
-                    setEditingBody(m.body);
+                    setEditingBody(displayBody);
                   }}
                   className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
                 >
@@ -924,7 +1004,7 @@ export function ChatPage() {
             title="Edit message"
             onClick={() => {
               setEditingMsgId(m.id);
-              setEditingBody(m.body);
+              setEditingBody(displayBody);
             }}
             className="flex h-6 w-6 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#232329]"
           >
@@ -1030,13 +1110,14 @@ export function ChatPage() {
                   {m.forumTitle}
                 </p>
               )}
-              <MessageText body={m.body} isOwnBubble={isAuthor} />
+              <MessageText body={displayBody} isOwnBubble={isAuthor} />
               <div
                 className={cn(
                   "mt-1 flex items-center justify-end gap-1.5 text-[10px]",
                   isAuthor ? "text-white/75" : "text-[#8b8f98]"
                 )}
               >
+                {m.isEncrypted && <HIcon icon={LockIcon} size={10} />}
                 {m.isPinned && (
                   <span className="inline-flex items-center gap-0.5">
                     <HIcon icon={PinIcon} size={10} />
@@ -1157,6 +1238,39 @@ export function ChatPage() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {activeChannel.type === "DM" && dmPeer && (
+              dmE2EEActive ? (
+                <span
+                  title={`Safety number: ${dmPeerKey?.fingerprint}`}
+                  className="inline-flex h-6 items-center gap-1 rounded-full bg-emerald-50 px-2.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                >
+                  <HIcon icon={LockIcon} size={11} />
+                  Encrypted
+                </span>
+              ) : e2ee.status === "missing" ? (
+                <button
+                  type="button"
+                  onClick={() => setE2EEDialog("enable")}
+                  className="inline-flex h-6 items-center gap-1 rounded-full border border-[#e5e7eb] px-2.5 text-[11px] font-medium text-[#52525b] hover:bg-[#f2f3f5] dark:border-[#27272c] dark:text-[#d4d4d8]"
+                >
+                  <HIcon icon={LockIcon} size={11} />
+                  Enable E2EE
+                </button>
+              ) : e2ee.status === "locked" ? (
+                <button
+                  type="button"
+                  onClick={() => setE2EEDialog(e2ee.hasBackup ? "unlock" : "reset")}
+                  className="inline-flex h-6 items-center gap-1 rounded-full bg-amber-50 px-2.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300"
+                >
+                  <HIcon icon={LockIcon} size={11} />
+                  Unlock keys
+                </button>
+              ) : (
+                <span className="hidden text-[11px] text-[#8b8f98] sm:inline">
+                  Waiting for peer key
+                </span>
+              )
+            )}
             <button
               type="button"
               onClick={() => setSearchOpen((v) => !v)}
@@ -2116,6 +2230,15 @@ export function ChatPage() {
           </form>
         </DialogContent>
       </Dialog>
+      <E2EESetupDialog
+        mode={e2eeDialog}
+        hasBackup={e2ee.hasBackup}
+        onClose={() => setE2EEDialog(null)}
+        onEnable={() => e2ee.enableKeys(false)}
+        onSaveBackup={(p) => e2ee.saveBackup(p)}
+        onUnlock={(p) => e2ee.unlockWithPassphrase(p)}
+        onReset={() => e2ee.resetKeys()}
+      />
     </div>
   );
 }

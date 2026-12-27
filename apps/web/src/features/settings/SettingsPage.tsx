@@ -24,6 +24,8 @@ import { toast } from "sonner";
 import type { SessionDTO, WorkspaceRole } from "@taskly/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { useE2EE } from "@/hooks/useE2EE";
+import { E2EESetupDialog, type E2EEDialogMode } from "@/components/chat/E2EESetupDialog";
 import { cn } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared";
 import {
@@ -156,6 +158,10 @@ export function SettingsPage() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+
+  // E2EE key management state
+  const e2ee = useE2EE();
+  const [e2eeDialog, setE2EEDialog] = useState<E2EEDialogMode>(null);
 
   // Workspace state
   const [wsName, setWsName] = useState(activeWorkspace?.name ?? "");
@@ -581,6 +587,132 @@ export function SettingsPage() {
               </button>
             </div>
           </form>
+
+          {/* End-to-End Encryption Card */}
+          <div className="rounded-[14px] border border-[#e5e7eb] bg-white p-5 dark:border-[#232327] dark:bg-[#141418]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <HIcon icon={Shield01Icon} size={15} className="text-[#52525b] dark:text-[#a1a1aa]" />
+                <h2 className="text-[14px] font-semibold text-[#0f172a] dark:text-white">
+                  End-to-end encryption
+                </h2>
+              </div>
+              <span
+                className={cn(
+                  "rounded-full px-2.5 py-0.5 text-[11px] font-medium",
+                  e2ee.status === "ready"
+                    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    : e2ee.status === "locked"
+                    ? "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+                    : "bg-[#f2f3f5] text-[#52525b] dark:bg-[#232329] dark:text-[#a1a1aa]"
+                )}
+              >
+                {e2ee.status === "ready"
+                  ? "Active on this device"
+                  : e2ee.status === "locked"
+                  ? "Locked on this device"
+                  : e2ee.status === "loading"
+                  ? "Checking..."
+                  : "Not enabled"}
+              </span>
+            </div>
+            <p className="mt-1.5 text-[12.5px] text-[#71717a] dark:text-[#a1a1aa]">
+              Protects 1:1 direct messages with browser-side ECDH P-256 &amp; AES-256-GCM encryption. Private keys never leave your device in plaintext.
+            </p>
+
+            {e2ee.serverKey && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#eceef1] bg-[#fafafa] px-3 py-2 dark:border-[#232327] dark:bg-[#111114]">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-[#8b8f98]">Safety number (key v{e2ee.serverKey.keyVersion})</p>
+                  <p className="truncate font-mono text-[12px] font-medium text-[#0f172a] dark:text-white">
+                    {e2ee.serverKey.fingerprint}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(e2ee.serverKey!.fingerprint).catch(() => {});
+                    toast.success("Safety number copied");
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded-[7px] border border-[#e5e7eb] bg-white px-2.5 text-[11.5px] font-medium text-[#374151] hover:bg-[#f2f3f5] dark:border-[#27272c] dark:bg-[#17171b] dark:text-[#d4d4d8]"
+                >
+                  <HIcon icon={Copy01Icon} size={12} /> Copy
+                </button>
+              </div>
+            )}
+
+            <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-[#eceef1] pt-3.5 dark:border-[#232327]">
+              {e2ee.status === "missing" && (
+                <button
+                  type="button"
+                  onClick={() => setE2EEDialog("enable")}
+                  className="h-8 rounded-full bg-[#0b6ef6] px-4 text-[12.5px] font-medium text-white hover:bg-[#095bd1]"
+                >
+                  Enable encryption
+                </button>
+              )}
+              {e2ee.status === "locked" && (
+                <>
+                  {e2ee.hasBackup && (
+                    <button
+                      type="button"
+                      onClick={() => setE2EEDialog("unlock")}
+                      className="h-8 rounded-full bg-[#0b6ef6] px-4 text-[12.5px] font-medium text-white hover:bg-[#095bd1]"
+                    >
+                      Unlock with passphrase
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setE2EEDialog("reset")}
+                    className="h-8 rounded-full border border-rose-200 px-3.5 text-[12.5px] font-medium text-rose-600 hover:bg-rose-50 dark:border-rose-900/60"
+                  >
+                    Reset key
+                  </button>
+                </>
+              )}
+              {e2ee.status === "ready" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setE2EEDialog("backup")}
+                    className="h-8 rounded-full bg-[#0b6ef6] px-4 text-[12.5px] font-medium text-white hover:bg-[#095bd1]"
+                  >
+                    {e2ee.hasBackup ? "Update recovery backup" : "Set up recovery passphrase"}
+                  </button>
+                  {e2ee.hasBackup && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!confirm("Remove encrypted cloud backup? You will need this browser to read old messages.")) return;
+                        try {
+                          await e2ee.deleteBackup();
+                          toast.success("Recovery backup removed");
+                        } catch (err) {
+                          toast.error(err instanceof Error ? err.message : "Could not remove backup");
+                        }
+                      }}
+                      className="h-8 rounded-full border border-[#e5e7eb] px-3.5 text-[12.5px] font-medium text-[#52525b] hover:bg-[#f2f3f5] dark:border-[#27272c] dark:text-[#d4d4d8]"
+                    >
+                      Remove backup
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setE2EEDialog("reset")}
+                    className="h-8 rounded-full border border-[#e5e7eb] px-3.5 text-[12.5px] font-medium text-rose-600 hover:bg-rose-50 dark:border-[#27272c]"
+                  >
+                    Rotate key
+                  </button>
+                </>
+              )}
+              {e2ee.status === "ready" && (
+                <span className="ml-auto text-[11.5px] text-[#8b8f98]">
+                  {e2ee.hasBackup ? "Cloud backup protected" : "No recovery backup yet"}
+                </span>
+              )}
+            </div>
+          </div>
 
           {/* Password Card */}
           <div className="rounded-[14px] border border-[#e5e7eb] bg-white p-5 dark:border-[#232327] dark:bg-[#141418]">
@@ -1064,6 +1196,15 @@ export function SettingsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <E2EESetupDialog
+        mode={e2eeDialog}
+        hasBackup={e2ee.hasBackup}
+        onClose={() => setE2EEDialog(null)}
+        onEnable={() => e2ee.enableKeys(false)}
+        onSaveBackup={(p) => e2ee.saveBackup(p)}
+        onUnlock={(p) => e2ee.unlockWithPassphrase(p)}
+        onReset={() => e2ee.resetKeys()}
+      />
     </div>
   );
 }
