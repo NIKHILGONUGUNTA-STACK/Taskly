@@ -289,7 +289,11 @@ export function ProjectsPage() {
           {filtered.map((p) => (
             <div
               key={p.id}
-              onClick={() => navigate(`/app/tasks?project=${p.id}`)}
+              onClick={() =>
+                navigate(`/app/tasks?project=${p.id}`, {
+                  state: { keepRail: "projects" },
+                })
+              }
               className="flex cursor-pointer flex-col justify-between rounded-[14px] border border-[#e6e7eb] bg-white p-4 transition-colors hover:border-[#cbd2dc] dark:border-[#24242a] dark:bg-[#131317] dark:hover:border-[#3f3f46]"
             >
               <div>
@@ -334,7 +338,11 @@ export function ProjectsPage() {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-44">
                         <DropdownMenuItem
-                          onClick={() => navigate(`/app/tasks?project=${p.id}`)}
+                          onClick={() =>
+                            navigate(`/app/tasks?project=${p.id}`, {
+                              state: { keepRail: "projects" },
+                            })
+                          }
                         >
                           Open space
                         </DropdownMenuItem>

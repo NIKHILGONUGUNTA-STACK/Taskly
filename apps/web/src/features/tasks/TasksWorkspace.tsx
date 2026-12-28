@@ -133,43 +133,43 @@ const STATUS_GROUPS: {
   pillClass: string;
   icon: IconSvgElement;
 }[] = [
-  {
-    status: "DONE",
-    label: "Done",
-    pillClass: "bg-[#eaf8f0] text-[#15803d] dark:bg-emerald-950/50 dark:text-emerald-300",
-    icon: CheckmarkCircle02Icon,
-  },
-  {
-    status: "IN_REVIEW",
-    label: "Review",
-    pillClass: "bg-[#f0ecfd] text-[#6d28d9] dark:bg-violet-950/50 dark:text-violet-300",
-    icon: AlertCircleIcon,
-  },
-  {
-    status: "IN_PROGRESS",
-    label: "In Development",
-    pillClass: "bg-[#e8f4fe] text-[#0369a1] dark:bg-sky-950/50 dark:text-sky-300",
-    icon: Clock01Icon,
-  },
-  {
-    status: "TODO",
-    label: "To Do",
-    pillClass: "bg-[#fef4e6] text-[#c2410c] dark:bg-amber-950/50 dark:text-amber-300",
-    icon: PencilEdit01Icon,
-  },
-  {
-    status: "BLOCKED",
-    label: "Blocked",
-    pillClass: "bg-[#fdecec] text-[#b91c1c] dark:bg-rose-950/50 dark:text-rose-300",
-    icon: AlertCircleIcon,
-  },
-  {
-    status: "BACKLOG",
-    label: "Backlog",
-    pillClass: "bg-[#f1f3f5] text-[#4b5563] dark:bg-zinc-800 dark:text-zinc-300",
-    icon: LeftToRightListBulletIcon,
-  },
-];
+    {
+      status: "DONE",
+      label: "Done",
+      pillClass: "bg-[#eaf8f0] text-[#15803d] dark:bg-emerald-950/50 dark:text-emerald-300",
+      icon: CheckmarkCircle02Icon,
+    },
+    {
+      status: "IN_REVIEW",
+      label: "Review",
+      pillClass: "bg-[#f0ecfd] text-[#6d28d9] dark:bg-violet-950/50 dark:text-violet-300",
+      icon: AlertCircleIcon,
+    },
+    {
+      status: "IN_PROGRESS",
+      label: "In Development",
+      pillClass: "bg-[#e8f4fe] text-[#0369a1] dark:bg-sky-950/50 dark:text-sky-300",
+      icon: Clock01Icon,
+    },
+    {
+      status: "TODO",
+      label: "To Do",
+      pillClass: "bg-[#fef4e6] text-[#c2410c] dark:bg-amber-950/50 dark:text-amber-300",
+      icon: PencilEdit01Icon,
+    },
+    {
+      status: "BLOCKED",
+      label: "Blocked",
+      pillClass: "bg-[#fdecec] text-[#b91c1c] dark:bg-rose-950/50 dark:text-rose-300",
+      icon: AlertCircleIcon,
+    },
+    {
+      status: "BACKLOG",
+      label: "Backlog",
+      pillClass: "bg-[#f1f3f5] text-[#4b5563] dark:bg-zinc-800 dark:text-zinc-300",
+      icon: LeftToRightListBulletIcon,
+    },
+  ];
 
 const PRIORITY_UI: Record<TaskPriority, { label: string; color: string }> = {
   URGENT: { label: "Urgent", color: "text-[#dc2626]" },
@@ -218,27 +218,27 @@ const BOARD_COLUMNS: {
   label: string;
   countClass: string;
 }[] = [
-  {
-    status: "TODO",
-    label: "To Do",
-    countClass: "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]",
-  },
-  {
-    status: "IN_PROGRESS",
-    label: "In Progress",
-    countClass: "bg-[#facc15] text-[#111827]",
-  },
-  {
-    status: "IN_REVIEW",
-    label: "Review",
-    countClass: "bg-[#6366f1] text-white",
-  },
-  {
-    status: "DONE",
-    label: "Completed",
-    countClass: "bg-[#16a34a] text-white",
-  },
-];
+    {
+      status: "TODO",
+      label: "To Do",
+      countClass: "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]",
+    },
+    {
+      status: "IN_PROGRESS",
+      label: "In Progress",
+      countClass: "bg-[#facc15] text-[#111827]",
+    },
+    {
+      status: "IN_REVIEW",
+      label: "Review",
+      countClass: "bg-[#6366f1] text-white",
+    },
+    {
+      status: "DONE",
+      label: "Completed",
+      countClass: "bg-[#16a34a] text-white",
+    },
+  ];
 
 function formatSlashDate(iso?: string | null): string {
   if (!iso) return "No date";
@@ -272,17 +272,17 @@ function BoardCard({
     task.status === "DONE"
       ? 100
       : total > 0
-      ? Math.round((done / total) * 100)
-      : 0;
+        ? Math.round((done / total) * 100)
+        : 0;
 
   const progressLabel =
     task.status === "DONE"
       ? "Completed"
       : total > 0 && done === total
-      ? "Review"
-      : done > 0 || task.status === "IN_PROGRESS"
-      ? "Progress"
-      : "Not Started";
+        ? "Review"
+        : done > 0 || task.status === "IN_PROGRESS"
+          ? "Progress"
+          : "Not Started";
 
   return (
     <div
@@ -557,6 +557,8 @@ export function TasksWorkspace() {
     ];
     if (viewParam && allowed.includes(viewParam as ViewMode)) {
       setView(viewParam as ViewMode);
+    } else if (!viewParam) {
+      setView("board");
     }
   }, [viewParam]);
 
@@ -567,7 +569,6 @@ export function TasksWorkspace() {
     else next.set("view", nextView);
     setParams(next, { replace: true });
   };
-  const [ownerFilter, setOwnerFilter] = useState<"mine" | "all">("mine");
   const [priorityFilter, setPriorityFilter] = useState<TaskPriority | "ALL">("ALL");
   const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
   const [overdueOnly, setOverdueOnly] = useState(false);
@@ -638,7 +639,7 @@ export function TasksWorkspace() {
 
   const activeFilterCount =
     (priorityFilter !== "ALL" ? 1 : 0) +
-    (isTeam && assigneeFilter !== "ALL" ? 1 : 0) +
+    (isTeam && !isMyTasksView && assigneeFilter !== "ALL" ? 1 : 0) +
     (overdueOnly ? 1 : 0);
 
   const filteredTasks = useMemo(() => {
@@ -654,14 +655,14 @@ export function TasksWorkspace() {
         const due = new Date(t.dueDate);
         return !Number.isNaN(due.getTime()) && isSameDay(due, today);
       });
-    } else if (isMyTasksView && isTeam && ownerFilter === "mine") {
+    } else if (isMyTasksView && isTeam) {
       list = list.filter((t) => t.assignee?.id === user?.id);
     }
 
     if (priorityFilter !== "ALL") {
       list = list.filter((t) => t.priority === priorityFilter);
     }
-    if (isTeam && assigneeFilter !== "ALL") {
+    if (isTeam && !isMyTasksView && assigneeFilter !== "ALL") {
       list = list.filter((t) => t.assignee?.id === assigneeFilter);
     }
     if (overdueOnly) {
@@ -687,7 +688,6 @@ export function TasksWorkspace() {
     scope,
     isTeam,
     isMyTasksView,
-    ownerFilter,
     priorityFilter,
     assigneeFilter,
     overdueOnly,
@@ -808,7 +808,7 @@ export function TasksWorkspace() {
   ];
   const effectiveView: ViewMode =
     (!activeProject && projectOnlyViews.includes(view)) ||
-    (!isTeam && view === "teams")
+      (!isTeam && view === "teams")
       ? "board"
       : view;
   const isTaskBoardOrTimeline =
@@ -874,16 +874,16 @@ export function TasksWorkspace() {
                 scope === "today"
                   ? "Today"
                   : activeProject
-                  ? activeProject.name
-                  : "My Tasks"
+                    ? activeProject.name
+                    : "My Tasks"
               }
               className="truncate text-[22px] font-semibold tracking-[-0.02em] text-[#0f172a] dark:text-white"
             >
               {scope === "today"
                 ? "Today"
                 : activeProject
-                ? activeProject.name
-                : "My Tasks"}
+                  ? activeProject.name
+                  : "My Tasks"}
             </h1>
             {activeProject?.isPrivate && (
               <span
@@ -893,34 +893,6 @@ export function TasksWorkspace() {
                 <HIcon icon={LockIcon} size={11} />
                 Private
               </span>
-            )}
-            {isMyTasksView && isTeam && (
-              <div className="inline-flex shrink-0 items-center rounded-full border border-[#e5e7eb] bg-[#f9f9f8] p-0.5 dark:border-[#27272c] dark:bg-[#16161b]">
-                <button
-                  type="button"
-                  onClick={() => setOwnerFilter("mine")}
-                  className={cn(
-                    "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition",
-                    ownerFilter === "mine"
-                      ? "bg-white text-[#0f172a] border border-[#e5e7eb] dark:border-[#303038] dark:bg-[#111114] dark:text-white"
-                      : "text-[#71717a] hover:text-[#0f172a] dark:hover:text-white"
-                  )}
-                >
-                  Mine
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOwnerFilter("all")}
-                  className={cn(
-                    "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition",
-                    ownerFilter === "all"
-                      ? "bg-white text-[#0f172a] border border-[#e5e7eb] dark:border-[#303038] dark:bg-[#111114] dark:text-white"
-                      : "text-[#71717a] hover:text-[#0f172a] dark:hover:text-white"
-                  )}
-                >
-                  All
-                </button>
-              </div>
             )}
             {scope === "today" && (
               <button
@@ -940,7 +912,7 @@ export function TasksWorkspace() {
                 scope === "today"
                   ? "Incomplete tasks due today"
                   : activeProject?.description ||
-                    "Tasks assigned to you across your Work Spaces"
+                  "Tasks assigned to you across your Work Spaces"
               }
               className="shrink-0 text-[#9ca3af]"
             >
@@ -951,11 +923,11 @@ export function TasksWorkspace() {
             {scope === "today"
               ? `Tasks with a deadline of ${format(new Date(), "dd/MM/yyyy")}.`
               : activeProject
-              ? activeProject.description ||
+                ? activeProject.description ||
                 "Manage this space by assigning owners, setting timelines, and tracking progress."
-              : isTeam && ownerFilter === "mine"
-              ? "Tasks assigned to you across all Work Spaces."
-              : "All tasks across your Work Spaces."}
+                : isTeam
+                  ? "Tasks assigned to you across all Work Spaces."
+                  : "All tasks across your Work Spaces."}
           </p>
           {activeProject && (
             <div className="mt-2 flex flex-wrap items-center gap-3 text-[11.5px] text-[#71717a] dark:text-[#a1a1aa]">
@@ -1051,20 +1023,20 @@ export function TasksWorkspace() {
         <div className="flex flex-wrap items-center gap-0.5">
           {(activeProject
             ? [
-                { id: "channels" as ViewMode, label: "Channels", icon: HashtagIcon },
-                { id: "board" as ViewMode, label: "Board", icon: GridViewIcon },
-                ...(isTeam
-                  ? [{ id: "teams" as ViewMode, label: "Teams", icon: UserGroupIcon }]
-                  : []),
-                { id: "timeline" as ViewMode, label: "Timeline", icon: TimeScheduleIcon },
-                { id: "activity" as ViewMode, label: "Activity", icon: Activity01Icon },
-                { id: "mindmap" as ViewMode, label: "Mind Map", icon: WorkflowSquare01Icon },
-                { id: "overview" as ViewMode, label: "Project Overview", icon: File01Icon },
-              ]
+              { id: "channels" as ViewMode, label: "Channels", icon: HashtagIcon },
+              { id: "board" as ViewMode, label: "Board", icon: GridViewIcon },
+              ...(isTeam
+                ? [{ id: "teams" as ViewMode, label: "Teams", icon: UserGroupIcon }]
+                : []),
+              { id: "timeline" as ViewMode, label: "Timeline", icon: TimeScheduleIcon },
+              { id: "activity" as ViewMode, label: "Activity", icon: Activity01Icon },
+              { id: "mindmap" as ViewMode, label: "Mind Map", icon: WorkflowSquare01Icon },
+              { id: "overview" as ViewMode, label: "Project Overview", icon: File01Icon },
+            ]
             : [
-                { id: "board" as ViewMode, label: "Board", icon: GridViewIcon },
-                { id: "timeline" as ViewMode, label: "Timeline", icon: TimeScheduleIcon },
-              ]
+              { id: "board" as ViewMode, label: "Board", icon: GridViewIcon },
+              { id: "timeline" as ViewMode, label: "Timeline", icon: TimeScheduleIcon },
+            ]
           ).map((t) => {
             const active = effectiveView === t.id;
             return (
@@ -1105,15 +1077,15 @@ export function TasksWorkspace() {
                   {effectiveView === "milestones"
                     ? "Milestones"
                     : effectiveView === "docs"
-                    ? "Docs"
-                    : effectiveView === "plugins"
-                    ? "Plugins"
-                    : "View"}
+                      ? "Docs"
+                      : effectiveView === "plugins"
+                        ? "Plugins"
+                        : "View"}
                   {(effectiveView === "milestones" ||
                     effectiveView === "docs" ||
                     effectiveView === "plugins") && (
-                    <span className="absolute bottom-[-1px] left-0 right-0 h-[2px] rounded-full bg-[#0f172a] dark:bg-white" />
-                  )}
+                      <span className="absolute bottom-[-1px] left-0 right-0 h-[2px] rounded-full bg-[#0f172a] dark:bg-white" />
+                    )}
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-40 border-[#e5e7eb] shadow-none">
@@ -1145,137 +1117,137 @@ export function TasksWorkspace() {
 
         {isTaskBoardOrTimeline && (
           <div className="flex items-center gap-2 pb-2">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-full border bg-white px-3 text-[12.5px] font-medium transition hover:bg-[#f5f6f8] dark:bg-[#141418] dark:text-[#e4e4e7]",
-                  activeFilterCount > 0
-                    ? "border-[#111113] text-[#0f172a] dark:border-white"
-                    : "border-[#e5e7eb] text-[#374151] dark:border-[#27272c]"
-                )}
-              >
-                <HIcon icon={FilterHorizontalIcon} size={13} />
-                Filter
-                {activeFilterCount > 0 && (
-                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#111113] px-1 text-[10px] font-semibold text-white dark:bg-white dark:text-[#0a0a0a]">
-                    {activeFilterCount}
-                  </span>
-                )}
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56 space-y-2 border-[#e5e7eb] p-2.5 shadow-none">
-              <div className="space-y-1">
-                <p className="px-1 text-[10.5px] font-medium text-[#8b8f98]">Priority</p>
-                <div className="flex flex-wrap gap-1">
-                  {(["ALL", "URGENT", "HIGH", "MEDIUM", "LOW"] as const).map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setPriorityFilter(p)}
-                      className={cn(
-                        "rounded-full border px-2 py-0.5 text-[11px] font-medium transition",
-                        priorityFilter === p
-                          ? "border-[#111113] bg-[#111113] text-white dark:border-white dark:bg-white dark:text-[#0a0a0a]"
-                          : "border-[#e5e7eb] text-[#52525b] hover:bg-[#f2f3f5] dark:border-[#27272c] dark:text-[#a1a1aa]"
-                      )}
-                    >
-                      {p === "ALL" ? "All" : PRIORITY_UI[p].label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {isTeam && members.length > 0 && (
-                <div className="space-y-1 border-t border-[#eceef1] pt-2 dark:border-[#232327]">
-                  <p className="px-1 text-[10.5px] font-medium text-[#8b8f98]">Assignee</p>
-                  <select
-                    value={assigneeFilter}
-                    onChange={(e) => setAssigneeFilter(e.target.value)}
-                    className="h-8 w-full rounded-[8px] border border-[#e5e7eb] bg-white px-2 text-[12px] outline-none dark:border-[#27272c] dark:bg-[#17171b]"
-                  >
-                    <option value="ALL">Anyone</option>
-                    {members.map((m) => (
-                      <option key={m.userId} value={m.userId}>
-                        {m.user.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              <div className="flex items-center justify-between border-t border-[#eceef1] pt-2 dark:border-[#232327]">
-                <label className="flex cursor-pointer items-center gap-2 text-[12px] text-[#374151] dark:text-[#d4d4d8]">
-                  <input
-                    type="checkbox"
-                    checked={overdueOnly}
-                    onChange={(e) => setOverdueOnly(e.target.checked)}
-                    className="h-3.5 w-3.5 rounded accent-[#111113]"
-                  />
-                  Overdue only
-                </label>
-                {activeFilterCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPriorityFilter("ALL");
-                      setAssigneeFilter("ALL");
-                      setOverdueOnly(false);
-                    }}
-                    className="text-[11px] font-medium text-[#71717a] hover:text-[#0f172a] dark:hover:text-white"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#e5e7eb] bg-white px-3 text-[12.5px] font-medium text-[#374151] transition hover:bg-[#f5f6f8] dark:border-[#27272c] dark:bg-[#141418] dark:text-[#e4e4e7]"
-              >
-                <HIcon icon={SlidersHorizontalIcon} size={13} />
-                Customize
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44 border-[#e5e7eb] shadow-none">
-              {(
-                [
-                  ["tags", "Show Tags"],
-                  ["assignee", "Show Assignee"],
-                  ["dueDate", "Show Due Date"],
-                  ["priority", "Show Priority"],
-                ] as const
-              ).map(([key, label]) => (
-                <DropdownMenuItem
-                  key={key}
-                  onClick={() => setColumns((c) => ({ ...c, [key]: !c[key] }))}
-                  className="justify-between"
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className={cn(
+                    "inline-flex h-8 items-center gap-1.5 rounded-full border bg-white px-3 text-[12.5px] font-medium transition hover:bg-[#f5f6f8] dark:bg-[#141418] dark:text-[#e4e4e7]",
+                    activeFilterCount > 0
+                      ? "border-[#111113] text-[#0f172a] dark:border-white"
+                      : "border-[#e5e7eb] text-[#374151] dark:border-[#27272c]"
+                  )}
                 >
-                  <span>{label}</span>
-                  <span
-                    className={cn(
-                      "h-2 w-2 rounded-full",
-                      columns[key] ? "bg-[#0b6ef6]" : "bg-[#e5e7eb]"
-                    )}
-                  />
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  <HIcon icon={FilterHorizontalIcon} size={13} />
+                  Filter
+                  {activeFilterCount > 0 && (
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#111113] px-1 text-[10px] font-semibold text-white dark:bg-white dark:text-[#0a0a0a]">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56 space-y-2 border-[#e5e7eb] p-2.5 shadow-none">
+                <div className="space-y-1">
+                  <p className="px-1 text-[10.5px] font-medium text-[#8b8f98]">Priority</p>
+                  <div className="flex flex-wrap gap-1">
+                    {(["ALL", "URGENT", "HIGH", "MEDIUM", "LOW"] as const).map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setPriorityFilter(p)}
+                        className={cn(
+                          "rounded-full border px-2 py-0.5 text-[11px] font-medium transition",
+                          priorityFilter === p
+                            ? "border-[#111113] bg-[#111113] text-white dark:border-white dark:bg-white dark:text-[#0a0a0a]"
+                            : "border-[#e5e7eb] text-[#52525b] hover:bg-[#f2f3f5] dark:border-[#27272c] dark:text-[#a1a1aa]"
+                        )}
+                      >
+                        {p === "ALL" ? "All" : PRIORITY_UI[p].label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {isTeam && !isMyTasksView && members.length > 0 && (
+                  <div className="space-y-1 border-t border-[#eceef1] pt-2 dark:border-[#232327]">
+                    <p className="px-1 text-[10.5px] font-medium text-[#8b8f98]">Assignee</p>
+                    <select
+                      value={assigneeFilter}
+                      onChange={(e) => setAssigneeFilter(e.target.value)}
+                      className="h-8 w-full rounded-[8px] border border-[#e5e7eb] bg-white px-2 text-[12px] outline-none dark:border-[#27272c] dark:bg-[#17171b]"
+                    >
+                      <option value="ALL">Anyone</option>
+                      {members.map((m) => (
+                        <option key={m.userId} value={m.userId}>
+                          {m.user.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                <div className="flex items-center justify-between border-t border-[#eceef1] pt-2 dark:border-[#232327]">
+                  <label className="flex cursor-pointer items-center gap-2 text-[12px] text-[#374151] dark:text-[#d4d4d8]">
+                    <input
+                      type="checkbox"
+                      checked={overdueOnly}
+                      onChange={(e) => setOverdueOnly(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded accent-[#111113]"
+                    />
+                    Overdue only
+                  </label>
+                  {activeFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPriorityFilter("ALL");
+                        setAssigneeFilter("ALL");
+                        setOverdueOnly(false);
+                      }}
+                      className="text-[11px] font-medium text-[#71717a] hover:text-[#0f172a] dark:hover:text-white"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </DropdownMenuContent>
+            </DropdownMenu>
 
-          {can("projects:manage") && (
-            <button
-              type="button"
-              onClick={openCreateProject}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#0b6ef6] px-3.5 text-[12.5px] font-medium text-white transition hover:bg-[#095bd1]"
-            >
-              <HIcon icon={PlusSignIcon} size={13} />
-              New Project
-            </button>
-          )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#e5e7eb] bg-white px-3 text-[12.5px] font-medium text-[#374151] transition hover:bg-[#f5f6f8] dark:border-[#27272c] dark:bg-[#141418] dark:text-[#e4e4e7]"
+                >
+                  <HIcon icon={SlidersHorizontalIcon} size={13} />
+                  Customize
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44 border-[#e5e7eb] shadow-none">
+                {(
+                  [
+                    ["tags", "Show Tags"],
+                    ["assignee", "Show Assignee"],
+                    ["dueDate", "Show Due Date"],
+                    ["priority", "Show Priority"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <DropdownMenuItem
+                    key={key}
+                    onClick={() => setColumns((c) => ({ ...c, [key]: !c[key] }))}
+                    className="justify-between"
+                  >
+                    <span>{label}</span>
+                    <span
+                      className={cn(
+                        "h-2 w-2 rounded-full",
+                        columns[key] ? "bg-[#0b6ef6]" : "bg-[#e5e7eb]"
+                      )}
+                    />
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {can("projects:manage") && (
+              <button
+                type="button"
+                onClick={openCreateProject}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#0b6ef6] px-3.5 text-[12.5px] font-medium text-white transition hover:bg-[#095bd1]"
+              >
+                <HIcon icon={PlusSignIcon} size={13} />
+                New Project
+              </button>
+            )}
           </div>
         )}
       </div>
