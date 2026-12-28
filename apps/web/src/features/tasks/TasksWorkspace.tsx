@@ -32,7 +32,6 @@ import {
   ArrowDown01Icon,
   ArrowUp01Icon,
   Calendar01Icon,
-  Calendar03Icon,
   Cancel01Icon,
   CheckListIcon,
   CheckmarkCircle02Icon,
@@ -60,6 +59,7 @@ import {
   TimeScheduleIcon,
   UserGroupIcon,
   ViewOffIcon,
+  WorkflowSquare01Icon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import {
@@ -99,9 +99,12 @@ import {
 } from "@/components/ui/primitives";
 import { UserAvatar } from "@/components/shared";
 import { BoardTaskModal } from "@/components/tasks/BoardTaskModal";
+import { SpaceActivityView } from "@/components/tasks/SpaceActivityView";
+import { SpaceChannelsView } from "@/components/tasks/SpaceChannelsView";
 import { SpaceDocsView } from "@/components/tasks/SpaceDocsView";
 import { SpaceMilestonesView } from "@/components/tasks/SpaceMilestonesView";
 import { SpacePluginsView } from "@/components/tasks/SpacePluginsView";
+import { SpaceTeamsView } from "@/components/tasks/SpaceTeamsView";
 
 interface ActivityEntry {
   id: string;
@@ -112,7 +115,17 @@ interface ActivityEntry {
   createdAt: string;
 }
 
-type ViewMode = "board" | "list" | "calendar" | "timeline" | "docs" | "milestones" | "plugins";
+type ViewMode =
+  | "channels"
+  | "board"
+  | "teams"
+  | "timeline"
+  | "activity"
+  | "mindmap"
+  | "overview"
+  | "docs"
+  | "milestones"
+  | "plugins";
 
 const STATUS_GROUPS: {
   status: TaskStatus;
@@ -515,10 +528,13 @@ export function TasksWorkspace() {
 
   const [view, setView] = useState<ViewMode>(() => {
     const allowed: ViewMode[] = [
+      "channels",
       "board",
-      "list",
-      "calendar",
+      "teams",
       "timeline",
+      "activity",
+      "mindmap",
+      "overview",
       "docs",
       "milestones",
       "plugins",
@@ -528,10 +544,13 @@ export function TasksWorkspace() {
 
   useEffect(() => {
     const allowed: ViewMode[] = [
+      "channels",
       "board",
-      "list",
-      "calendar",
+      "teams",
       "timeline",
+      "activity",
+      "mindmap",
+      "overview",
       "docs",
       "milestones",
       "plugins",
@@ -540,6 +559,14 @@ export function TasksWorkspace() {
       setView(viewParam as ViewMode);
     }
   }, [viewParam]);
+
+  const selectView = (nextView: ViewMode) => {
+    setView(nextView);
+    const next = new URLSearchParams(params);
+    if (nextView === "board") next.delete("view");
+    else next.set("view", nextView);
+    setParams(next, { replace: true });
+  };
   const [ownerFilter, setOwnerFilter] = useState<"mine" | "all">("mine");
   const [priorityFilter, setPriorityFilter] = useState<TaskPriority | "ALL">("ALL");
   const [assigneeFilter, setAssigneeFilter] = useState<string>("ALL");
@@ -769,10 +796,23 @@ export function TasksWorkspace() {
     onError: (err: Error) => toast.error(err.message),
   });
 
+  const projectOnlyViews: ViewMode[] = [
+    "channels",
+    "teams",
+    "activity",
+    "mindmap",
+    "overview",
+    "docs",
+    "milestones",
+    "plugins",
+  ];
   const effectiveView: ViewMode =
-    !activeProject && (view === "docs" || view === "milestones" || view === "plugins")
+    (!activeProject && projectOnlyViews.includes(view)) ||
+    (!isTeam && view === "teams")
       ? "board"
       : view;
+  const isTaskBoardOrTimeline =
+    effectiveView === "board" || effectiveView === "timeline";
 
   const onDragEnd = (e: DragEndEvent) => {
     const id = String(e.active.id);
@@ -1008,30 +1048,32 @@ export function TasksWorkspace() {
 
       {/* View Tabs Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e6e7eb] dark:border-[#232327]">
-        <div className="flex items-center gap-1">
-          {(
-            [
-              { id: "board" as ViewMode, label: "Board view", icon: GridViewIcon },
-              { id: "list" as ViewMode, label: "List view", icon: LeftToRightListBulletIcon },
-              { id: "calendar" as ViewMode, label: "Calendar view", icon: Calendar03Icon },
-              { id: "timeline" as ViewMode, label: "Timeline view", icon: TimeScheduleIcon },
-              ...(activeProject
-                ? [
-                    { id: "milestones" as ViewMode, label: "Milestones", icon: Target02Icon },
-                    { id: "docs" as ViewMode, label: "Docs", icon: File01Icon },
-                    { id: "plugins" as ViewMode, label: "Plugins", icon: Plug01Icon },
-                  ]
-                : []),
-            ]
+        <div className="flex flex-wrap items-center gap-0.5">
+          {(activeProject
+            ? [
+                { id: "channels" as ViewMode, label: "Channels", icon: HashtagIcon },
+                { id: "board" as ViewMode, label: "Board", icon: GridViewIcon },
+                ...(isTeam
+                  ? [{ id: "teams" as ViewMode, label: "Teams", icon: UserGroupIcon }]
+                  : []),
+                { id: "timeline" as ViewMode, label: "Timeline", icon: TimeScheduleIcon },
+                { id: "activity" as ViewMode, label: "Activity", icon: Activity01Icon },
+                { id: "mindmap" as ViewMode, label: "Mind Map", icon: WorkflowSquare01Icon },
+                { id: "overview" as ViewMode, label: "Project Overview", icon: File01Icon },
+              ]
+            : [
+                { id: "board" as ViewMode, label: "Board", icon: GridViewIcon },
+                { id: "timeline" as ViewMode, label: "Timeline", icon: TimeScheduleIcon },
+              ]
           ).map((t) => {
             const active = effectiveView === t.id;
             return (
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setView(t.id)}
+                onClick={() => selectView(t.id)}
                 className={cn(
-                  "relative flex items-center gap-1.5 px-3 py-2.5 text-[12.5px] font-medium transition-colors",
+                  "relative flex items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-[12.5px] font-medium transition-colors",
                   active
                     ? "text-[#0f172a] dark:text-white"
                     : "text-[#71717a] hover:text-[#0f172a] dark:text-[#8e8e96] dark:hover:text-white"
@@ -1045,7 +1087,49 @@ export function TasksWorkspace() {
               </button>
             );
           })}
-          {can("tasks:create") && (
+          {activeProject && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className={cn(
+                    "relative flex items-center gap-1 whitespace-nowrap px-3 py-2.5 text-[12.5px] font-medium transition-colors",
+                    effectiveView === "milestones" ||
+                      effectiveView === "docs" ||
+                      effectiveView === "plugins"
+                      ? "text-[#0f172a] dark:text-white"
+                      : "text-[#71717a] hover:text-[#0f172a] dark:text-[#8e8e96] dark:hover:text-white"
+                  )}
+                >
+                  <HIcon icon={PlusSignIcon} size={13} />
+                  {effectiveView === "milestones"
+                    ? "Milestones"
+                    : effectiveView === "docs"
+                    ? "Docs"
+                    : effectiveView === "plugins"
+                    ? "Plugins"
+                    : "View"}
+                  {(effectiveView === "milestones" ||
+                    effectiveView === "docs" ||
+                    effectiveView === "plugins") && (
+                    <span className="absolute bottom-[-1px] left-0 right-0 h-[2px] rounded-full bg-[#0f172a] dark:bg-white" />
+                  )}
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-40 border-[#e5e7eb] shadow-none">
+                <DropdownMenuItem onClick={() => selectView("milestones")}>
+                  <HIcon icon={Target02Icon} size={14} /> Milestones
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => selectView("docs")}>
+                  <HIcon icon={File01Icon} size={14} /> Docs
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => selectView("plugins")}>
+                  <HIcon icon={Plug01Icon} size={14} /> Plugins
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {can("tasks:create") && isTaskBoardOrTimeline && (
             <button
               type="button"
               onClick={() =>
@@ -1059,7 +1143,8 @@ export function TasksWorkspace() {
           )}
         </div>
 
-        <div className="flex items-center gap-2 pb-2">
+        {isTaskBoardOrTimeline && (
+          <div className="flex items-center gap-2 pb-2">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -1191,7 +1276,8 @@ export function TasksWorkspace() {
               New Project
             </button>
           )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Empty state if zero projects exist */}
@@ -1201,8 +1287,8 @@ export function TasksWorkspace() {
             No projects yet
           </p>
           <p className="mt-1 text-[12.5px] text-[#8b8f98]">
-            Create your first project to start organizing tasks across List, Board, Calendar, and
-            Timeline views.
+            Create your first project to start organizing tasks across Board, Timeline, and
+            Channels views.
           </p>
           {can("projects:manage") && (
             <button
@@ -1215,13 +1301,50 @@ export function TasksWorkspace() {
             </button>
           )}
         </div>
+      ) : effectiveView === "channels" && activeProject ? (
+        <SpaceChannelsView project={activeProject} />
+      ) : effectiveView === "teams" && activeProject && isTeam ? (
+        <SpaceTeamsView
+          project={activeProject}
+          wsMembers={members}
+          onOpenInvite={() => {
+            setGeneratedCode(null);
+            setMemberOpen(true);
+          }}
+        />
+      ) : effectiveView === "activity" && activeProject ? (
+        <SpaceActivityView project={activeProject} onOpenTask={openTask} />
+      ) : effectiveView === "mindmap" && activeProject ? (
+        <div className="flex flex-col items-center justify-center rounded-[14px] border border-dashed border-[#e5e7eb] bg-white px-6 py-24 text-center dark:border-[#27272c] dark:bg-[#141418]">
+          <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#e5e7eb] bg-[#fafafa] text-[#71717a] dark:border-[#27272c] dark:bg-[#17171b]">
+            <HIcon icon={WorkflowSquare01Icon} size={18} />
+          </div>
+          <p className="text-[14px] font-semibold text-[#0f172a] dark:text-white">
+            Mind Map
+          </p>
+          <p className="mt-1 max-w-sm text-[12.5px] text-[#8b8f98]">
+            Coming soon — visual idea and task mapping for {activeProject.name}.
+          </p>
+        </div>
+      ) : effectiveView === "overview" && activeProject ? (
+        <div className="flex flex-col items-center justify-center rounded-[14px] border border-dashed border-[#e5e7eb] bg-white px-6 py-24 text-center dark:border-[#27272c] dark:bg-[#141418]">
+          <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#e5e7eb] bg-[#fafafa] text-[#71717a] dark:border-[#27272c] dark:bg-[#17171b]">
+            <HIcon icon={File01Icon} size={18} />
+          </div>
+          <p className="text-[14px] font-semibold text-[#0f172a] dark:text-white">
+            Project Overview
+          </p>
+          <p className="mt-1 max-w-sm text-[12.5px] text-[#8b8f98]">
+            Coming soon — dedicated goals, summary, and key links for {activeProject.name}.
+          </p>
+        </div>
       ) : effectiveView === "docs" && activeProject ? (
         <SpaceDocsView projectId={activeProject.id} />
       ) : effectiveView === "milestones" && activeProject ? (
         <SpaceMilestonesView projectId={activeProject.id} />
       ) : effectiveView === "plugins" && activeProject ? (
         <SpacePluginsView project={activeProject} />
-      ) : effectiveView === "list" ? (
+      ) : effectiveView === "list" as ViewMode ? (
         /* ---------- LIST VIEW (exact Oripio grouped collapsible cards + bulk actions) ---------- */
         <div className="space-y-4">
           {selectedIds.length > 0 && (
@@ -1553,7 +1676,7 @@ export function TasksWorkspace() {
             </div>
           </div>
         </DndContext>
-      ) : effectiveView === "calendar" ? (
+      ) : effectiveView === ("calendar" as ViewMode) ? (
         /* ---------- CALENDAR VIEW ---------- */
         <div className="space-y-3">
           <div className="flex items-center justify-between">

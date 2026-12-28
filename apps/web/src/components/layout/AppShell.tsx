@@ -95,6 +95,21 @@ import { QuickTaskModal } from "@/components/tasks/QuickTaskModal";
 import { TaskDetailDrawer } from "@/components/tasks/TaskDetailDrawer";
 import { NotificationsDrawer } from "@/components/layout/NotificationsDrawer";
 
+const PROJECT_COLOR_PALETTE = [
+  "#0b6ef6",
+  "#10b981",
+  "#f59e0b",
+  "#ef4444",
+  "#8b5cf6",
+  "#ec4899",
+  "#06b6d4",
+  "#f97316",
+  "#14b8a6",
+  "#6366f1",
+  "#84cc16",
+  "#0f172a",
+] as const;
+
 export interface OutletContextValue {
   openTask: (taskId: string) => void;
   openQuickTask: (defaults?: { projectId?: string; dueDate?: string }) => void;
@@ -289,6 +304,8 @@ export function AppShell() {
       return [];
     }
   });
+  const [pinnedChannelIds, setPinnedChannelIds] = useState<string[]>([]);
+  const [pinnedChannelsLoadedFor, setPinnedChannelsLoadedFor] = useState<string>("");
 
   const [dmOpen, setDmOpen] = useState(false);
 
@@ -408,6 +425,80 @@ export function AppShell() {
   const dmMembers = members.filter((m) => m.userId !== user?.id);
   const activeProjects = projects.filter((p) => p.status !== "ARCHIVED");
   const archivedProjects = projects.filter((p) => p.status === "ARCHIVED");
+  const pinnedProjects = activeProjects.filter((p) => p.isPinned);
+  const usedProjectColors = new Set(activeProjects.map((p) => p.color.toLowerCase()));
+  const usedOtherProjectColors = new Set(
+    activeProjects
+      .filter((p) => p.id !== editProj?.id)
+      .map((p) => p.color.toLowerCase())
+  );
+
+  // Auto-select first unused color whenever New Space dialog opens
+  useEffect(() => {
+    if (!projOpen) return;
+    const free = PROJECT_COLOR_PALETTE.find(
+      (c) => !activeProjects.some((p) => p.color.toLowerCase() === c.toLowerCase())
+    );
+    if (free) setPColor(free);
+  }, [projOpen, activeProjects]);
+
+  // Hydrate pinned channels per workspace (defaulting #general on first visit)
+  useEffect(() => {
+    if (!wid) {
+      setPinnedChannelIds([]);
+      setPinnedChannelsLoadedFor("");
+      return;
+    }
+    const storageKey = `taskly_pinned_channels_${wid}`;
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw !== null) {
+        setPinnedChannelIds(JSON.parse(raw) as string[]);
+        setPinnedChannelsLoadedFor(wid);
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    if (publicChannels.length > 0 && pinnedChannelsLoadedFor !== wid) {
+      const def =
+        publicChannels.find((c) => c.name.toLowerCase() === "general") ??
+        publicChannels[0];
+      const initial = def ? [def.id] : [];
+      setPinnedChannelIds(initial);
+      setPinnedChannelsLoadedFor(wid);
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(initial));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [wid, publicChannels, pinnedChannelsLoadedFor]);
+
+  const togglePinChannel = (ch: ChannelDTO) => {
+    if (!wid) return;
+    setPinnedChannelIds((prev) => {
+      const exists = prev.includes(ch.id);
+      const next = exists ? prev.filter((id) => id !== ch.id) : [...prev, ch.id];
+      try {
+        localStorage.setItem(`taskly_pinned_channels_${wid}`, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      toast.success(
+        exists ? `Unpinned #${ch.name} from Home` : `Pinned #${ch.name} to Home`
+      );
+      return next;
+    });
+  };
+
+  const copyChannelLink = (ch: ChannelDTO) => {
+    const url = `${window.location.origin}/app/chat?channel=${ch.id}`;
+    navigator.clipboard.writeText(url);
+    toast.success("Channel link copied");
+  };
+
+  const pinnedChannels = publicChannels.filter((ch) => pinnedChannelIds.includes(ch.id));
 
   // Ctrl+K shortcut for global search
   useEffect(() => {
@@ -1287,7 +1378,22 @@ export function AppShell() {
               </button>
             )}
           </div>
-          {activeProjects.map((p) => {
+          {pinnedProjects.length === 0 ? (
+            <div className="flex items-center justify-between px-2 py-1 text-[11.5px] text-[#8b8f98]">
+              <span>No pinned spaces</span>
+              <button
+                type="button"
+                onClick={() => {
+                  navigate("/app/projects");
+                  onNavigate?.();
+                }}
+                className="font-medium text-[#52525b] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:text-white"
+              >
+                Browse
+              </button>
+            </div>
+          ) : (
+            pinnedProjects.map((p) => {
             const active = activeProjectParam === p.id;
             return (
               <div
@@ -1413,7 +1519,8 @@ export function AppShell() {
                 </div>
               </div>
             );
-          })}
+            })
+          )}
           {can("projects:manage") && (
             <button
               type="button"
@@ -1505,7 +1612,7 @@ export function AppShell() {
           )}
         </div>
 
-            {/* Channels (Discord-style categories, no "Public" label) */}
+            {/* Pinned Channels in Home sidebar */}
             {(() => {
               const channelIcon = (ch: ChannelDTO) => {
                 if (ch.isPrivate) return LockIcon;
@@ -1514,7 +1621,9 @@ export function AppShell() {
                 if (ch.kind === "VOICE") return VolumeHighIcon;
                 return HashtagIcon;
               };
-              const renderChRow = (ch: ChannelDTO) => (
+              const renderChRow = (ch: ChannelDTO) => {
+                const isPinnedCh = pinnedChannelIds.includes(ch.id);
+                return (
                 <div
                   key={ch.id}
                   className={cn(
@@ -1562,46 +1671,44 @@ export function AppShell() {
                           <HIcon icon={MoreHorizontalCircle01Icon} size={13} />
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-40 border-[#e5e7eb] shadow-none">
+                      <DropdownMenuContent align="end" className="w-44 border-[#e5e7eb] shadow-none">
+                        <DropdownMenuItem onClick={() => togglePinChannel(ch)}>
+                          <HIcon icon={isPinnedCh ? PinOffIcon : PinIcon} size={13} />
+                          {isPinnedCh ? "Unpin from Home" : "Pin to Home"}
+                        </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => toggleChannelMuteMutation.mutate(ch)}>
                           <HIcon icon={NotificationOff01Icon} size={13} />
                           {ch.notifyLevel === "MUTED" ? "Unmute" : "Mute channel"}
                         </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => copyChannelLink(ch)}>
+                          <HIcon icon={CopyLinkIcon} size={13} /> Copy link
+                        </DropdownMenuItem>
                         {can("projects:manage") && (
-                          <DropdownMenuItem
-                            onClick={() => {
-                              if (confirm(`Delete #${ch.name} and all messages?`)) {
-                                deleteChannelSidebarMutation.mutate(ch);
-                              }
-                            }}
-                            className="text-rose-600 focus:text-rose-600"
-                          >
-                            <HIcon icon={Delete01Icon} size={13} /> Delete
-                          </DropdownMenuItem>
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onClick={() => {
+                                if (confirm(`Delete #${ch.name} and all messages?`)) {
+                                  deleteChannelSidebarMutation.mutate(ch);
+                                }
+                              }}
+                              className="text-rose-600 focus:text-rose-600"
+                            >
+                              <HIcon icon={Delete01Icon} size={13} /> Delete
+                            </DropdownMenuItem>
+                          </>
                         )}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
                 </div>
-              );
-              const uncategorized = publicChannels.filter(
-                (ch) => !ch.categoryId || !channelCategories.some((c) => c.id === ch.categoryId)
-              );
+                );
+              };
               return (
                 <div className="space-y-0.5">
                   <div className="flex items-center justify-between px-2 pb-0.5">
                     <p className="text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
                     <div className="flex items-center gap-0.5">
-                      {!isPersonal && can("projects:manage") && (
-                        <button
-                          type="button"
-                          onClick={() => setCatOpen(true)}
-                          title="New category"
-                          className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
-                        >
-                          <HIcon icon={FolderAddIcon} size={12} />
-                        </button>
-                      )}
                       {can("chat:send") && (
                         <button
                           type="button"
@@ -1614,68 +1721,23 @@ export function AppShell() {
                       )}
                     </div>
                   </div>
-                  {uncategorized.map(renderChRow)}
-                  {channelCategories.map((cat) => {
-                    const catChannels = publicChannels.filter((c) => c.categoryId === cat.id);
-                    const collapsed = collapsedCatIds.includes(cat.id);
-                    return (
-                      <div key={cat.id} className="pt-1 space-y-0.5">
-                        <div className="group flex items-center justify-between px-1.5">
-                          <button
-                            type="button"
-                            onClick={() => toggleCategoryCollapse(cat.id)}
-                            className="flex min-w-0 flex-1 items-center gap-1 text-[10.5px] font-medium text-[#8b8f98] hover:text-[#374151] dark:hover:text-[#e4e4e7]"
-                          >
-                            <HIcon
-                              icon={collapsed ? ArrowRight01Icon : ArrowDown01Icon}
-                              size={11}
-                              className="shrink-0"
-                            />
-                            <span className="truncate">{cat.name}</span>
-                          </button>
-                          {can("projects:manage") && (
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <button
-                                  type="button"
-                                  aria-label={`${cat.name} options`}
-                                  className="flex h-4 w-4 items-center justify-center rounded text-[#a1a1aa] opacity-0 transition hover:bg-[#e7e6e4] hover:text-[#0f172a] focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
-                                >
-                                  <HIcon icon={MoreHorizontalCircle01Icon} size={11} />
-                                </button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end" className="w-36 border-[#e5e7eb] shadow-none">
-                                <DropdownMenuItem
-                                  onClick={() => {
-                                    const nextName = window.prompt("Rename category", cat.name);
-                                    if (nextName && nextName.trim() && nextName.trim() !== cat.name) {
-                                      renameCategoryMutation.mutate({
-                                        catId: cat.id,
-                                        name: nextName.trim(),
-                                      });
-                                    }
-                                  }}
-                                >
-                                  <HIcon icon={PencilEdit01Icon} size={12} /> Rename
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() => {
-                                    if (confirm(`Remove category "${cat.name}"? Channels stay intact.`)) {
-                                      deleteCategoryMutation.mutate(cat.id);
-                                    }
-                                  }}
-                                  className="text-rose-600 focus:text-rose-600"
-                                >
-                                  <HIcon icon={Delete01Icon} size={12} /> Remove
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          )}
-                        </div>
-                        {!collapsed && catChannels.map(renderChRow)}
-                      </div>
-                    );
-                  })}
+                  {pinnedChannels.length === 0 ? (
+                    <div className="flex items-center justify-between px-2 py-1 text-[11.5px] text-[#8b8f98]">
+                      <span>No pinned channels</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigate("/app/chat");
+                          onNavigate?.();
+                        }}
+                        className="font-medium text-[#52525b] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:text-white"
+                      >
+                        Browse
+                      </button>
+                    </div>
+                  ) : (
+                    pinnedChannels.map(renderChRow)
+                  )}
                 </div>
               );
             })()}
@@ -1902,22 +1964,37 @@ export function AppShell() {
                           <HIcon icon={MoreHorizontalCircle01Icon} size={13} />
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-40 border-[#e5e7eb] shadow-none">
+                      <DropdownMenuContent align="end" className="w-44 border-[#e5e7eb] shadow-none">
+                        <DropdownMenuItem onClick={() => togglePinChannel(ch)}>
+                          <HIcon
+                            icon={pinnedChannelIds.includes(ch.id) ? PinOffIcon : PinIcon}
+                            size={13}
+                          />
+                          {pinnedChannelIds.includes(ch.id)
+                            ? "Unpin from Home"
+                            : "Pin to Home"}
+                        </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => toggleChannelMuteMutation.mutate(ch)}>
                           <HIcon icon={NotificationOff01Icon} size={13} />
                           {ch.notifyLevel === "MUTED" ? "Unmute" : "Mute channel"}
                         </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => copyChannelLink(ch)}>
+                          <HIcon icon={CopyLinkIcon} size={13} /> Copy link
+                        </DropdownMenuItem>
                         {can("projects:manage") && (
-                          <DropdownMenuItem
-                            onClick={() => {
-                              if (confirm(`Delete #${ch.name} and all messages?`)) {
-                                deleteChannelSidebarMutation.mutate(ch);
-                              }
-                            }}
-                            className="text-rose-600 focus:text-rose-600"
-                          >
-                            <HIcon icon={Delete01Icon} size={13} /> Delete
-                          </DropdownMenuItem>
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onClick={() => {
+                                if (confirm(`Delete #${ch.name} and all messages?`)) {
+                                  deleteChannelSidebarMutation.mutate(ch);
+                                }
+                              }}
+                              className="text-rose-600 focus:text-rose-600"
+                            >
+                              <HIcon icon={Delete01Icon} size={13} /> Delete
+                            </DropdownMenuItem>
+                          </>
                         )}
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -2683,19 +2760,35 @@ export function AppShell() {
                 <Switch checked={pIsPrivate} onCheckedChange={setPIsPrivate} />
               </div>
             )}
-            <div className="flex items-center gap-2">
-              {["#0b6ef6", "#10b981", "#6366f1", "#f59e0b", "#ef4444", "#0a0a0a"].map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setPColor(c)}
-                  className={cn(
-                    "h-6 w-6 rounded-full transition",
-                    pColor === c && "ring-2 ring-[#a1a1aa] ring-offset-2"
-                  )}
-                  style={{ backgroundColor: c }}
-                />
-              ))}
+            <div>
+              <Label>Icon theme color</Label>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {PROJECT_COLOR_PALETTE.map((c) => {
+                  const taken = usedProjectColors.has(c.toLowerCase());
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      disabled={taken}
+                      title={taken ? "Already used by another space" : c}
+                      onClick={() => setPColor(c)}
+                      className={cn(
+                        "relative h-6 w-6 rounded-full transition",
+                        taken && "cursor-not-allowed opacity-20",
+                        pColor.toLowerCase() === c.toLowerCase() &&
+                          !taken &&
+                          "ring-2 ring-[#a1a1aa] ring-offset-2"
+                      )}
+                      style={{ backgroundColor: c }}
+                    />
+                  );
+                })}
+              </div>
+              {PROJECT_COLOR_PALETTE.every((c) => usedProjectColors.has(c.toLowerCase())) && (
+                <p className="mt-1.5 text-[11px] text-[#8b8f98]">
+                  All 12 preset colors are in use.
+                </p>
+              )}
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setProjOpen(false)}>
@@ -2836,19 +2929,29 @@ export function AppShell() {
                 <Switch checked={epIsPrivate} onCheckedChange={setEpIsPrivate} />
               </div>
             )}
-            <div className="flex items-center gap-2">
-              {["#0b6ef6", "#10b981", "#6366f1", "#f59e0b", "#ef4444", "#0a0a0a"].map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setEpColor(c)}
-                  className={cn(
-                    "h-6 w-6 rounded-full transition",
-                    epColor === c && "ring-2 ring-[#a1a1aa] ring-offset-2"
-                  )}
-                  style={{ backgroundColor: c }}
-                />
-              ))}
+            <div>
+              <Label>Icon theme color</Label>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {PROJECT_COLOR_PALETTE.map((c) => {
+                  const taken = usedOtherProjectColors.has(c.toLowerCase());
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      disabled={taken}
+                      title={taken ? "Already used by another space" : c}
+                      onClick={() => setEpColor(c)}
+                      className={cn(
+                        "h-6 w-6 rounded-full transition",
+                        taken && "cursor-not-allowed opacity-20",
+                        epColor.toLowerCase() === c.toLowerCase() &&
+                          "ring-2 ring-[#a1a1aa] ring-offset-2"
+                      )}
+                      style={{ backgroundColor: c }}
+                    />
+                  );
+                })}
+              </div>
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setEditProj(null)}>
