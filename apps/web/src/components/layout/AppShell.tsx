@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
@@ -128,6 +129,30 @@ function HIcon({
   className?: string;
 }) {
   return <HugeiconsIcon icon={icon} size={size} strokeWidth={1.65} className={className} />;
+}
+
+function RailTooltip({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactElement;
+}) {
+  return (
+    <TooltipPrimitive.Root>
+      <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
+      <TooltipPrimitive.Portal>
+        <TooltipPrimitive.Content
+          side="right"
+          sideOffset={10}
+          className="z-[90] select-none rounded-[8px] bg-[#111113] px-2.5 py-1 text-[11.5px] font-medium text-white shadow-none animate-in fade-in-0 zoom-in-95 duration-100 dark:border dark:border-[#2e2e36] dark:bg-[#1f1f26]"
+        >
+          {label}
+          <TooltipPrimitive.Arrow className="fill-[#111113] dark:fill-[#1f1f26]" />
+        </TooltipPrimitive.Content>
+      </TooltipPrimitive.Portal>
+    </TooltipPrimitive.Root>
+  );
 }
 
 /** Temporary black rounded square brand mark placeholder */
@@ -905,6 +930,7 @@ export function AppShell() {
   };
 
   const renderRail = () => (
+    <TooltipPrimitive.Provider delayDuration={120} skipDelayDuration={200}>
     <div
       onMouseEnter={() => {
         if (!panelOpen && !suppressHover) setPanelOpen(true);
@@ -915,82 +941,93 @@ export function AppShell() {
         (panelOpen || mobileOpen) && "border-r border-[#e6e7eb] dark:border-[#232327]"
       )}
     >
-      <BrandMark onClick={() => navigate("/app")} />
+      <RailTooltip label="Taskly Home">
+        <div>
+          <BrandMark onClick={() => navigate("/app")} />
+        </div>
+      </RailTooltip>
 
-      <button
-        type="button"
-        onClick={handleTogglePanel}
-        title={panelOpen ? "Collapse sidebar" : "Expand sidebar"}
-        aria-label={panelOpen ? "Collapse sidebar" : "Expand sidebar"}
-        className="mt-4 flex h-8 w-8 items-center justify-center rounded-[8px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0a0a0a] dark:hover:bg-[#1c1c20] dark:hover:text-white"
-      >
-        <HIcon icon={SidebarLeftIcon} size={16} />
-      </button>
+      <RailTooltip label={panelOpen ? "Collapse sidebar" : "Expand sidebar"}>
+        <button
+          type="button"
+          onClick={handleTogglePanel}
+          aria-label={panelOpen ? "Collapse sidebar" : "Expand sidebar"}
+          className="mt-4 flex h-8 w-8 items-center justify-center rounded-[8px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0a0a0a] dark:hover:bg-[#1c1c20] dark:hover:text-white"
+        >
+          <HIcon icon={SidebarLeftIcon} size={16} />
+        </button>
+      </RailTooltip>
 
       <nav className="mt-3 flex flex-1 flex-col items-center gap-1.5">
         {railCategories.map((c) => {
           const active = activeSection === c.id;
           return (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => {
-                if (c.id === "projects" && activeProjects.length > 0) {
-                  navigate(`/app/tasks?project=${activeProjects[0].id}`, {
-                    state: { keepRail: "projects" },
-                  });
-                } else {
-                  navigate(c.to);
-                }
-                if (!panelOpen) setPanelOpen(true);
-              }}
-              title={c.label}
-              className={cn(
-                "relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors",
-                active
-                  ? "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]"
-                  : "text-[#6b7280] hover:bg-[#efeeec] hover:text-[#111827] dark:text-[#7a7a82] dark:hover:bg-[#1b1b20] dark:hover:text-white"
-              )}
-            >
-              <HIcon icon={c.icon} size={16} />
-              {c.id === "chat" && (pendingDmCount > 0 || dmUnreadTotal > 0) && (
-                <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[#0b6ef6]" />
-              )}
-            </button>
+            <RailTooltip key={c.id} label={c.label}>
+              <button
+                type="button"
+                aria-label={c.label}
+                onClick={() => {
+                  if (c.id === "projects" && activeProjects.length > 0) {
+                    navigate(`/app/tasks?project=${activeProjects[0].id}`, {
+                      state: { keepRail: "projects" },
+                    });
+                  } else {
+                    navigate(c.to);
+                  }
+                  if (!panelOpen) setPanelOpen(true);
+                }}
+                className={cn(
+                  "relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors",
+                  active
+                    ? "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]"
+                    : "text-[#6b7280] hover:bg-[#efeeec] hover:text-[#111827] dark:text-[#7a7a82] dark:hover:bg-[#1b1b20] dark:hover:text-white"
+                )}
+              >
+                <HIcon icon={c.icon} size={16} />
+                {c.id === "chat" && (pendingDmCount > 0 || dmUnreadTotal > 0) && (
+                  <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[#0b6ef6]" />
+                )}
+              </button>
+            </RailTooltip>
           );
         })}
       </nav>
 
       <div className="flex flex-col items-center gap-1.5 pt-2">
-        <button
-          type="button"
-          onClick={() => {
-            navigate("/app/settings");
-            if (!panelOpen) setPanelOpen(true);
-          }}
-          title="Settings & Integrations"
-          className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-[8px] transition",
-            activeSection === "settings"
-              ? "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]"
-              : "text-[#6b7280] hover:bg-[#efeeec] hover:text-[#111827] dark:text-[#7a7a82] dark:hover:bg-[#1b1b20] dark:hover:text-white"
-          )}
-        >
-          <HIcon icon={Settings01Icon} size={16} />
-        </button>
-        <button
-          type="button"
-          onClick={async () => {
-            await logout();
-            navigate("/login");
-          }}
-          title="Sign out"
-          className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#6b7280] transition hover:bg-[#efeeec] hover:text-rose-600 dark:hover:bg-[#1b1b20]"
-        >
-          <HIcon icon={Logout01Icon} size={16} />
-        </button>
+        <RailTooltip label="Settings & Integrations">
+          <button
+            type="button"
+            aria-label="Settings & Integrations"
+            onClick={() => {
+              navigate("/app/settings");
+              if (!panelOpen) setPanelOpen(true);
+            }}
+            className={cn(
+              "flex h-8 w-8 items-center justify-center rounded-[8px] transition",
+              activeSection === "settings"
+                ? "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]"
+                : "text-[#6b7280] hover:bg-[#efeeec] hover:text-[#111827] dark:text-[#7a7a82] dark:hover:bg-[#1b1b20] dark:hover:text-white"
+            )}
+          >
+            <HIcon icon={Settings01Icon} size={16} />
+          </button>
+        </RailTooltip>
+        <RailTooltip label="Sign out">
+          <button
+            type="button"
+            aria-label="Sign out"
+            onClick={async () => {
+              await logout();
+              navigate("/login");
+            }}
+            className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#6b7280] transition hover:bg-[#efeeec] hover:text-rose-600 dark:hover:bg-[#1b1b20]"
+          >
+            <HIcon icon={Logout01Icon} size={16} />
+          </button>
+        </RailTooltip>
       </div>
     </div>
+    </TooltipPrimitive.Provider>
   );
 
   const renderPanel = (onNavigate?: () => void) => (
