@@ -103,6 +103,8 @@ import { SpaceActivityView } from "@/components/tasks/SpaceActivityView";
 import { SpaceChannelsView } from "@/components/tasks/SpaceChannelsView";
 import { SpaceDocsView } from "@/components/tasks/SpaceDocsView";
 import { SpaceMilestonesView } from "@/components/tasks/SpaceMilestonesView";
+import { SpaceMindMapView } from "@/components/tasks/SpaceMindMapView";
+import { SpaceOverviewView } from "@/components/tasks/SpaceOverviewView";
 import { SpacePluginsView } from "@/components/tasks/SpacePluginsView";
 import { SpaceTeamsView } from "@/components/tasks/SpaceTeamsView";
 
@@ -1287,29 +1289,21 @@ export function TasksWorkspace() {
       ) : effectiveView === "activity" && activeProject ? (
         <SpaceActivityView project={activeProject} onOpenTask={openTask} />
       ) : effectiveView === "mindmap" && activeProject ? (
-        <div className="flex flex-col items-center justify-center rounded-[14px] border border-dashed border-[#e5e7eb] bg-white px-6 py-24 text-center dark:border-[#27272c] dark:bg-[#141418]">
-          <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#e5e7eb] bg-[#fafafa] text-[#71717a] dark:border-[#27272c] dark:bg-[#17171b]">
-            <HIcon icon={WorkflowSquare01Icon} size={18} />
-          </div>
-          <p className="text-[14px] font-semibold text-[#0f172a] dark:text-white">
-            Mind Map
-          </p>
-          <p className="mt-1 max-w-sm text-[12.5px] text-[#8b8f98]">
-            Coming soon — visual idea and task mapping for {activeProject.name}.
-          </p>
-        </div>
+        <SpaceMindMapView
+          project={activeProject}
+          tasks={tasks}
+          canCreate={can("tasks:create")}
+          onOpenTask={openTask}
+          onQuickAdd={() => openQuickTask({ projectId: activeProject.id })}
+        />
       ) : effectiveView === "overview" && activeProject ? (
-        <div className="flex flex-col items-center justify-center rounded-[14px] border border-dashed border-[#e5e7eb] bg-white px-6 py-24 text-center dark:border-[#27272c] dark:bg-[#141418]">
-          <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#e5e7eb] bg-[#fafafa] text-[#71717a] dark:border-[#27272c] dark:bg-[#17171b]">
-            <HIcon icon={File01Icon} size={18} />
-          </div>
-          <p className="text-[14px] font-semibold text-[#0f172a] dark:text-white">
-            Project Overview
-          </p>
-          <p className="mt-1 max-w-sm text-[12.5px] text-[#8b8f98]">
-            Coming soon — dedicated goals, summary, and key links for {activeProject.name}.
-          </p>
-        </div>
+        <SpaceOverviewView
+          project={activeProject}
+          tasks={tasks}
+          isTeam={isTeam}
+          onOpenTask={openTask}
+          onSelectView={(nextView) => selectView(nextView)}
+        />
       ) : effectiveView === "docs" && activeProject ? (
         <SpaceDocsView projectId={activeProject.id} />
       ) : effectiveView === "milestones" && activeProject ? (
