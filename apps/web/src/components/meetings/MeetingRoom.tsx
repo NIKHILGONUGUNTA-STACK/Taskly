@@ -1,0 +1,1415 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
+import {
+  CallEnd02Icon,
+  CheckmarkCircle02Icon,
+  ComputerIcon,
+  CopyLinkIcon,
+  Delete01Icon,
+  File01Icon,
+  Mail01Icon,
+  Message01Icon,
+  Mic01Icon,
+  MicOff01Icon,
+  PlusSignIcon,
+  SentIcon,
+  SmileIcon,
+  Tick02Icon,
+  UserGroupIcon,
+  Video01Icon,
+  VideoOffIcon,
+  WavingHand01Icon,
+} from "@hugeicons/core-free-icons";
+import { toast } from "sonner";
+import type { MeetingDTO, ProjectDTO, TaskPriority } from "@taskly/shared";
+import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
+import { connectSocket, getSocket } from "@/lib/socket";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Input, Textarea } from "@/components/ui/input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/primitives";
+
+const ICE_SERVERS: RTCConfiguration = {
+  iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+};
+
+const REACTIONS = ["👍", "❤️", "👏", "😂", "🎉", "🔥"];
+
+interface RemoteParticipant {
+  socketId: string;
+  userId: string;
+  name: string;
+  avatarColor: string;
+}
+
+interface MediaState {
+  micOn: boolean;
+  camOn: boolean;
+  sharing?: boolean;
+}
+
+interface InCallChat {
+  id: string;
+  userId: string;
+  userName: string;
+  avatarColor: string;
+  text: string;
+  createdAt: string;
+}
+
+interface FloatingReaction {
+  id: string;
+  userName: string;
+  emoji: string;
+}
+
+function HIcon({
+  icon,
+  size = 16,
+  className,
+}: {
+  icon: IconSvgElement;
+  size?: number;
+  className?: string;
+}) {
+  return <HugeiconsIcon icon={icon} size={size} strokeWidth={1.7} className={className} />;
+}
+
+function formatTimer(secs: number): string {
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${String(h).padStart(2, "0")}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function VideoStream({
+  stream,
+  muted = false,
+  mirror = false,
+  className,
+}: {
+  stream: MediaStream | null;
+  muted?: boolean;
+  mirror?: boolean;
+  className?: string;
+}) {
+  const ref = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+  }, [stream]);
+
+  return (
+    <video
+      ref={ref}
+      autoPlay
+      playsInline
+      muted={muted}
+      className={cn(
+        "h-full w-full object-cover",
+        mirror && "scale-x-[-1]",
+        className
+      )}
+    />
+  );
+}
+
+export function MeetingRoom({
+  meeting,
+  projects,
+  onLeave,
+}: {
+  meeting: MeetingDTO;
+  projects: ProjectDTO[];
+  onLeave: () => void;
+}) {
+  const { activeWorkspace, user, can } = useAuth();
+  const qc = useQueryClient();
+  const wid = activeWorkspace?.workspaceId;
+  const roomCode = meeting.roomCode;
+
+  // Stage: prejoin device check -> live room
+  const [joined, setJoined] = useState(false);
+  const [micOn, setMicOn] = useState(true);
+  const [camOn, setCamOn] = useState(true);
+  const [sharing, setSharing] = useState(false);
+  const [handRaised, setHandRaised] = useState(false);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [deviceWarning, setDeviceWarning] = useState<string | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+
+  const [participants, setParticipants] = useState<RemoteParticipant[]>([]);
+  const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
+  const [mediaStates, setMediaStates] = useState<Record<string, MediaState>>({});
+  const [raisedHands, setRaisedHands] = useState<Record<string, boolean>>({});
+  const [reactions, setReactions] = useState<FloatingReaction[]>([]);
+  const [chatList, setChatList] = useState<InCallChat[]>([]);
+  const [chatDraft, setChatDraft] = useState("");
+  const [sideTab, setSideTab] = useState<"chat" | "people" | "notes" | null>(null);
+
+  const [notes, setNotes] = useState(meeting.notes || "");
+  const [notesUpdatedBy, setNotesUpdatedBy] = useState<string | null>(null);
+  const [actionTitle, setActionTitle] = useState("");
+  const [convertProjectId, setConvertProjectId] = useState(
+    meeting.project?.id || projects[0]?.id || ""
+  );
+  const [convertPriority, setConvertPriority] = useState<TaskPriority>("MEDIUM");
+
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const [localPreviewStream, setLocalPreviewStream] = useState<MediaStream | null>(null);
+  const [screenPreviewStream, setScreenPreviewStream] = useState<MediaStream | null>(null);
+  const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setNotes(meeting.notes || "");
+  }, [meeting.id, meeting.notes]);
+
+  // Initialize local camera/mic gracefully for pre-join & call
+  useEffect(() => {
+    let cancelled = false;
+    async function initMedia() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setDeviceWarning("Camera/mic not supported in this browser.");
+        setMicOn(false);
+        setCamOn(false);
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: true,
+          audio: true,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        localStreamRef.current = stream;
+        setLocalPreviewStream(stream);
+      } catch {
+        try {
+          const audioOnly = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+          });
+          if (cancelled) {
+            audioOnly.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          localStreamRef.current = audioOnly;
+          setLocalPreviewStream(audioOnly);
+          setCamOn(false);
+          setDeviceWarning("Camera unavailable — joining with audio only.");
+        } catch {
+          setMicOn(false);
+          setCamOn(false);
+          setDeviceWarning("No mic/camera permission — joining as listener.");
+        }
+      }
+    }
+    void initMedia();
+
+    return () => {
+      cancelled = true;
+      localStreamRef.current?.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
+      screenStreamRef.current = null;
+      peersRef.current.forEach((pc) => pc.close());
+      peersRef.current.clear();
+      audioCtxRef.current?.close().catch(() => {});
+    };
+  }, []);
+
+  // Live mic level meter
+  useEffect(() => {
+    if (!localPreviewStream || !micOn) {
+      setAudioLevel(0);
+      return;
+    }
+    const audioTrack = localPreviewStream.getAudioTracks()[0];
+    if (!audioTrack) return;
+    let raf = 0;
+    try {
+      const ctx = new AudioContext();
+      audioCtxRef.current = ctx;
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      const src = ctx.createMediaStreamSource(new MediaStream([audioTrack]));
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        analyser.getByteFrequencyData(data);
+        const avg = data.reduce((a, b) => a + b, 0) / data.length;
+        setAudioLevel(Math.min(1, avg / 65));
+        raf = window.requestAnimationFrame(tick);
+      };
+      raf = window.requestAnimationFrame(tick);
+      return () => {
+        window.cancelAnimationFrame(raf);
+        ctx.close().catch(() => {});
+      };
+    } catch {
+      return;
+    }
+  }, [localPreviewStream, micOn]);
+
+  // Call elapsed timer
+  useEffect(() => {
+    if (!joined) return;
+    const t = window.setInterval(() => setElapsed((s) => s + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [joined]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chatList.length, sideTab]);
+
+  const broadcastMediaState = useCallback(
+    (nextMic: boolean, nextCam: boolean, nextShare: boolean) => {
+      const sock = getSocket();
+      if (sock && joined) {
+        sock.emit("meeting:media-state", {
+          roomCode,
+          micOn: nextMic,
+          camOn: nextCam,
+          sharing: nextShare,
+        });
+      }
+    },
+    [joined, roomCode]
+  );
+
+  const toggleMic = () => {
+    const next = !micOn;
+    setMicOn(next);
+    localStreamRef.current?.getAudioTracks().forEach((t) => {
+      t.enabled = next;
+    });
+    broadcastMediaState(next, camOn, sharing);
+  };
+
+  const toggleCam = () => {
+    const next = !camOn;
+    setCamOn(next);
+    localStreamRef.current?.getVideoTracks().forEach((t) => {
+      t.enabled = next;
+    });
+    broadcastMediaState(micOn, next, sharing);
+  };
+
+  const replaceOutgoingVideoTrack = async (track: MediaStreamTrack | null) => {
+    for (const pc of peersRef.current.values()) {
+      const sender = pc.getSenders().find((s) => s.track?.kind === "video");
+      if (sender) {
+        await sender.replaceTrack(track).catch(() => {});
+      } else if (track && localStreamRef.current) {
+        pc.addTrack(track, localStreamRef.current);
+      }
+    }
+  };
+
+  const stopScreenShare = useCallback(async () => {
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current = null;
+    setScreenPreviewStream(null);
+    setSharing(false);
+    const camTrack = localStreamRef.current?.getVideoTracks()[0] ?? null;
+    await replaceOutgoingVideoTrack(camTrack);
+    broadcastMediaState(micOn, camOn, false);
+  }, [micOn, camOn, broadcastMediaState]);
+
+  const toggleScreenShare = async () => {
+    if (sharing) {
+      await stopScreenShare();
+      return;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      toast.error("Screen sharing is not supported in this browser.");
+      return;
+    }
+    try {
+      const ds = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: false,
+      });
+      const track = ds.getVideoTracks()[0];
+      if (!track) return;
+      screenStreamRef.current = ds;
+      setScreenPreviewStream(ds);
+      setSharing(true);
+      await replaceOutgoingVideoTrack(track);
+      broadcastMediaState(micOn, camOn, true);
+      track.onended = () => {
+        void stopScreenShare();
+      };
+    } catch {
+      // User cancelled share picker
+    }
+  };
+
+  const createPeer = useCallback(
+    (peerSocketId: string, sock: NonNullable<ReturnType<typeof getSocket>>) => {
+      const existing = peersRef.current.get(peerSocketId);
+      if (existing) return existing;
+
+      const pc = new RTCPeerConnection(ICE_SERVERS);
+      peersRef.current.set(peerSocketId, pc);
+
+      const stream = localStreamRef.current;
+      if (stream) {
+        for (const track of stream.getTracks()) {
+          if (track.kind === "video" && screenStreamRef.current?.getVideoTracks()[0]) {
+            pc.addTrack(screenStreamRef.current.getVideoTracks()[0], stream);
+          } else {
+            pc.addTrack(track, stream);
+          }
+        }
+      }
+
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate) {
+          sock.emit("webrtc:ice", {
+            toSocketId: peerSocketId,
+            candidate: ev.candidate,
+            roomCode,
+          });
+        }
+      };
+
+      pc.ontrack = (ev) => {
+        const remoteStream = ev.streams[0];
+        if (!remoteStream) return;
+        setRemoteStreams((prev) => ({ ...prev, [peerSocketId]: remoteStream }));
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+          setRemoteStreams((prev) => {
+            const copy = { ...prev };
+            delete copy[peerSocketId];
+            return copy;
+          });
+        }
+      };
+
+      return pc;
+    },
+    [roomCode]
+  );
+
+  // Join Socket.IO room & wire WebRTC + live meeting events
+  useEffect(() => {
+    if (!joined) return;
+    const sock = getSocket() || connectSocket();
+    if (!sock) return;
+
+    sock.emit("meeting:join", roomCode);
+    sock.emit("meeting:media-state", { roomCode, micOn, camOn, sharing });
+
+    const onParticipants = async (payload: {
+      roomCode: string;
+      participants: RemoteParticipant[];
+    }) => {
+      if (payload.roomCode !== roomCode) return;
+      setParticipants(payload.participants);
+
+      const myId = sock.id;
+      const activeIds = new Set(payload.participants.map((p) => p.socketId));
+      // Prune disconnected peers
+      for (const [sid, pc] of peersRef.current.entries()) {
+        if (!activeIds.has(sid)) {
+          pc.close();
+          peersRef.current.delete(sid);
+          setRemoteStreams((prev) => {
+            const next = { ...prev };
+            delete next[sid];
+            return next;
+          });
+        }
+      }
+
+      if (!myId) return;
+      for (const p of payload.participants) {
+        if (p.socketId === myId) continue;
+        if (!peersRef.current.has(p.socketId) && myId < p.socketId) {
+          const pc = createPeer(p.socketId, sock);
+          try {
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            sock.emit("webrtc:offer", {
+              toSocketId: p.socketId,
+              sdp: offer,
+              roomCode,
+            });
+          } catch {
+            // Non-fatal offer error
+          }
+        }
+      }
+    };
+
+    const onOffer = async (payload: {
+      fromSocketId: string;
+      sdp: RTCSessionDescriptionInit;
+      roomCode: string;
+    }) => {
+      if (payload.roomCode !== roomCode) return;
+      const pc = createPeer(payload.fromSocketId, sock);
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        sock.emit("webrtc:answer", {
+          toSocketId: payload.fromSocketId,
+          sdp: answer,
+          roomCode,
+        });
+      } catch {
+        // Ignore stale offer
+      }
+    };
+
+    const onAnswer = async (payload: {
+      fromSocketId: string;
+      sdp: RTCSessionDescriptionInit;
+      roomCode: string;
+    }) => {
+      if (payload.roomCode !== roomCode) return;
+      const pc = peersRef.current.get(payload.fromSocketId);
+      if (!pc) return;
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription(payload.sdp));
+      } catch {
+        // Ignore stale answer
+      }
+    };
+
+    const onIce = async (payload: {
+      fromSocketId: string;
+      candidate: RTCIceCandidateInit;
+      roomCode: string;
+    }) => {
+      if (payload.roomCode !== roomCode) return;
+      const pc = peersRef.current.get(payload.fromSocketId);
+      if (!pc) return;
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(payload.candidate));
+      } catch {
+        // Ignore ICE race
+      }
+    };
+
+    const onNotesUpdate = (payload: {
+      roomCode: string;
+      notes: string;
+      updatedBy: string;
+    }) => {
+      if (payload.roomCode !== roomCode) return;
+      setNotes(payload.notes);
+      setNotesUpdatedBy(payload.updatedBy);
+    };
+
+    const onChat = (msg: InCallChat & { roomCode: string }) => {
+      if (msg.roomCode !== roomCode) return;
+      setChatList((prev) => [...prev, msg]);
+    };
+
+    const onHand = (payload: {
+      roomCode: string;
+      socketId: string;
+      raised: boolean;
+    }) => {
+      if (payload.roomCode !== roomCode) return;
+      setRaisedHands((prev) => ({ ...prev, [payload.socketId]: payload.raised }));
+    };
+
+    const onReaction = (payload: FloatingReaction & { roomCode: string }) => {
+      if (payload.roomCode !== roomCode) return;
+      setReactions((prev) => [...prev.slice(-8), payload]);
+      window.setTimeout(() => {
+        setReactions((prev) => prev.filter((r) => r.id !== payload.id));
+      }, 2800);
+    };
+
+    const onMediaState = (payload: MediaState & { roomCode: string; socketId: string }) => {
+      if (payload.roomCode !== roomCode) return;
+      setMediaStates((prev) => ({
+        ...prev,
+        [payload.socketId]: {
+          micOn: payload.micOn,
+          camOn: payload.camOn,
+          sharing: payload.sharing,
+        },
+      }));
+    };
+
+    sock.on("meeting:participants", onParticipants);
+    sock.on("webrtc:offer", onOffer);
+    sock.on("webrtc:answer", onAnswer);
+    sock.on("webrtc:ice", onIce);
+    sock.on("meeting:notes:update", onNotesUpdate);
+    sock.on("meeting:chat", onChat);
+    sock.on("meeting:hand", onHand);
+    sock.on("meeting:reaction", onReaction);
+    sock.on("meeting:media-state", onMediaState);
+
+    return () => {
+      sock.emit("meeting:leave", roomCode);
+      sock.off("meeting:participants", onParticipants);
+      sock.off("webrtc:offer", onOffer);
+      sock.off("webrtc:answer", onAnswer);
+      sock.off("webrtc:ice", onIce);
+      sock.off("meeting:notes:update", onNotesUpdate);
+      sock.off("meeting:chat", onChat);
+      sock.off("meeting:hand", onHand);
+      sock.off("meeting:reaction", onReaction);
+      sock.off("meeting:media-state", onMediaState);
+      peersRef.current.forEach((pc) => pc.close());
+      peersRef.current.clear();
+    };
+  }, [joined, roomCode, createPeer]);
+
+  const handleLeave = () => {
+    const sock = getSocket();
+    if (sock) sock.emit("meeting:leave", roomCode);
+    localStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    peersRef.current.forEach((pc) => pc.close());
+    peersRef.current.clear();
+    onLeave();
+  };
+
+  const toggleHand = () => {
+    const next = !handRaised;
+    setHandRaised(next);
+    getSocket()?.emit("meeting:hand", { roomCode, raised: next });
+  };
+
+  const sendReaction = (emoji: string) => {
+    getSocket()?.emit("meeting:reaction", { roomCode, emoji });
+  };
+
+  const sendChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatDraft.trim()) return;
+    getSocket()?.emit("meeting:chat", { roomCode, text: chatDraft.trim() });
+    setChatDraft("");
+  };
+
+  const saveNotesMutation = useMutation({
+    mutationFn: () =>
+      api.patch(`/workspaces/${wid}/meetings/${meeting.id}`, { notes }),
+    onSuccess: () => {
+      toast.success("Meeting notes saved");
+      qc.invalidateQueries({ queryKey: ["meetings", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const addActionMutation = useMutation({
+    mutationFn: () =>
+      api.post(`/workspaces/${wid}/meetings/${meeting.id}/action-items`, {
+        title: actionTitle.trim(),
+      }),
+    onSuccess: () => {
+      setActionTitle("");
+      qc.invalidateQueries({ queryKey: ["meetings", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const toggleActionMutation = useMutation({
+    mutationFn: ({ id, isDone }: { id: string; isDone: boolean }) =>
+      api.patch(`/workspaces/${wid}/meetings/${meeting.id}/action-items/${id}`, {
+        isDone,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["meetings", wid] }),
+  });
+
+  const deleteActionMutation = useMutation({
+    mutationFn: (id: string) =>
+      api.delete(`/workspaces/${wid}/meetings/${meeting.id}/action-items/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["meetings", wid] }),
+  });
+
+  const convertActionMutation = useMutation({
+    mutationFn: (aid: string) =>
+      api.post(`/workspaces/${wid}/meetings/${meeting.id}/action-items/${aid}/convert-task`, {
+        projectId: convertProjectId || projects[0]?.id,
+        priority: convertPriority,
+      }),
+    onSuccess: () => {
+      toast.success("Action item converted to task");
+      qc.invalidateQueries({ queryKey: ["meetings", wid] });
+      qc.invalidateQueries({ queryKey: ["tasks", wid] });
+      qc.invalidateQueries({ queryKey: ["calendar", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const remindMutation = useMutation({
+    mutationFn: () =>
+      api.post<{ notified: number }>(`/workspaces/${wid}/meetings/${meeting.id}/remind`, {}),
+    onSuccess: (res) => toast.success(`Email reminder sent to ${res.notified} attendee(s)`),
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const mySocketId = getSocket()?.id;
+  const remotePeers = useMemo(
+    () => participants.filter((p) => p.socketId !== mySocketId),
+    [participants, mySocketId]
+  );
+
+  const presenterPeer = remotePeers.find((p) => mediaStates[p.socketId]?.sharing);
+  const hasSpotlight = sharing || Boolean(presenterPeer);
+
+  const copyLink = () => {
+    const url = `${window.location.origin}/app/meetings?room=${encodeURIComponent(roomCode)}`;
+    navigator.clipboard.writeText(url);
+    toast.success("Meeting link copied");
+  };
+
+  // ---------- PRE-JOIN DEVICE CHECK ----------
+  if (!joined) {
+    return (
+      <div className="flex min-h-[calc(100vh-116px)] flex-col items-center justify-center rounded-[14px] border border-[#e5e7eb] bg-[#0d0d10] p-6 text-white dark:border-[#232327]">
+        <div className="grid w-full max-w-4xl grid-cols-1 items-center gap-8 md:grid-cols-5">
+          {/* Camera preview */}
+          <div className="md:col-span-3">
+            <div className="relative aspect-video overflow-hidden rounded-[14px] border border-white/10 bg-[#17171c]">
+              {camOn && localPreviewStream?.getVideoTracks().length ? (
+                <VideoStream stream={localPreviewStream} muted mirror />
+              ) : (
+                <div className="flex h-full w-full flex-col items-center justify-center gap-3">
+                  <div
+                    className="flex h-20 w-20 items-center justify-center rounded-full text-[26px] font-semibold text-white"
+                    style={{ backgroundColor: user?.avatarColor || "#0b6ef6" }}
+                  >
+                    {(user?.name || "U").slice(0, 1).toUpperCase()}
+                  </div>
+                  <p className="text-[13px] text-zinc-400">Camera is off</p>
+                </div>
+              )}
+
+              {/* Mic / Cam pill overlay */}
+              <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-black/60 px-2 py-1.5 backdrop-blur-md">
+                <button
+                  type="button"
+                  onClick={toggleMic}
+                  className={cn(
+                    "flex h-10 w-10 items-center justify-center rounded-full transition",
+                    micOn
+                      ? "bg-white/15 text-white hover:bg-white/25"
+                      : "bg-rose-600 text-white hover:bg-rose-700"
+                  )}
+                  title={micOn ? "Mute microphone" : "Unmute microphone"}
+                >
+                  <HIcon icon={micOn ? Mic01Icon : MicOff01Icon} size={18} />
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleCam}
+                  className={cn(
+                    "flex h-10 w-10 items-center justify-center rounded-full transition",
+                    camOn
+                      ? "bg-white/15 text-white hover:bg-white/25"
+                      : "bg-rose-600 text-white hover:bg-rose-700"
+                  )}
+                  title={camOn ? "Turn camera off" : "Turn camera on"}
+                >
+                  <HIcon icon={camOn ? Video01Icon : VideoOffIcon} size={18} />
+                </button>
+              </div>
+
+              {/* Audio level bar */}
+              {micOn && (
+                <div className="absolute bottom-4 left-4 flex items-end gap-0.5">
+                  {[0.2, 0.45, 0.7, 0.9].map((threshold, i) => (
+                    <span
+                      key={i}
+                      className={cn(
+                        "w-1 rounded-full transition-all",
+                        audioLevel >= threshold ? "bg-emerald-400" : "bg-white/20"
+                      )}
+                      style={{ height: `${6 + i * 4}px` }}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+            {deviceWarning && (
+              <p className="mt-2.5 text-center text-[12px] text-amber-300/90">
+                {deviceWarning}
+              </p>
+            )}
+          </div>
+
+          {/* Join card */}
+          <div className="space-y-4 md:col-span-2">
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 font-mono text-[11px] text-zinc-300">
+                {roomCode}
+              </span>
+              <h1 className="mt-3 text-[22px] font-semibold tracking-[-0.02em] text-white">
+                {meeting.title}
+              </h1>
+              <p className="mt-1 text-[12.5px] text-zinc-400">
+                {meeting.participants.length} invited · Ready when you are
+              </p>
+            </div>
+            {meeting.agenda && (
+              <p className="line-clamp-3 rounded-[10px] border border-white/10 bg-white/5 px-3 py-2 text-[12px] text-zinc-300">
+                {meeting.agenda}
+              </p>
+            )}
+            <div className="flex flex-col gap-2 pt-1">
+              <Button
+                onClick={() => setJoined(true)}
+                className="h-10 w-full rounded-full bg-[#0b6ef6] text-[13px] font-medium text-white hover:bg-[#095bd1]"
+              >
+                Join now
+              </Button>
+              <Button
+                variant="outline"
+                onClick={handleLeave}
+                className="h-9 w-full rounded-full border-white/15 bg-transparent text-[12.5px] text-zinc-300 hover:bg-white/10 hover:text-white"
+              >
+                Back to meetings
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ---------- LIVE TEAMS-STYLE MEETING ROOM ----------
+  const renderLocalTile = (compact = false) => (
+    <div
+      className={cn(
+        "relative flex items-center justify-center overflow-hidden rounded-[12px] border bg-[#17171c] transition",
+        audioLevel > 0.25 && micOn ? "border-[#0b6ef6]" : "border-white/10",
+        compact ? "aspect-video w-full shrink-0" : "h-full min-h-[200px] w-full"
+      )}
+    >
+      {sharing && screenPreviewStream ? (
+        <VideoStream stream={screenPreviewStream} muted />
+      ) : camOn && localPreviewStream?.getVideoTracks().length ? (
+        <VideoStream stream={localPreviewStream} muted mirror />
+      ) : (
+        <div
+          className={cn(
+            "flex items-center justify-center rounded-full font-semibold text-white",
+            compact ? "h-12 w-12 text-[16px]" : "h-20 w-20 text-[26px]"
+          )}
+          style={{ backgroundColor: user?.avatarColor || "#0b6ef6" }}
+        >
+          {(user?.name || "Y").slice(0, 1).toUpperCase()}
+        </div>
+      )}
+      <div className="absolute bottom-2.5 left-2.5 flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[11.5px] font-medium text-white backdrop-blur-sm">
+        {!micOn && <HIcon icon={MicOff01Icon} size={12} className="text-rose-400" />}
+        <span>{user?.name || "You"} (You)</span>
+        {sharing && <span className="text-[10px] text-sky-300">Sharing</span>}
+      </div>
+      {handRaised && (
+        <span className="absolute right-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-amber-500 text-white">
+          <HIcon icon={WavingHand01Icon} size={14} />
+        </span>
+      )}
+    </div>
+  );
+
+  const renderRemoteTile = (p: RemoteParticipant, compact = false) => {
+    const stream = remoteStreams[p.socketId] ?? null;
+    const state = mediaStates[p.socketId];
+    const hasVideo = Boolean(stream && (state?.camOn !== false || state?.sharing));
+    return (
+      <div
+        key={p.socketId}
+        className={cn(
+          "relative flex items-center justify-center overflow-hidden rounded-[12px] border border-white/10 bg-[#17171c]",
+          compact ? "aspect-video w-full shrink-0" : "h-full min-h-[200px] w-full"
+        )}
+      >
+        {hasVideo && stream ? (
+          <VideoStream stream={stream} />
+        ) : (
+          <div
+            className={cn(
+              "flex items-center justify-center rounded-full font-semibold text-white",
+              compact ? "h-12 w-12 text-[16px]" : "h-20 w-20 text-[26px]"
+            )}
+            style={{ backgroundColor: p.avatarColor || "#6366f1" }}
+          >
+            {p.name.slice(0, 1).toUpperCase()}
+          </div>
+        )}
+        <div className="absolute bottom-2.5 left-2.5 flex items-center gap-1.5 rounded-full bg-black/65 px-2.5 py-1 text-[11.5px] font-medium text-white backdrop-blur-sm">
+          {state?.micOn === false && (
+            <HIcon icon={MicOff01Icon} size={12} className="text-rose-400" />
+          )}
+          <span className="truncate">{p.name}</span>
+          {state?.sharing && <span className="text-[10px] text-sky-300">Sharing</span>}
+        </div>
+        {raisedHands[p.socketId] && (
+          <span className="absolute right-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-amber-500 text-white">
+            <HIcon icon={WavingHand01Icon} size={14} />
+          </span>
+        )}
+      </div>
+    );
+  };
+
+  const totalTiles = 1 + remotePeers.length;
+  const gridClass =
+    totalTiles === 1
+      ? "grid-cols-1"
+      : totalTiles === 2
+      ? "grid-cols-1 md:grid-cols-2"
+      : totalTiles <= 4
+      ? "grid-cols-1 sm:grid-cols-2"
+      : "grid-cols-2 lg:grid-cols-3";
+
+  return (
+    <div className="flex h-[calc(100vh-116px)] min-h-[600px] flex-col overflow-hidden rounded-[14px] border border-[#232327] bg-[#0d0d10] text-white">
+      {/* Slim top bar */}
+      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-rose-300">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
+            LIVE
+          </span>
+          <h2 className="truncate text-[13.5px] font-semibold text-white">
+            {meeting.title}
+          </h2>
+          <span className="hidden font-mono text-[11px] text-zinc-400 sm:inline">
+            {formatTimer(elapsed)}
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={copyLink}
+            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 text-[11.5px] text-zinc-200 transition hover:bg-white/10"
+          >
+            <HIcon icon={CopyLinkIcon} size={13} />
+            <span className="hidden sm:inline">{roomCode}</span>
+          </button>
+          <span className="inline-flex h-7 items-center gap-1 rounded-full bg-white/5 px-2.5 text-[11.5px] tabular-nums text-zinc-200">
+            <HIcon icon={UserGroupIcon} size={13} />
+            {totalTiles}
+          </span>
+        </div>
+      </header>
+
+      {/* Main stage + optional right panel */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="relative flex min-w-0 flex-1 flex-col p-3">
+          {hasSpotlight ? (
+            <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+              {/* Spotlight */}
+              <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-[12px] border border-white/10 bg-black">
+                {sharing && screenPreviewStream ? (
+                  <VideoStream
+                    stream={screenPreviewStream}
+                    muted
+                    className="object-contain"
+                  />
+                ) : presenterPeer && remoteStreams[presenterPeer.socketId] ? (
+                  <VideoStream
+                    stream={remoteStreams[presenterPeer.socketId]}
+                    className="object-contain"
+                  />
+                ) : null}
+                <div className="absolute left-3 top-3 rounded-full bg-black/70 px-2.5 py-1 text-[11.5px] font-medium text-sky-300 backdrop-blur-sm">
+                  {sharing
+                    ? "You are presenting"
+                    : `${presenterPeer?.name || "Participant"} is presenting`}
+                </div>
+              </div>
+              {/* Filmstrip */}
+              <div className="flex w-full gap-2 overflow-auto lg:w-[220px] lg:flex-col">
+                {renderLocalTile(true)}
+                {remotePeers.map((p) => renderRemoteTile(p, true))}
+              </div>
+            </div>
+          ) : (
+            <div className={cn("grid min-h-0 flex-1 gap-3", gridClass)}>
+              {renderLocalTile(false)}
+              {remotePeers.map((p) => renderRemoteTile(p, false))}
+            </div>
+          )}
+
+          {/* Floating emoji reactions */}
+          {reactions.length > 0 && (
+            <div className="pointer-events-none absolute bottom-20 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2">
+              {reactions.map((r) => (
+                <div
+                  key={r.id}
+                  className="flex items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-2.5 py-1 text-[13px] backdrop-blur-md"
+                >
+                  <span>{r.emoji}</span>
+                  <span className="text-[11px] text-zinc-300">
+                    {r.userName.split(" ")[0]}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Floating Teams-style control dock */}
+          <div className="mx-auto mt-3 flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/10 bg-[#17171c]/95 px-3 py-1.5 backdrop-blur-md">
+            <button
+              type="button"
+              onClick={toggleMic}
+              title={micOn ? "Mute" : "Unmute"}
+              className={cn(
+                "flex h-10 w-10 items-center justify-center rounded-full transition",
+                micOn
+                  ? "bg-white/10 text-white hover:bg-white/20"
+                  : "bg-rose-600 text-white hover:bg-rose-700"
+              )}
+            >
+              <HIcon icon={micOn ? Mic01Icon : MicOff01Icon} size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={toggleCam}
+              title={camOn ? "Turn off camera" : "Turn on camera"}
+              className={cn(
+                "flex h-10 w-10 items-center justify-center rounded-full transition",
+                camOn
+                  ? "bg-white/10 text-white hover:bg-white/20"
+                  : "bg-rose-600 text-white hover:bg-rose-700"
+              )}
+            >
+              <HIcon icon={camOn ? Video01Icon : VideoOffIcon} size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={toggleScreenShare}
+              title={sharing ? "Stop presenting" : "Share screen"}
+              className={cn(
+                "flex h-10 w-10 items-center justify-center rounded-full transition",
+                sharing
+                  ? "bg-[#0b6ef6] text-white"
+                  : "bg-white/10 text-white hover:bg-white/20"
+              )}
+            >
+              <HIcon icon={ComputerIcon} size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={toggleHand}
+              title={handRaised ? "Lower hand" : "Raise hand"}
+              className={cn(
+                "flex h-10 w-10 items-center justify-center rounded-full transition",
+                handRaised
+                  ? "bg-amber-500 text-white"
+                  : "bg-white/10 text-white hover:bg-white/20"
+              )}
+            >
+              <HIcon icon={WavingHand01Icon} size={18} />
+            </button>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  title="Send reaction"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
+                >
+                  <HIcon icon={SmileIcon} size={18} />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                side="top"
+                className="flex min-w-0 gap-1 rounded-full border-white/10 bg-[#1c1c22] p-1.5"
+              >
+                {REACTIONS.map((emoji) => (
+                  <DropdownMenuItem
+                    key={emoji}
+                    onClick={() => sendReaction(emoji)}
+                    className="flex h-9 w-9 items-center justify-center rounded-full p-0 text-[18px] focus:bg-white/15"
+                  >
+                    {emoji}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <span className="mx-1 h-5 w-px bg-white/10" />
+
+            <button
+              type="button"
+              onClick={() => setSideTab((t) => (t === "chat" ? null : "chat"))}
+              title="In-call chat"
+              className={cn(
+                "flex h-10 w-10 items-center justify-center rounded-full transition",
+                sideTab === "chat"
+                  ? "bg-white text-[#0d0d10]"
+                  : "bg-white/10 text-white hover:bg-white/20"
+              )}
+            >
+              <HIcon icon={Message01Icon} size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSideTab((t) => (t === "people" ? null : "people"))}
+              title="Participants"
+              className={cn(
+                "flex h-10 w-10 items-center justify-center rounded-full transition",
+                sideTab === "people"
+                  ? "bg-white text-[#0d0d10]"
+                  : "bg-white/10 text-white hover:bg-white/20"
+              )}
+            >
+              <HIcon icon={UserGroupIcon} size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSideTab((t) => (t === "notes" ? null : "notes"))}
+              title="Notes & action items"
+              className={cn(
+                "flex h-10 w-10 items-center justify-center rounded-full transition",
+                sideTab === "notes"
+                  ? "bg-white text-[#0d0d10]"
+                  : "bg-white/10 text-white hover:bg-white/20"
+              )}
+            >
+              <HIcon icon={File01Icon} size={18} />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleLeave}
+              title="Leave meeting"
+              className="ml-1 inline-flex h-10 items-center gap-1.5 rounded-full bg-rose-600 px-4 text-[12.5px] font-medium text-white transition hover:bg-rose-700"
+            >
+              <HIcon icon={CallEnd02Icon} size={17} />
+              <span className="hidden sm:inline">Leave</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Side Drawer (Chat / People / Notes & Action Items) */}
+        {sideTab && (
+          <aside className="flex w-[320px] shrink-0 flex-col border-l border-white/10 bg-[#141418]">
+            <div className="flex h-11 shrink-0 items-center border-b border-white/10 px-3 text-[12.5px] font-semibold">
+              {sideTab === "chat"
+                ? "Meeting chat"
+                : sideTab === "people"
+                ? `Participants (${totalTiles})`
+                : "Notes & action items"}
+            </div>
+
+            {sideTab === "chat" && (
+              <>
+                <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+                  {chatList.length === 0 ? (
+                    <p className="py-10 text-center text-[12px] text-zinc-500">
+                      Messages sent here are visible to everyone in this call.
+                    </p>
+                  ) : (
+                    chatList.map((m) => (
+                      <div key={m.id} className="space-y-0.5 text-[12.5px]">
+                        <div className="flex items-baseline gap-2">
+                          <span className="font-semibold text-white">{m.userName}</span>
+                          <span className="text-[10px] text-zinc-500">
+                            {new Date(m.createdAt).toLocaleTimeString([], {
+                              hour: "numeric",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        </div>
+                        <p className="break-words text-zinc-300">{m.text}</p>
+                      </div>
+                    ))
+                  )}
+                  <div ref={chatEndRef} />
+                </div>
+                <form
+                  onSubmit={sendChat}
+                  className="flex shrink-0 items-center gap-2 border-t border-white/10 p-2.5"
+                >
+                  <Input
+                    value={chatDraft}
+                    onChange={(e) => setChatDraft(e.target.value)}
+                    placeholder="Send a message..."
+                    className="h-9 border-white/10 bg-[#1c1c22] text-[12.5px] text-white placeholder:text-zinc-500"
+                  />
+                  <button
+                    type="submit"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0b6ef6] text-white hover:bg-[#095bd1]"
+                  >
+                    <HIcon icon={SentIcon} size={15} />
+                  </button>
+                </form>
+              </>
+            )}
+
+            {sideTab === "people" && (
+              <div className="flex-1 space-y-3 overflow-y-auto p-3">
+                <div className="flex gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={copyLink}
+                    className="h-8 flex-1 gap-1.5 border-white/15 bg-transparent text-[11.5px] text-zinc-200 hover:bg-white/10"
+                  >
+                    <HIcon icon={CopyLinkIcon} size={13} /> Copy link
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={remindMutation.isPending}
+                    onClick={() => remindMutation.mutate()}
+                    className="h-8 flex-1 gap-1.5 border-white/15 bg-transparent text-[11.5px] text-zinc-200 hover:bg-white/10"
+                  >
+                    <HIcon icon={Mail01Icon} size={13} /> Remind
+                  </Button>
+                </div>
+
+                <div className="space-y-1">
+                  {/* Self */}
+                  <div className="flex items-center justify-between rounded-[8px] bg-white/5 px-2.5 py-2 text-[12.5px]">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold"
+                        style={{ backgroundColor: user?.avatarColor || "#0b6ef6" }}
+                      >
+                        {(user?.name || "Y").slice(0, 1).toUpperCase()}
+                      </span>
+                      <span className="truncate">{user?.name} (You)</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {handRaised && (
+                        <HIcon icon={WavingHand01Icon} size={13} className="text-amber-400" />
+                      )}
+                      <HIcon
+                        icon={micOn ? Mic01Icon : MicOff01Icon}
+                        size={13}
+                        className={micOn ? "text-emerald-400" : "text-rose-400"}
+                      />
+                    </div>
+                  </div>
+                  {/* Remote */}
+                  {remotePeers.map((p) => {
+                    const st = mediaStates[p.socketId];
+                    return (
+                      <div
+                        key={p.socketId}
+                        className="flex items-center justify-between rounded-[8px] px-2.5 py-2 text-[12.5px] hover:bg-white/5"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold"
+                            style={{ backgroundColor: p.avatarColor || "#6366f1" }}
+                          >
+                            {p.name.slice(0, 1).toUpperCase()}
+                          </span>
+                          <span className="truncate">{p.name}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {raisedHands[p.socketId] && (
+                            <HIcon
+                              icon={WavingHand01Icon}
+                              size={13}
+                              className="text-amber-400"
+                            />
+                          )}
+                          <HIcon
+                            icon={st?.micOn === false ? MicOff01Icon : Mic01Icon}
+                            size={13}
+                            className={
+                              st?.micOn === false ? "text-rose-400" : "text-emerald-400"
+                            }
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {sideTab === "notes" && (
+              <div className="flex-1 space-y-4 overflow-y-auto p-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-medium text-zinc-400">
+                      Shared notes
+                    </span>
+                    {notesUpdatedBy && (
+                      <span className="text-[10px] text-zinc-500">
+                        {notesUpdatedBy} editing
+                      </span>
+                    )}
+                  </div>
+                  <Textarea
+                    value={notes}
+                    onChange={(e) => {
+                      setNotes(e.target.value);
+                      getSocket()?.emit("meeting:notes:update", {
+                        roomCode,
+                        notes: e.target.value,
+                      });
+                    }}
+                    rows={5}
+                    placeholder="Capture decisions, blockers, and follow-ups..."
+                    className="resize-none border-white/10 bg-[#1c1c22] text-[12px] text-white placeholder:text-zinc-500"
+                  />
+                  <Button
+                    size="sm"
+                    disabled={saveNotesMutation.isPending}
+                    onClick={() => saveNotesMutation.mutate()}
+                    className="h-7 w-full bg-white/10 text-[11.5px] text-white hover:bg-white/20"
+                  >
+                    {saveNotesMutation.isPending ? "Saving..." : "Save notes"}
+                  </Button>
+                </div>
+
+                <div className="space-y-2 border-t border-white/10 pt-3">
+                  <span className="text-[11px] font-medium text-zinc-400">
+                    Action items ({meeting.actionItems.length})
+                  </span>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (actionTitle.trim()) addActionMutation.mutate();
+                    }}
+                    className="flex gap-1.5"
+                  >
+                    <Input
+                      value={actionTitle}
+                      onChange={(e) => setActionTitle(e.target.value)}
+                      placeholder="Add action item..."
+                      className="h-8 border-white/10 bg-[#1c1c22] text-[12px] text-white placeholder:text-zinc-500"
+                    />
+                    <button
+                      type="submit"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] bg-[#0b6ef6] text-white"
+                    >
+                      <HIcon icon={PlusSignIcon} size={14} />
+                    </button>
+                  </form>
+
+                  {can("tasks:create") && projects.length > 0 && meeting.actionItems.length > 0 && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <Select value={convertProjectId} onValueChange={setConvertProjectId}>
+                        <SelectTrigger className="h-7 border-white/10 bg-[#1c1c22] text-[11px] text-zinc-200">
+                          <SelectValue placeholder="Space" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {projects.map((p) => (
+                            <SelectItem key={p.id} value={p.id}>
+                              {p.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Select
+                        value={convertPriority}
+                        onValueChange={(v) => setConvertPriority(v as TaskPriority)}
+                      >
+                        <SelectTrigger className="h-7 border-white/10 bg-[#1c1c22] text-[11px] text-zinc-200">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="LOW">Low</SelectItem>
+                          <SelectItem value="MEDIUM">Medium</SelectItem>
+                          <SelectItem value="HIGH">High</SelectItem>
+                          <SelectItem value="URGENT">Urgent</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    {meeting.actionItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="rounded-[8px] border border-white/10 bg-white/5 p-2 text-[12px]"
+                      >
+                        <div className="flex items-start gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              toggleActionMutation.mutate({
+                                id: item.id,
+                                isDone: !item.isDone,
+                              })
+                            }
+                            className="mt-0.5 shrink-0 text-zinc-400 hover:text-emerald-400"
+                          >
+                            <HIcon
+                              icon={item.isDone ? CheckmarkCircle02Icon : Tick02Icon}
+                              size={14}
+                              className={item.isDone ? "text-emerald-400" : ""}
+                            />
+                          </button>
+                          <span
+                            className={cn(
+                              "flex-1 break-words",
+                              item.isDone && "line-through text-zinc-500"
+                            )}
+                          >
+                            {item.title}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => deleteActionMutation.mutate(item.id)}
+                            className="text-zinc-500 hover:text-rose-400"
+                          >
+                            <HIcon icon={Delete01Icon} size={12} />
+                          </button>
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between">
+                          {item.taskCode ? (
+                            <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                              {item.taskCode}
+                            </span>
+                          ) : can("tasks:create") && projects.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => convertActionMutation.mutate(item.id)}
+                              className="text-[11px] font-medium text-sky-400 hover:underline"
+                            >
+                              Convert to task
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

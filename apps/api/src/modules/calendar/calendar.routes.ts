@@ -31,7 +31,10 @@ calendarRouter.get(
           workspaceId: req.workspaceId!,
           OR: [{ projectId: null }, { projectId: { in: accessibleProjectIds } }],
         },
-        include: { project: { select: { color: true } } },
+        include: {
+          project: { select: { color: true } },
+          participants: { select: { userId: true } },
+        },
       }),
       prisma.project.findMany({
         where: {
@@ -57,6 +60,9 @@ calendarRouter.get(
         priority: t.priority,
         entityId: t.id,
         meta: t.dueTime ?? t.project.name,
+        description: t.description,
+        projectId: t.projectId,
+        assigneeId: t.assigneeId,
       });
     }
 
@@ -67,10 +73,16 @@ calendarRouter.get(
         title: m.title,
         start: m.startTime.toISOString(),
         end: m.endTime.toISOString(),
-        color: "#6366F1",
+        color: m.project?.color ?? "#0b6ef6",
         status: m.status,
         entityId: m.id,
         meta: m.roomCode,
+        description: m.agenda ?? m.description,
+        roomCode: m.roomCode,
+        meetingLink: m.meetingLink,
+        projectId: m.projectId,
+        organizerId: m.organizerId,
+        participantIds: m.participants.map((p) => p.userId),
       });
     }
 
@@ -86,6 +98,7 @@ calendarRouter.get(
         status: p.status,
         entityId: p.id,
         meta: p.key,
+        projectId: p.id,
       });
     }
 
