@@ -23,7 +23,9 @@ import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared";
 import { Button } from "@/components/ui/button";
+import { DatePicker } from "@/components/ui/date-picker";
 import { Input, Label, Textarea } from "@/components/ui/input";
+import { TimePicker } from "@/components/ui/time-picker";
 import {
   Dialog,
   DialogContent,
@@ -287,29 +289,23 @@ export function CalendarCreatePopover({
               <HIcon icon={Clock01Icon} size={16} className="mt-2 shrink-0 text-[#71717a]" />
               <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Input
-                    type="date"
+                  <DatePicker
                     value={dateStr}
-                    onChange={(e) => setDateStr(e.target.value)}
-                    className="h-8 w-[142px] text-[12px]"
-                    required
+                    onChange={setDateStr}
+                    className="h-8 w-[128px] text-[12px]"
                   />
-                  <Input
-                    type="time"
+                  <TimePicker
                     value={startTime}
-                    onChange={(e) => setStartTime(e.target.value)}
-                    className="h-8 w-[104px] text-[12px]"
-                    required
+                    onChange={setStartTime}
+                    className="h-8 w-[112px] text-[12px]"
                   />
                   {tab !== "task" && (
                     <>
                       <span className="text-[12px] text-[#8b8f98]">–</span>
-                      <Input
-                        type="time"
+                      <TimePicker
                         value={endTime}
-                        onChange={(e) => setEndTime(e.target.value)}
-                        className="h-8 w-[104px] text-[12px]"
-                        required
+                        onChange={setEndTime}
+                        className="h-8 w-[112px] text-[12px]"
                       />
                     </>
                   )}
