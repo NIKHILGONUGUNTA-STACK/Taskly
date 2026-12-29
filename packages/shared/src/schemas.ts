@@ -373,6 +373,8 @@ export const createMeetingSchema = z.object({
   channelId: z.string().cuid().nullable().optional(),
   participantIds: z.array(z.string().cuid()).default([]),
   meetingLink: z.string().trim().max(400).optional(),
+  notifyEmail: z.boolean().optional(),
+  reminderMinutes: z.number().int().min(0).max(10080).nullable().optional(),
 });
 
 export const updateMeetingSchema = z.object({

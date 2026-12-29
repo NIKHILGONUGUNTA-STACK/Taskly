@@ -22,6 +22,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Input, Label, Textarea } from "@/components/ui/input";
+import { TimePicker } from "@/components/ui/time-picker";
 import {
   Select,
   SelectContent,
@@ -233,11 +234,11 @@ export function QuickTaskModal({
             </div>
             <div>
               <Label>Time</Label>
-              <Input
-                type="time"
+              <TimePicker
                 value={dueTime}
-                onChange={(e) => setDueTime(e.target.value)}
-                className="mt-1.5"
+                onChange={setDueTime}
+                clearable
+                className="mt-1.5 h-10 rounded-[10px] px-3 text-sm"
               />
             </div>
           </div>

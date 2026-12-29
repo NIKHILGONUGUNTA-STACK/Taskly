@@ -6,10 +6,12 @@ import {
   createMeetingSchema,
   updateMeetingSchema,
 } from "@taskly/shared";
+import { allowedOrigins } from "../../config/env.js";
 import { prisma } from "../../config/prisma.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
 import { parseOptionalDate } from "../../core/jwt.js";
+import { sendEmail } from "../../core/mailer.js";
 import { userSummarySelect } from "../../core/serializers.js";
 import { dispatchWebhookEvent } from "../../core/webhooks.js";
 import {
@@ -148,13 +150,40 @@ meetingRouter.post(
           actorId: req.user!.id,
           type: "MEETING",
           title: `Meeting: ${meeting.title}`,
-          subtitle: `${meeting.startTime.toLocaleString()}`,
+          subtitle: `${meeting.startTime.toUTCString().replace("GMT", "UTC")}`,
           body: meeting.agenda || meeting.description || "You were invited to a meeting.",
           meetingId: meeting.id,
         },
         include: { actor: { select: userSummarySelect } },
       });
       emitToUser(uid, "inbox:new", item);
+    }
+
+    if (data.notifyEmail !== false) {
+      const webBase = allowedOrigins[0] || "http://localhost:5173";
+      const joinUrl = `${webBase}/app/meetings?room=${encodeURIComponent(meeting.roomCode)}`;
+      const timeLabel = `${meeting.startTime.toUTCString().replace("GMT", "UTC")} – ${meeting.endTime.toUTCString().replace("GMT", "UTC")}`;
+      const reminderNote =
+        data.reminderMinutes !== undefined && data.reminderMinutes !== null
+          ? `Reminder preference: ${data.reminderMinutes === 0 ? "at start time" : `${data.reminderMinutes} min before`}.`
+          : "";
+      for (const p of meeting.participants) {
+        if (p.user.id === req.user!.id && participants.length > 1) continue;
+        void sendEmail({
+          to: p.user.email,
+          subject: `Invite: ${meeting.title}`,
+          text: [
+            `Hi ${p.user.name},`,
+            `${req.user!.name} scheduled "${meeting.title}".`,
+            `When: ${timeLabel}`,
+            meeting.agenda ? `Agenda: ${meeting.agenda}` : "",
+            reminderNote,
+            `Join video call: ${meeting.meetingLink || joinUrl}`,
+          ]
+            .filter(Boolean)
+            .join("\n"),
+        }).catch(() => {});
+      }
     }
 
     const dto = serializeMeeting(meeting);
@@ -211,6 +240,116 @@ meetingRouter.delete(
     await prisma.meeting.deleteMany({
       where: { id: req.params.mid, workspaceId: req.workspaceId! },
     });
+    res.json({ ok: true });
+  })
+);
+
+meetingRouter.post(
+  "/:wid/meetings/:mid/remind",
+  requireWorkspaceMember,
+  requirePermission("meetings:join"),
+  asyncHandler(async (req, res) => {
+    const meeting = await prisma.meeting.findFirst({
+      where: { id: req.params.mid, workspaceId: req.workspaceId! },
+      include: meetingInclude,
+    });
+    if (!meeting) throw AppError.notFound("Meeting not found");
+
+    const webBase = allowedOrigins[0] || "http://localhost:5173";
+    const joinUrl = `${webBase}/app/meetings?room=${encodeURIComponent(meeting.roomCode)}`;
+    const when = meeting.startTime.toUTCString().replace("GMT", "UTC");
+    let count = 0;
+
+    for (const p of meeting.participants) {
+      await sendEmail({
+        to: p.user.email,
+        subject: `Reminder: ${meeting.title}`,
+        text: [
+          `Hi ${p.user.name},`,
+          `Reminder for "${meeting.title}" scheduled at ${when}.`,
+          meeting.agenda ? `Agenda: ${meeting.agenda}` : "",
+          `Join video call: ${meeting.meetingLink || joinUrl}`,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      }).catch(() => {});
+
+      if (p.user.id !== req.user!.id) {
+        const item = await prisma.inboxItem.create({
+          data: {
+            workspaceId: req.workspaceId!,
+            recipientId: p.user.id,
+            actorId: req.user!.id,
+            type: "MEETING",
+            title: `Reminder: ${meeting.title}`,
+            subtitle: when,
+            body: `Join link: ${meeting.meetingLink || joinUrl}`,
+            meetingId: meeting.id,
+          },
+          include: { actor: { select: userSummarySelect } },
+        });
+        emitToUser(p.user.id, "inbox:new", item);
+      }
+      count += 1;
+    }
+
+    res.json({ ok: true, notified: count });
+  })
+);
+
+meetingRouter.patch(
+  "/:wid/meetings/:mid/action-items/:aid",
+  requireWorkspaceMember,
+  requirePermission("meetings:join"),
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.meetingActionItem.findFirst({
+      where: { id: req.params.aid, meetingId: req.params.mid },
+      include: { meeting: true },
+    });
+    if (!existing || existing.meeting.workspaceId !== req.workspaceId!) {
+      throw AppError.notFound("Action item not found");
+    }
+    const updated = await prisma.meetingActionItem.update({
+      where: { id: existing.id },
+      data: {
+        isDone:
+          typeof req.body?.isDone === "boolean" ? req.body.isDone : existing.isDone,
+        title:
+          typeof req.body?.title === "string" && req.body.title.trim()
+            ? req.body.title.trim().slice(0, 200)
+            : existing.title,
+      },
+      include: {
+        assignee: { select: userSummarySelect },
+        task: { select: { id: true, code: true } },
+      },
+    });
+    res.json({
+      id: updated.id,
+      title: updated.title,
+      assigneeId: updated.assigneeId,
+      assignee: updated.assignee,
+      dueDate: updated.dueDate?.toISOString() ?? null,
+      taskId: updated.taskId,
+      taskCode: updated.task?.code ?? null,
+      isDone: updated.isDone,
+    });
+  })
+);
+
+meetingRouter.delete(
+  "/:wid/meetings/:mid/action-items/:aid",
+  requireWorkspaceMember,
+  requirePermission("meetings:join"),
+  asyncHandler(async (req, res) => {
+    const existing = await prisma.meetingActionItem.findFirst({
+      where: { id: req.params.aid, meetingId: req.params.mid },
+      include: { meeting: true },
+    });
+    if (!existing || existing.meeting.workspaceId !== req.workspaceId!) {
+      throw AppError.notFound("Action item not found");
+    }
+    await prisma.meetingActionItem.delete({ where: { id: existing.id } });
     res.json({ ok: true });
   })
 );

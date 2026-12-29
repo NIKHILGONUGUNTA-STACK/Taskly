@@ -262,6 +262,59 @@ export function initRealtime(server: http.Server): SocketServer {
       });
     });
 
+    socket.on("meeting:chat", (data: { roomCode: string; text: string }) => {
+      if (!data?.roomCode || !socket.rooms.has(`meeting:${data.roomCode}`)) return;
+      const text = typeof data.text === "string" ? data.text.trim().slice(0, 1000) : "";
+      if (!text) return;
+      io.to(`meeting:${data.roomCode}`).emit("meeting:chat", {
+        id: `${socket.id}-${Date.now()}`,
+        roomCode: data.roomCode,
+        userId: user.id,
+        userName: user.name,
+        avatarColor: user.avatarColor,
+        text,
+        createdAt: new Date().toISOString(),
+      });
+    });
+
+    socket.on("meeting:hand", (data: { roomCode: string; raised: boolean }) => {
+      if (!data?.roomCode || !socket.rooms.has(`meeting:${data.roomCode}`)) return;
+      io.to(`meeting:${data.roomCode}`).emit("meeting:hand", {
+        roomCode: data.roomCode,
+        socketId: socket.id,
+        userId: user.id,
+        raised: Boolean(data.raised),
+      });
+    });
+
+    socket.on("meeting:reaction", (data: { roomCode: string; emoji: string }) => {
+      if (!data?.roomCode || !socket.rooms.has(`meeting:${data.roomCode}`)) return;
+      const emoji = typeof data.emoji === "string" ? data.emoji.slice(0, 8) : "";
+      if (!emoji) return;
+      io.to(`meeting:${data.roomCode}`).emit("meeting:reaction", {
+        id: `${socket.id}-${Date.now()}`,
+        roomCode: data.roomCode,
+        userId: user.id,
+        userName: user.name,
+        emoji,
+      });
+    });
+
+    socket.on(
+      "meeting:media-state",
+      (data: { roomCode: string; micOn: boolean; camOn: boolean; sharing?: boolean }) => {
+        if (!data?.roomCode || !socket.rooms.has(`meeting:${data.roomCode}`)) return;
+        io.to(`meeting:${data.roomCode}`).emit("meeting:media-state", {
+          roomCode: data.roomCode,
+          socketId: socket.id,
+          userId: user.id,
+          micOn: Boolean(data.micOn),
+          camOn: Boolean(data.camOn),
+          sharing: Boolean(data.sharing),
+        });
+      }
+    );
+
     socket.on("disconnect", () => {
       const gSet = globalOnline.get(userId);
       if (gSet) {

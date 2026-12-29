@@ -27,6 +27,21 @@ import {
 import { evictUserFromChannel } from "../../realtime/socket.js";
 import { resolveHistoryVisibleFrom } from "../chat/chat.routes.js";
 
+export const PROJECT_COLOR_PALETTE = [
+  "#0b6ef6",
+  "#10b981",
+  "#f59e0b",
+  "#ef4444",
+  "#8b5cf6",
+  "#ec4899",
+  "#06b6d4",
+  "#f97316",
+  "#14b8a6",
+  "#6366f1",
+  "#84cc16",
+  "#0f172a",
+] as const;
+
 export const projectRouter = Router();
 projectRouter.use(authenticate);
 
@@ -180,13 +195,26 @@ projectRouter.post(
   validateBody(createProjectSchema),
   asyncHandler(async (req, res) => {
     const data = req.body;
+    const existingColors = await prisma.project.findMany({
+      where: { workspaceId: req.workspaceId!, status: { not: "ARCHIVED" } },
+      select: { color: true },
+    });
+    const usedColorSet = new Set(existingColors.map((p) => p.color.toLowerCase()));
+    let assignedColor = data.color?.trim() || PROJECT_COLOR_PALETTE[0];
+    if (usedColorSet.has(assignedColor.toLowerCase())) {
+      const nextFree = PROJECT_COLOR_PALETTE.find(
+        (c) => !usedColorSet.has(c.toLowerCase())
+      );
+      if (nextFree) assignedColor = nextFree;
+    }
+
     const project = await prisma.project.create({
       data: {
         workspaceId: req.workspaceId!,
         name: data.name,
         key: data.key,
         description: data.description ?? null,
-        color: data.color,
+        color: assignedColor,
         status: data.status,
         isPinned: data.isPinned ?? false,
         isPrivate: data.isPrivate ?? false,
@@ -291,6 +319,25 @@ projectRouter.patch(
       req.user!.id,
       req.workspaceRole
     );
+    if (
+      req.body.color &&
+      req.body.color.toLowerCase() !== existing.color.toLowerCase()
+    ) {
+      const conflict = await prisma.project.findFirst({
+        where: {
+          workspaceId: req.workspaceId!,
+          id: { not: existing.id },
+          status: { not: "ARCHIVED" },
+          color: { equals: req.body.color, mode: "insensitive" },
+        },
+        select: { id: true, name: true },
+      });
+      if (conflict) {
+        throw AppError.conflict(
+          `That icon color is already used by "${conflict.name}". Choose a different color.`
+        );
+      }
+    }
     const updated = await prisma.project.update({
       where: { id: existing.id },
       data: {

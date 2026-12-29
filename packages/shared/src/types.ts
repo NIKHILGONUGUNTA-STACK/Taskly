@@ -399,6 +399,13 @@ export interface CalendarEventDTO {
   priority?: TaskPriority;
   entityId: string;
   meta?: string;
+  description?: string | null;
+  roomCode?: string | null;
+  meetingLink?: string | null;
+  projectId?: string | null;
+  assigneeId?: string | null;
+  organizerId?: string | null;
+  participantIds?: string[];
 }
 
 export interface DashboardAnalyticsDTO {

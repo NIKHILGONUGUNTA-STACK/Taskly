@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
@@ -15,6 +16,7 @@ import {
   Cancel01Icon,
   CopyLinkIcon,
   Delete01Icon,
+  Folder01Icon,
   FolderAddIcon,
   HashtagIcon,
   Home01Icon,
@@ -95,6 +97,21 @@ import { QuickTaskModal } from "@/components/tasks/QuickTaskModal";
 import { TaskDetailDrawer } from "@/components/tasks/TaskDetailDrawer";
 import { NotificationsDrawer } from "@/components/layout/NotificationsDrawer";
 
+const PROJECT_COLOR_PALETTE = [
+  "#0b6ef6",
+  "#10b981",
+  "#f59e0b",
+  "#ef4444",
+  "#8b5cf6",
+  "#ec4899",
+  "#06b6d4",
+  "#f97316",
+  "#14b8a6",
+  "#6366f1",
+  "#84cc16",
+  "#0f172a",
+] as const;
+
 export interface OutletContextValue {
   openTask: (taskId: string) => void;
   openQuickTask: (defaults?: { projectId?: string; dueDate?: string }) => void;
@@ -112,6 +129,30 @@ function HIcon({
   className?: string;
 }) {
   return <HugeiconsIcon icon={icon} size={size} strokeWidth={1.65} className={className} />;
+}
+
+function RailTooltip({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactElement;
+}) {
+  return (
+    <TooltipPrimitive.Root>
+      <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
+      <TooltipPrimitive.Portal>
+        <TooltipPrimitive.Content
+          side="right"
+          sideOffset={10}
+          className="z-[90] select-none rounded-[8px] bg-[#111113] px-2.5 py-1 text-[11.5px] font-medium text-white shadow-none animate-in fade-in-0 zoom-in-95 duration-100 dark:border dark:border-[#2e2e36] dark:bg-[#1f1f26]"
+        >
+          {label}
+          <TooltipPrimitive.Arrow className="fill-[#111113] dark:fill-[#1f1f26]" />
+        </TooltipPrimitive.Content>
+      </TooltipPrimitive.Portal>
+    </TooltipPrimitive.Root>
+  );
 }
 
 /** Temporary black rounded square brand mark placeholder */
@@ -279,6 +320,10 @@ export function AppShell() {
   const [chCategoryId, setChCategoryId] = useState<string>("");
   const [chIsPrivate, setChIsPrivate] = useState(false);
   const [chMemberIds, setChMemberIds] = useState<string[]>([]);
+  const [chProjectId, setChProjectId] = useState<string>("");
+  const chSourceRailRef = useRef<"projects" | "chat" | null>(null);
+  const [allProjectsTreeOpen, setAllProjectsTreeOpen] = useState(true);
+  const [collapsedProjChIds, setCollapsedProjChIds] = useState<string[]>([]);
   const [catOpen, setCatOpen] = useState(false);
   const [catName, setCatName] = useState("");
   const [collapsedCatIds, setCollapsedCatIds] = useState<string[]>(() => {
@@ -289,6 +334,8 @@ export function AppShell() {
       return [];
     }
   });
+  const [pinnedChannelIds, setPinnedChannelIds] = useState<string[]>([]);
+  const [pinnedChannelsLoadedFor, setPinnedChannelsLoadedFor] = useState<string>("");
 
   const [dmOpen, setDmOpen] = useState(false);
 
@@ -404,10 +451,113 @@ export function AppShell() {
     enabled: Boolean(wid && globalSearchOpen && searchQuery.trim().length > 0),
   });
 
-  const publicChannels = channels.filter((c) => c.type !== "DM");
-  const dmMembers = members.filter((m) => m.userId !== user?.id);
-  const activeProjects = projects.filter((p) => p.status !== "ARCHIVED");
-  const archivedProjects = projects.filter((p) => p.status === "ARCHIVED");
+  const publicChannels = useMemo(
+    () => channels.filter((c) => c.type !== "DM"),
+    [channels]
+  );
+  const dmMembers = useMemo(
+    () => members.filter((m) => m.userId !== user?.id),
+    [members, user?.id]
+  );
+  const activeProjects = useMemo(
+    () => projects.filter((p) => p.status !== "ARCHIVED"),
+    [projects]
+  );
+  const archivedProjects = useMemo(
+    () => projects.filter((p) => p.status === "ARCHIVED"),
+    [projects]
+  );
+  const pinnedProjects = useMemo(
+    () => activeProjects.filter((p) => p.isPinned),
+    [activeProjects]
+  );
+  const usedProjectColors = useMemo(
+    () => new Set(activeProjects.map((p) => p.color.toLowerCase())),
+    [activeProjects]
+  );
+  const usedOtherProjectColors = useMemo(
+    () =>
+      new Set(
+        activeProjects
+          .filter((p) => p.id !== editProj?.id)
+          .map((p) => p.color.toLowerCase())
+      ),
+    [activeProjects, editProj?.id]
+  );
+
+  // Auto-select first unused color only when New Space dialog transitions open
+  const prevProjOpenRef = useRef(false);
+  useEffect(() => {
+    if (projOpen && !prevProjOpenRef.current) {
+      const free = PROJECT_COLOR_PALETTE.find(
+        (c) => !activeProjects.some((p) => p.color.toLowerCase() === c.toLowerCase())
+      );
+      if (free) setPColor(free);
+    }
+    prevProjOpenRef.current = projOpen;
+  }, [projOpen, activeProjects]);
+
+  // Hydrate pinned channels once per workspace (defaulting #general on first visit)
+  useEffect(() => {
+    if (!wid) {
+      if (pinnedChannelsLoadedFor !== "") {
+        setPinnedChannelIds([]);
+        setPinnedChannelsLoadedFor("");
+      }
+      return;
+    }
+    if (pinnedChannelsLoadedFor === wid) return;
+    const storageKey = `taskly_pinned_channels_${wid}`;
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        setPinnedChannelIds(Array.isArray(parsed) ? (parsed as string[]) : []);
+        setPinnedChannelsLoadedFor(wid);
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    if (publicChannels.length > 0) {
+      const def =
+        publicChannels.find((c) => c.name.toLowerCase() === "general") ??
+        publicChannels[0];
+      const initial = def ? [def.id] : [];
+      setPinnedChannelIds(initial);
+      setPinnedChannelsLoadedFor(wid);
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(initial));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [wid, publicChannels, pinnedChannelsLoadedFor]);
+
+  const togglePinChannel = (ch: ChannelDTO) => {
+    if (!wid) return;
+    setPinnedChannelIds((prev) => {
+      const exists = prev.includes(ch.id);
+      const next = exists ? prev.filter((id) => id !== ch.id) : [...prev, ch.id];
+      try {
+        localStorage.setItem(`taskly_pinned_channels_${wid}`, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      toast.success(
+        exists ? `Unpinned #${ch.name} from Home` : `Pinned #${ch.name} to Home`
+      );
+      return next;
+    });
+  };
+
+  const copyChannelLink = (ch: ChannelDTO) => {
+    const url = `${window.location.origin}/app/chat?channel=${ch.id}`;
+    navigator.clipboard.writeText(url);
+    toast.success("Channel link copied");
+  };
+
+  const pinnedChannels = publicChannels.filter((ch) => pinnedChannelIds.includes(ch.id));
 
   // Ctrl+K shortcut for global search
   useEffect(() => {
@@ -644,23 +794,29 @@ export function AppShell() {
       api.post<ChannelDTO>(`/workspaces/${wid}/channels`, {
         name: chName.trim(),
         description: chDesc.trim() || undefined,
-        type: "PUBLIC",
+        type: chProjectId ? "PROJECT" : "PUBLIC",
         kind: isPersonal ? "TEXT" : chKind,
-        categoryId: chCategoryId && chCategoryId !== "none" ? chCategoryId : null,
+        categoryId: !chProjectId && chCategoryId && chCategoryId !== "none" ? chCategoryId : null,
+        projectId: chProjectId || null,
         isPrivate: isPersonal ? false : chIsPrivate,
         memberIds: !isPersonal && chIsPrivate ? chMemberIds : undefined,
       }),
     onSuccess: (created) => {
+      const keepRail = chSourceRailRef.current === "projects" ? "projects" : undefined;
+      chSourceRailRef.current = null;
       toast.success(`#${created.name} created`);
       setChName("");
       setChDesc("");
       setChKind("TEXT");
       setChCategoryId("");
+      setChProjectId("");
       setChIsPrivate(false);
       setChMemberIds([]);
       setChOpen(false);
       qc.invalidateQueries({ queryKey: ["channels", wid] });
-      navigate(`/app/chat?channel=${created.id}`);
+      navigate(`/app/chat?channel=${created.id}`, {
+        state: keepRail ? { keepRail } : undefined,
+      });
     },
     onError: (err: Error) => toast.error(err.message),
   });
@@ -774,6 +930,7 @@ export function AppShell() {
   };
 
   const renderRail = () => (
+    <TooltipPrimitive.Provider delayDuration={120} skipDelayDuration={200}>
     <div
       onMouseEnter={() => {
         if (!panelOpen && !suppressHover) setPanelOpen(true);
@@ -784,76 +941,93 @@ export function AppShell() {
         (panelOpen || mobileOpen) && "border-r border-[#e6e7eb] dark:border-[#232327]"
       )}
     >
-      <BrandMark onClick={() => navigate("/app")} />
+      <RailTooltip label="Taskly Home">
+        <div>
+          <BrandMark onClick={() => navigate("/app")} />
+        </div>
+      </RailTooltip>
 
-      <button
-        type="button"
-        onClick={handleTogglePanel}
-        title={panelOpen ? "Collapse sidebar" : "Expand sidebar"}
-        aria-label={panelOpen ? "Collapse sidebar" : "Expand sidebar"}
-        className="mt-4 flex h-8 w-8 items-center justify-center rounded-[8px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0a0a0a] dark:hover:bg-[#1c1c20] dark:hover:text-white"
-      >
-        <HIcon icon={SidebarLeftIcon} size={16} />
-      </button>
+      <RailTooltip label={panelOpen ? "Collapse sidebar" : "Expand sidebar"}>
+        <button
+          type="button"
+          onClick={handleTogglePanel}
+          aria-label={panelOpen ? "Collapse sidebar" : "Expand sidebar"}
+          className="mt-4 flex h-8 w-8 items-center justify-center rounded-[8px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0a0a0a] dark:hover:bg-[#1c1c20] dark:hover:text-white"
+        >
+          <HIcon icon={SidebarLeftIcon} size={16} />
+        </button>
+      </RailTooltip>
 
       <nav className="mt-3 flex flex-1 flex-col items-center gap-1.5">
         {railCategories.map((c) => {
           const active = activeSection === c.id;
           return (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => {
-                navigate(c.to);
-                if (!panelOpen) setPanelOpen(true);
-              }}
-              title={c.label}
-              className={cn(
-                "relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors",
-                active
-                  ? "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]"
-                  : "text-[#6b7280] hover:bg-[#efeeec] hover:text-[#111827] dark:text-[#7a7a82] dark:hover:bg-[#1b1b20] dark:hover:text-white"
-              )}
-            >
-              <HIcon icon={c.icon} size={16} />
-              {c.id === "chat" && (pendingDmCount > 0 || dmUnreadTotal > 0) && (
-                <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[#0b6ef6]" />
-              )}
-            </button>
+            <RailTooltip key={c.id} label={c.label}>
+              <button
+                type="button"
+                aria-label={c.label}
+                onClick={() => {
+                  if (c.id === "projects" && activeProjects.length > 0) {
+                    navigate(`/app/tasks?project=${activeProjects[0].id}`, {
+                      state: { keepRail: "projects" },
+                    });
+                  } else {
+                    navigate(c.to);
+                  }
+                  if (!panelOpen) setPanelOpen(true);
+                }}
+                className={cn(
+                  "relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors",
+                  active
+                    ? "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]"
+                    : "text-[#6b7280] hover:bg-[#efeeec] hover:text-[#111827] dark:text-[#7a7a82] dark:hover:bg-[#1b1b20] dark:hover:text-white"
+                )}
+              >
+                <HIcon icon={c.icon} size={16} />
+                {c.id === "chat" && (pendingDmCount > 0 || dmUnreadTotal > 0) && (
+                  <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[#0b6ef6]" />
+                )}
+              </button>
+            </RailTooltip>
           );
         })}
       </nav>
 
       <div className="flex flex-col items-center gap-1.5 pt-2">
-        <button
-          type="button"
-          onClick={() => {
-            navigate("/app/settings");
-            if (!panelOpen) setPanelOpen(true);
-          }}
-          title="Settings & Integrations"
-          className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-[8px] transition",
-            activeSection === "settings"
-              ? "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]"
-              : "text-[#6b7280] hover:bg-[#efeeec] hover:text-[#111827] dark:text-[#7a7a82] dark:hover:bg-[#1b1b20] dark:hover:text-white"
-          )}
-        >
-          <HIcon icon={Settings01Icon} size={16} />
-        </button>
-        <button
-          type="button"
-          onClick={async () => {
-            await logout();
-            navigate("/login");
-          }}
-          title="Sign out"
-          className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#6b7280] transition hover:bg-[#efeeec] hover:text-rose-600 dark:hover:bg-[#1b1b20]"
-        >
-          <HIcon icon={Logout01Icon} size={16} />
-        </button>
+        <RailTooltip label="Settings & Integrations">
+          <button
+            type="button"
+            aria-label="Settings & Integrations"
+            onClick={() => {
+              navigate("/app/settings");
+              if (!panelOpen) setPanelOpen(true);
+            }}
+            className={cn(
+              "flex h-8 w-8 items-center justify-center rounded-[8px] transition",
+              activeSection === "settings"
+                ? "bg-[#111113] text-white dark:bg-white dark:text-[#0a0a0a]"
+                : "text-[#6b7280] hover:bg-[#efeeec] hover:text-[#111827] dark:text-[#7a7a82] dark:hover:bg-[#1b1b20] dark:hover:text-white"
+            )}
+          >
+            <HIcon icon={Settings01Icon} size={16} />
+          </button>
+        </RailTooltip>
+        <RailTooltip label="Sign out">
+          <button
+            type="button"
+            aria-label="Sign out"
+            onClick={async () => {
+              await logout();
+              navigate("/login");
+            }}
+            className="flex h-8 w-8 items-center justify-center rounded-[8px] text-[#6b7280] transition hover:bg-[#efeeec] hover:text-rose-600 dark:hover:bg-[#1b1b20]"
+          >
+            <HIcon icon={Logout01Icon} size={16} />
+          </button>
+        </RailTooltip>
       </div>
     </div>
+    </TooltipPrimitive.Provider>
   );
 
   const renderPanel = (onNavigate?: () => void) => (
@@ -1287,7 +1461,22 @@ export function AppShell() {
               </button>
             )}
           </div>
-          {activeProjects.map((p) => {
+          {pinnedProjects.length === 0 ? (
+            <div className="flex items-center justify-between px-2 py-1 text-[11.5px] text-[#8b8f98]">
+              <span>No pinned spaces</span>
+              <button
+                type="button"
+                onClick={() => {
+                  navigate("/app/projects");
+                  onNavigate?.();
+                }}
+                className="font-medium text-[#52525b] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:text-white"
+              >
+                Browse
+              </button>
+            </div>
+          ) : (
+            pinnedProjects.map((p) => {
             const active = activeProjectParam === p.id;
             return (
               <div
@@ -1413,7 +1602,8 @@ export function AppShell() {
                 </div>
               </div>
             );
-          })}
+            })
+          )}
           {can("projects:manage") && (
             <button
               type="button"
@@ -1505,7 +1695,7 @@ export function AppShell() {
           )}
         </div>
 
-            {/* Channels (Discord-style categories, no "Public" label) */}
+            {/* Pinned Channels in Home sidebar */}
             {(() => {
               const channelIcon = (ch: ChannelDTO) => {
                 if (ch.isPrivate) return LockIcon;
@@ -1514,7 +1704,9 @@ export function AppShell() {
                 if (ch.kind === "VOICE") return VolumeHighIcon;
                 return HashtagIcon;
               };
-              const renderChRow = (ch: ChannelDTO) => (
+              const renderChRow = (ch: ChannelDTO) => {
+                const isPinnedCh = pinnedChannelIds.includes(ch.id);
+                return (
                 <div
                   key={ch.id}
                   className={cn(
@@ -1562,46 +1754,44 @@ export function AppShell() {
                           <HIcon icon={MoreHorizontalCircle01Icon} size={13} />
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-40 border-[#e5e7eb] shadow-none">
+                      <DropdownMenuContent align="end" className="w-44 border-[#e5e7eb] shadow-none">
+                        <DropdownMenuItem onClick={() => togglePinChannel(ch)}>
+                          <HIcon icon={isPinnedCh ? PinOffIcon : PinIcon} size={13} />
+                          {isPinnedCh ? "Unpin from Home" : "Pin to Home"}
+                        </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => toggleChannelMuteMutation.mutate(ch)}>
                           <HIcon icon={NotificationOff01Icon} size={13} />
                           {ch.notifyLevel === "MUTED" ? "Unmute" : "Mute channel"}
                         </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => copyChannelLink(ch)}>
+                          <HIcon icon={CopyLinkIcon} size={13} /> Copy link
+                        </DropdownMenuItem>
                         {can("projects:manage") && (
-                          <DropdownMenuItem
-                            onClick={() => {
-                              if (confirm(`Delete #${ch.name} and all messages?`)) {
-                                deleteChannelSidebarMutation.mutate(ch);
-                              }
-                            }}
-                            className="text-rose-600 focus:text-rose-600"
-                          >
-                            <HIcon icon={Delete01Icon} size={13} /> Delete
-                          </DropdownMenuItem>
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onClick={() => {
+                                if (confirm(`Delete #${ch.name} and all messages?`)) {
+                                  deleteChannelSidebarMutation.mutate(ch);
+                                }
+                              }}
+                              className="text-rose-600 focus:text-rose-600"
+                            >
+                              <HIcon icon={Delete01Icon} size={13} /> Delete
+                            </DropdownMenuItem>
+                          </>
                         )}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
                 </div>
-              );
-              const uncategorized = publicChannels.filter(
-                (ch) => !ch.categoryId || !channelCategories.some((c) => c.id === ch.categoryId)
-              );
+                );
+              };
               return (
                 <div className="space-y-0.5">
                   <div className="flex items-center justify-between px-2 pb-0.5">
                     <p className="text-[10.5px] font-medium text-[#8b8f98]">Channels</p>
                     <div className="flex items-center gap-0.5">
-                      {!isPersonal && can("projects:manage") && (
-                        <button
-                          type="button"
-                          onClick={() => setCatOpen(true)}
-                          title="New category"
-                          className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
-                        >
-                          <HIcon icon={FolderAddIcon} size={12} />
-                        </button>
-                      )}
                       {can("chat:send") && (
                         <button
                           type="button"
@@ -1614,68 +1804,23 @@ export function AppShell() {
                       )}
                     </div>
                   </div>
-                  {uncategorized.map(renderChRow)}
-                  {channelCategories.map((cat) => {
-                    const catChannels = publicChannels.filter((c) => c.categoryId === cat.id);
-                    const collapsed = collapsedCatIds.includes(cat.id);
-                    return (
-                      <div key={cat.id} className="pt-1 space-y-0.5">
-                        <div className="group flex items-center justify-between px-1.5">
-                          <button
-                            type="button"
-                            onClick={() => toggleCategoryCollapse(cat.id)}
-                            className="flex min-w-0 flex-1 items-center gap-1 text-[10.5px] font-medium text-[#8b8f98] hover:text-[#374151] dark:hover:text-[#e4e4e7]"
-                          >
-                            <HIcon
-                              icon={collapsed ? ArrowRight01Icon : ArrowDown01Icon}
-                              size={11}
-                              className="shrink-0"
-                            />
-                            <span className="truncate">{cat.name}</span>
-                          </button>
-                          {can("projects:manage") && (
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
-                                <button
-                                  type="button"
-                                  aria-label={`${cat.name} options`}
-                                  className="flex h-4 w-4 items-center justify-center rounded text-[#a1a1aa] opacity-0 transition hover:bg-[#e7e6e4] hover:text-[#0f172a] focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100"
-                                >
-                                  <HIcon icon={MoreHorizontalCircle01Icon} size={11} />
-                                </button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end" className="w-36 border-[#e5e7eb] shadow-none">
-                                <DropdownMenuItem
-                                  onClick={() => {
-                                    const nextName = window.prompt("Rename category", cat.name);
-                                    if (nextName && nextName.trim() && nextName.trim() !== cat.name) {
-                                      renameCategoryMutation.mutate({
-                                        catId: cat.id,
-                                        name: nextName.trim(),
-                                      });
-                                    }
-                                  }}
-                                >
-                                  <HIcon icon={PencilEdit01Icon} size={12} /> Rename
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onClick={() => {
-                                    if (confirm(`Remove category "${cat.name}"? Channels stay intact.`)) {
-                                      deleteCategoryMutation.mutate(cat.id);
-                                    }
-                                  }}
-                                  className="text-rose-600 focus:text-rose-600"
-                                >
-                                  <HIcon icon={Delete01Icon} size={12} /> Remove
-                                </DropdownMenuItem>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          )}
-                        </div>
-                        {!collapsed && catChannels.map(renderChRow)}
-                      </div>
-                    );
-                  })}
+                  {pinnedChannels.length === 0 ? (
+                    <div className="flex items-center justify-between px-2 py-1 text-[11.5px] text-[#8b8f98]">
+                      <span>No pinned channels</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigate("/app/chat");
+                          onNavigate?.();
+                        }}
+                        className="font-medium text-[#52525b] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:text-white"
+                      >
+                        Browse
+                      </button>
+                    </div>
+                  ) : (
+                    pinnedChannels.map(renderChRow)
+                  )}
                 </div>
               );
             })()}
@@ -1770,77 +1915,404 @@ export function AppShell() {
 
         {/* PROJECTS rail section */}
         {activeSection === "projects" && (
-          <div className="space-y-5 pt-1">
+          <div className="space-y-4 pt-1">
             <div className="space-y-0.5">
-              <p className="px-2 pb-1 text-[10.5px] font-medium text-[#8b8f98]">Projects</p>
-              {(
-                [
-                  { label: "All Projects", to: "/app/projects", active: !projStatusParam },
-                  { label: "Active", to: "/app/projects?status=ACTIVE", active: projStatusParam === "ACTIVE" },
-                  { label: "Archived", to: "/app/projects?status=ARCHIVED", active: projStatusParam === "ARCHIVED" },
-                ] as const
-              ).map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  onClick={onNavigate}
-                  className={() =>
-                    cn(
-                      "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
-                      item.active
-                        ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
-                        : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
-                    )
-                  }
-                >
-                  <span>{item.label}</span>
-                  <span className="text-[10.5px] tabular-nums text-[#9ca3af]">
-                    {item.label === "All Projects"
-                      ? projects.length
-                      : item.label === "Active"
-                      ? activeProjects.length
-                      : archivedProjects.length}
-                  </span>
-                </NavLink>
-              ))}
-            </div>
-
-            <div className="space-y-0.5">
-              <div className="flex items-center justify-between px-2 pb-1">
-                <span className="text-[10.5px] font-medium text-[#8b8f98]">Quick Jump</span>
-                {can("projects:manage") && (
-                  <button
-                    type="button"
-                    onClick={() => setProjOpen(true)}
-                    title="New Project"
-                    className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] bg-[#0b6ef6] text-white transition hover:bg-[#095bd1]"
-                  >
-                    <HIcon icon={PlusSignIcon} size={11} />
-                  </button>
+              {/* All Projects collapsible header */}
+              <div
+                className={cn(
+                  "flex h-[32px] items-center justify-between gap-1 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                  location.pathname === "/app/projects" && projStatusParam !== "ARCHIVED"
+                    ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                    : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
                 )}
-              </div>
-              {activeProjects.map((p) => (
+              >
                 <button
-                  key={p.id}
                   type="button"
                   onClick={() => {
-                    navigate(`/app/tasks?project=${p.id}`);
+                    navigate("/app/projects", { state: { keepRail: "projects" } });
                     onNavigate?.();
                   }}
-                  className="flex h-[30px] w-full items-center justify-between gap-2 rounded-[8px] px-2 text-left text-[12.5px] text-[#374151] transition hover:bg-[#efeeec] dark:text-[#d4d4d8] dark:hover:bg-[#17171a]"
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
                 >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span
-                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] text-[9px] font-bold text-white"
-                      style={{ backgroundColor: p.color }}
-                    >
-                      {p.key.slice(0, 1)}
-                    </span>
-                    <span className="truncate">{p.name}</span>
-                  </span>
-                  {p.isPinned && <HIcon icon={PinIcon} size={11} className="shrink-0 text-[#8b8f98]" />}
+                  <HIcon icon={Folder01Icon} size={14} className="shrink-0" />
+                  <span className="truncate">All Projects</span>
                 </button>
-              ))}
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <span className="px-1 text-[10.5px] tabular-nums text-[#9ca3af]">
+                    {activeProjects.length}
+                  </span>
+                  {can("projects:manage") && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setProjOpen(true);
+                      }}
+                      title="New Space"
+                      className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#e2e1df] hover:text-[#0f172a] dark:hover:bg-[#27272c] dark:hover:text-white"
+                    >
+                      <HIcon icon={PlusSignIcon} size={11} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={allProjectsTreeOpen ? "Collapse projects" : "Expand projects"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setAllProjectsTreeOpen((v) => !v);
+                    }}
+                    className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#8b8f98] transition hover:bg-[#e2e1df] hover:text-[#0f172a] dark:hover:bg-[#27272c] dark:hover:text-white"
+                  >
+                    <HIcon
+                      icon={allProjectsTreeOpen ? ArrowDown01Icon : ArrowRight01Icon}
+                      size={12}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* Tree list of active projects */}
+              {allProjectsTreeOpen && (
+                <div className="ml-[15px] space-y-0.5 border-l border-[#e2e3e7] pl-2.5 py-0.5 dark:border-[#2a2a30]">
+                  {activeProjects.length === 0 ? (
+                    <p className="px-2 py-1 text-[11.5px] text-[#8b8f98]">No spaces yet</p>
+                  ) : (
+                    activeProjects.map((p) => {
+                      const active =
+                        location.pathname.startsWith("/app/tasks") &&
+                        activeProjectParam === p.id;
+                      return (
+                        <div
+                          key={p.id}
+                          className={cn(
+                            "group flex h-[29px] w-full items-center gap-1 rounded-[8px] px-2 text-[12.5px] transition-colors",
+                            active
+                              ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                              : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a] dark:hover:text-white"
+                          )}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigate(`/app/tasks?project=${p.id}`, {
+                                state: { keepRail: "projects" },
+                              });
+                              onNavigate?.();
+                            }}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                          >
+                            <span
+                              className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3.5px] text-[8.5px] font-bold text-white"
+                              style={{ backgroundColor: p.color }}
+                            >
+                              {p.key.slice(0, 1)}
+                            </span>
+                            <span className="truncate">{p.name}</span>
+                            {p.isPrivate && (
+                              <HIcon icon={LockIcon} size={10.5} className="shrink-0 text-[#8b8f98]" />
+                            )}
+                            {p.isPinned && (
+                              <HIcon icon={PinIcon} size={10.5} className="shrink-0 text-[#8b8f98]" />
+                            )}
+                          </button>
+
+                          <div className="relative flex shrink-0 items-center">
+                            <span className="text-[10.5px] tabular-nums text-[#9ca3af] transition-opacity group-hover:opacity-0">
+                              {p.taskCount}
+                            </span>
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button
+                                  type="button"
+                                  aria-label={`${p.name} options`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute right-0 flex h-5 w-5 items-center justify-center rounded-md text-[#71717a] opacity-0 transition hover:bg-[#e2e1df] hover:text-[#0f172a] focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 dark:hover:bg-[#27272c] dark:hover:text-white"
+                                >
+                                  <HIcon icon={MoreHorizontalCircle01Icon} size={13} />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end" className="w-44 border-[#e5e7eb] shadow-none">
+                                {can("projects:manage") && (
+                                  <DropdownMenuItem onClick={() => openEditProject(p)}>
+                                    <HIcon icon={PencilEdit01Icon} size={13} /> Edit
+                                  </DropdownMenuItem>
+                                )}
+                                {can("projects:manage") && (
+                                  <DropdownMenuItem
+                                    onClick={() =>
+                                      updateProjectMutation.mutate({
+                                        id: p.id,
+                                        body: { isPinned: !p.isPinned },
+                                        successMessage: p.isPinned
+                                          ? "Space unpinned from Home"
+                                          : "Space pinned to Home",
+                                      })
+                                    }
+                                  >
+                                    <HIcon icon={p.isPinned ? PinOffIcon : PinIcon} size={13} />
+                                    {p.isPinned ? "Unpin from Home" : "Pin to Home"}
+                                  </DropdownMenuItem>
+                                )}
+                                <DropdownMenuItem onClick={() => copyProjectLink(p)}>
+                                  <HIcon icon={CopyLinkIcon} size={13} /> Copy link
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  onClick={() => {
+                                    navigate(`/app/tasks?project=${p.id}&view=plugins`, {
+                                      state: { keepRail: "projects" },
+                                    });
+                                    onNavigate?.();
+                                  }}
+                                >
+                                  <HIcon icon={Plug01Icon} size={13} /> Plugins
+                                </DropdownMenuItem>
+                                {can("projects:manage") && (
+                                  <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                      onClick={() =>
+                                        updateProjectMutation.mutate({
+                                          id: p.id,
+                                          body: { status: "ARCHIVED", isPinned: false },
+                                          successMessage: `Archived "${p.name}"`,
+                                          navigateAway: true,
+                                        })
+                                      }
+                                    >
+                                      <HIcon icon={Archive02Icon} size={13} /> Archive
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      onClick={() => {
+                                        if (confirm(`Delete project "${p.name}" and all its tasks?`)) {
+                                          deleteProjectMutation.mutate(p.id);
+                                        }
+                                      }}
+                                      className="text-rose-600 focus:text-rose-600"
+                                    >
+                                      <HIcon icon={Delete01Icon} size={13} /> Delete
+                                    </DropdownMenuItem>
+                                  </>
+                                )}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {/* Archived right after All Projects */}
+              <NavLink
+                to="/app/projects?status=ARCHIVED"
+                state={{ keepRail: "projects" }}
+                onClick={onNavigate}
+                className={() =>
+                  cn(
+                    "flex h-[32px] items-center justify-between rounded-[8px] px-2 text-[12.5px] transition-colors",
+                    location.pathname === "/app/projects" && projStatusParam === "ARCHIVED"
+                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                  )
+                }
+              >
+                <span className="flex items-center gap-2">
+                  <HIcon icon={Archive02Icon} size={14} />
+                  <span>Archived</span>
+                </span>
+                <span className="text-[10.5px] tabular-nums text-[#9ca3af]">
+                  {archivedProjects.length}
+                </span>
+              </NavLink>
+            </div>
+
+            {/* Project Channels grouped by project */}
+            <div className="space-y-1">
+              <p className="px-2 pb-0.5 text-[10.5px] font-medium text-[#8b8f98]">
+                Channels
+              </p>
+              {activeProjects.length === 0 ? (
+                <p className="px-2 py-1 text-[11.5px] text-[#8b8f98]">
+                  No project channels yet
+                </p>
+              ) : (
+                activeProjects.map((p) => {
+                  const pChannels = publicChannels.filter((c) => c.projectId === p.id);
+                  const isCollapsed = collapsedProjChIds.includes(p.id);
+                  const toggleGroup = () =>
+                    setCollapsedProjChIds((prev) =>
+                      prev.includes(p.id)
+                        ? prev.filter((id) => id !== p.id)
+                        : [...prev, p.id]
+                    );
+                  const chIcon = (ch: ChannelDTO) => {
+                    if (ch.isPrivate) return LockIcon;
+                    if (ch.kind === "ANNOUNCEMENT") return Megaphone01Icon;
+                    if (ch.kind === "FORUM") return MessageMultiple01Icon;
+                    if (ch.kind === "VOICE") return VolumeHighIcon;
+                    return HashtagIcon;
+                  };
+                  return (
+                    <div key={p.id} className="space-y-0.5">
+                      <div className="group flex h-[28px] items-center justify-between gap-1 rounded-[8px] px-2 hover:bg-[#efeeec] dark:hover:bg-[#17171a]">
+                        <button
+                          type="button"
+                          onClick={toggleGroup}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]"
+                        >
+                          <span
+                            className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3.5px] text-[8.5px] font-bold text-white"
+                            style={{ backgroundColor: p.color }}
+                          >
+                            {p.key.slice(0, 1)}
+                          </span>
+                          <span className="truncate">{p.name}</span>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          {can("chat:send") && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                chSourceRailRef.current = "projects";
+                                setChProjectId(p.id);
+                                setChCategoryId("");
+                                setChOpen(true);
+                              }}
+                              title={`Add channel in ${p.name}`}
+                              className="flex h-4 w-4 items-center justify-center rounded text-[#8b8f98] opacity-0 transition hover:bg-[#e2e1df] hover:text-[#0f172a] focus:opacity-100 group-hover:opacity-100 dark:hover:bg-[#27272c] dark:hover:text-white"
+                            >
+                              <HIcon icon={PlusSignIcon} size={11} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={toggleGroup}
+                            aria-label={isCollapsed ? `Expand ${p.name} channels` : `Collapse ${p.name} channels`}
+                            className="flex h-4 w-4 items-center justify-center rounded text-[#8b8f98]"
+                          >
+                            <HIcon
+                              icon={isCollapsed ? ArrowRight01Icon : ArrowDown01Icon}
+                              size={11}
+                            />
+                          </button>
+                        </div>
+                      </div>
+                      {!isCollapsed && (
+                        <div className="ml-[15px] space-y-0.5 border-l border-[#e2e3e7] pl-2.5 dark:border-[#2a2a30]">
+                          {pChannels.length === 0 ? (
+                            <p className="px-2 py-1 text-[11px] text-[#9ca3af]">No channels</p>
+                          ) : (
+                            pChannels.map((ch) => {
+                              const isPinnedCh = pinnedChannelIds.includes(ch.id);
+                              const chActive =
+                                location.pathname === "/app/chat" &&
+                                searchParams.get("channel") === ch.id;
+                              return (
+                                <div
+                                  key={ch.id}
+                                  className={cn(
+                                    "group flex h-[27px] w-full items-center gap-1 rounded-[7px] px-2 text-[12px] transition",
+                                    chActive
+                                      ? "bg-[#eae9e7] font-medium text-[#0f172a] dark:bg-[#1d1d21] dark:text-white"
+                                      : ch.notifyLevel === "MUTED"
+                                      ? "text-[#9ca3af] hover:bg-[#efeeec] hover:text-[#52525b] dark:hover:bg-[#17171a]"
+                                      : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#17171a]"
+                                  )}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      navigate(`/app/chat?channel=${ch.id}`, {
+                                        state: { keepRail: "projects" },
+                                      });
+                                      onNavigate?.();
+                                    }}
+                                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                                  >
+                                    <HIcon
+                                      icon={chIcon(ch)}
+                                      size={12.5}
+                                      className="shrink-0 text-[#9ca3af]"
+                                    />
+                                    <span className="truncate">{ch.name}</span>
+                                  </button>
+                                  <div className="relative flex shrink-0 items-center">
+                                    {ch.notifyLevel === "MUTED" ? (
+                                      <HIcon
+                                        icon={NotificationOff01Icon}
+                                        size={10.5}
+                                        className="text-[#a1a1aa] group-hover:opacity-0"
+                                      />
+                                    ) : Boolean(ch.unreadCount && ch.unreadCount > 0) ? (
+                                      <span className="rounded-full bg-[#111113] px-1.5 py-0.5 text-[9px] font-semibold leading-none tabular-nums text-white transition-opacity group-hover:opacity-0 dark:bg-white dark:text-[#0a0a0a]">
+                                        {ch.unreadCount}
+                                      </span>
+                                    ) : null}
+                                    <DropdownMenu>
+                                      <DropdownMenuTrigger asChild>
+                                        <button
+                                          type="button"
+                                          aria-label={`${ch.name} options`}
+                                          onClick={(e) => e.stopPropagation()}
+                                          className="absolute right-0 flex h-5 w-5 items-center justify-center rounded-md text-[#71717a] opacity-0 transition hover:bg-[#e2e1df] hover:text-[#0f172a] focus:opacity-100 group-hover:opacity-100 data-[state=open]:opacity-100 dark:hover:bg-[#27272c] dark:hover:text-white"
+                                        >
+                                          <HIcon icon={MoreHorizontalCircle01Icon} size={12.5} />
+                                        </button>
+                                      </DropdownMenuTrigger>
+                                      <DropdownMenuContent
+                                        align="end"
+                                        className="w-44 border-[#e5e7eb] shadow-none"
+                                      >
+                                        <DropdownMenuItem onClick={() => togglePinChannel(ch)}>
+                                          <HIcon
+                                            icon={isPinnedCh ? PinOffIcon : PinIcon}
+                                            size={13}
+                                          />
+                                          {isPinnedCh ? "Unpin from Home" : "Pin to Home"}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          onClick={() => toggleChannelMuteMutation.mutate(ch)}
+                                        >
+                                          <HIcon icon={NotificationOff01Icon} size={13} />
+                                          {ch.notifyLevel === "MUTED" ? "Unmute" : "Mute channel"}
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem onClick={() => copyChannelLink(ch)}>
+                                          <HIcon icon={CopyLinkIcon} size={13} /> Copy link
+                                        </DropdownMenuItem>
+                                        {can("projects:manage") && (
+                                          <>
+                                            <DropdownMenuSeparator />
+                                            <DropdownMenuItem
+                                              onClick={() => {
+                                                if (
+                                                  confirm(
+                                                    `Delete #${ch.name} and all messages?`
+                                                  )
+                                                ) {
+                                                  deleteChannelSidebarMutation.mutate(ch);
+                                                }
+                                              }}
+                                              className="text-rose-600 focus:text-rose-600"
+                                            >
+                                              <HIcon icon={Delete01Icon} size={13} /> Delete
+                                            </DropdownMenuItem>
+                                          </>
+                                        )}
+                                      </DropdownMenuContent>
+                                    </DropdownMenu>
+                                  </div>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         )}
@@ -1902,29 +2374,48 @@ export function AppShell() {
                           <HIcon icon={MoreHorizontalCircle01Icon} size={13} />
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-40 border-[#e5e7eb] shadow-none">
+                      <DropdownMenuContent align="end" className="w-44 border-[#e5e7eb] shadow-none">
+                        <DropdownMenuItem onClick={() => togglePinChannel(ch)}>
+                          <HIcon
+                            icon={pinnedChannelIds.includes(ch.id) ? PinOffIcon : PinIcon}
+                            size={13}
+                          />
+                          {pinnedChannelIds.includes(ch.id)
+                            ? "Unpin from Home"
+                            : "Pin to Home"}
+                        </DropdownMenuItem>
                         <DropdownMenuItem onClick={() => toggleChannelMuteMutation.mutate(ch)}>
                           <HIcon icon={NotificationOff01Icon} size={13} />
                           {ch.notifyLevel === "MUTED" ? "Unmute" : "Mute channel"}
                         </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => copyChannelLink(ch)}>
+                          <HIcon icon={CopyLinkIcon} size={13} /> Copy link
+                        </DropdownMenuItem>
                         {can("projects:manage") && (
-                          <DropdownMenuItem
-                            onClick={() => {
-                              if (confirm(`Delete #${ch.name} and all messages?`)) {
-                                deleteChannelSidebarMutation.mutate(ch);
-                              }
-                            }}
-                            className="text-rose-600 focus:text-rose-600"
-                          >
-                            <HIcon icon={Delete01Icon} size={13} /> Delete
-                          </DropdownMenuItem>
+                          <>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem
+                              onClick={() => {
+                                if (confirm(`Delete #${ch.name} and all messages?`)) {
+                                  deleteChannelSidebarMutation.mutate(ch);
+                                }
+                              }}
+                              className="text-rose-600 focus:text-rose-600"
+                            >
+                              <HIcon icon={Delete01Icon} size={13} /> Delete
+                            </DropdownMenuItem>
+                          </>
                         )}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
                 </div>
               );
-              const uncategorized = publicChannels.filter(
+              const activeProjectIds = new Set(activeProjects.map((p) => p.id));
+              const nonProjectChannels = publicChannels.filter(
+                (ch) => !ch.projectId || !activeProjectIds.has(ch.projectId)
+              );
+              const uncategorized = nonProjectChannels.filter(
                 (ch) => !ch.categoryId || !channelCategories.some((c) => c.id === ch.categoryId)
               );
               return (
@@ -1945,7 +2436,10 @@ export function AppShell() {
                       {can("chat:send") && (
                         <button
                           type="button"
-                          onClick={() => setChOpen(true)}
+                          onClick={() => {
+                            setChProjectId("");
+                            setChOpen(true);
+                          }}
                           title="Add channel"
                           className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] text-[#71717a] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
                         >
@@ -1956,7 +2450,7 @@ export function AppShell() {
                   </div>
                   {uncategorized.map(renderChRow)}
                   {channelCategories.map((cat) => {
-                    const catChannels = publicChannels.filter((c) => c.categoryId === cat.id);
+                    const catChannels = nonProjectChannels.filter((c) => c.categoryId === cat.id);
                     const collapsed = collapsedCatIds.includes(cat.id);
                     return (
                       <div key={cat.id} className="pt-1 space-y-0.5">
@@ -2016,6 +2510,85 @@ export function AppShell() {
                       </div>
                     );
                   })}
+
+                  {/* Project-grouped channels hierarchy */}
+                  {activeProjects.length > 0 && (
+                    <div className="space-y-1 pt-2">
+                      {activeProjects.map((p) => {
+                        const pChannels = publicChannels.filter((c) => c.projectId === p.id);
+                        const isCollapsed = collapsedProjChIds.includes(p.id);
+                        const toggleGroup = () =>
+                          setCollapsedProjChIds((prev) =>
+                            prev.includes(p.id)
+                              ? prev.filter((id) => id !== p.id)
+                              : [...prev, p.id]
+                          );
+                        return (
+                          <div key={p.id} className="space-y-0.5">
+                            <div className="group flex h-[28px] items-center justify-between gap-1 rounded-[8px] px-2 hover:bg-[#efeeec] dark:hover:bg-[#17171a]">
+                              <button
+                                type="button"
+                                onClick={toggleGroup}
+                                className="flex min-w-0 flex-1 items-center gap-2 text-left text-[12px] font-medium text-[#374151] dark:text-[#d4d4d8]"
+                              >
+                                <span
+                                  className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3.5px] text-[8.5px] font-bold text-white"
+                                  style={{ backgroundColor: p.color }}
+                                >
+                                  {p.key.slice(0, 1)}
+                                </span>
+                                <span className="truncate">{p.name}</span>
+                              </button>
+                              <div className="flex shrink-0 items-center gap-0.5">
+                                {can("chat:send") && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      chSourceRailRef.current = "chat";
+                                      setChProjectId(p.id);
+                                      setChCategoryId("");
+                                      setChOpen(true);
+                                    }}
+                                    title={`Add channel in ${p.name}`}
+                                    className="flex h-4 w-4 items-center justify-center rounded text-[#8b8f98] opacity-0 transition hover:bg-[#e2e1df] hover:text-[#0f172a] focus:opacity-100 group-hover:opacity-100 dark:hover:bg-[#27272c] dark:hover:text-white"
+                                  >
+                                    <HIcon icon={PlusSignIcon} size={11} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={toggleGroup}
+                                  aria-label={
+                                    isCollapsed
+                                      ? `Expand ${p.name} channels`
+                                      : `Collapse ${p.name} channels`
+                                  }
+                                  className="flex h-4 w-4 items-center justify-center rounded text-[#8b8f98]"
+                                >
+                                  <HIcon
+                                    icon={isCollapsed ? ArrowRight01Icon : ArrowDown01Icon}
+                                    size={11}
+                                  />
+                                </button>
+                              </div>
+                            </div>
+                            {!isCollapsed && (
+                              <div className="ml-[15px] space-y-0.5 border-l border-[#e2e3e7] pl-2.5 dark:border-[#2a2a30]">
+                                {pChannels.length === 0 ? (
+                                  <p className="px-2 py-1 text-[11px] text-[#9ca3af]">
+                                    No channels
+                                  </p>
+                                ) : (
+                                  pChannels.map(renderChRow)
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -2683,19 +3256,35 @@ export function AppShell() {
                 <Switch checked={pIsPrivate} onCheckedChange={setPIsPrivate} />
               </div>
             )}
-            <div className="flex items-center gap-2">
-              {["#0b6ef6", "#10b981", "#6366f1", "#f59e0b", "#ef4444", "#0a0a0a"].map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setPColor(c)}
-                  className={cn(
-                    "h-6 w-6 rounded-full transition",
-                    pColor === c && "ring-2 ring-[#a1a1aa] ring-offset-2"
-                  )}
-                  style={{ backgroundColor: c }}
-                />
-              ))}
+            <div>
+              <Label>Icon theme color</Label>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {PROJECT_COLOR_PALETTE.map((c) => {
+                  const taken = usedProjectColors.has(c.toLowerCase());
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      disabled={taken}
+                      title={taken ? "Already used by another space" : c}
+                      onClick={() => setPColor(c)}
+                      className={cn(
+                        "relative h-6 w-6 rounded-full transition",
+                        taken && "cursor-not-allowed opacity-20",
+                        pColor.toLowerCase() === c.toLowerCase() &&
+                          !taken &&
+                          "ring-2 ring-[#a1a1aa] ring-offset-2"
+                      )}
+                      style={{ backgroundColor: c }}
+                    />
+                  );
+                })}
+              </div>
+              {PROJECT_COLOR_PALETTE.every((c) => usedProjectColors.has(c.toLowerCase())) && (
+                <p className="mt-1.5 text-[11px] text-[#8b8f98]">
+                  All 12 preset colors are in use.
+                </p>
+              )}
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setProjOpen(false)}>
@@ -2836,19 +3425,29 @@ export function AppShell() {
                 <Switch checked={epIsPrivate} onCheckedChange={setEpIsPrivate} />
               </div>
             )}
-            <div className="flex items-center gap-2">
-              {["#0b6ef6", "#10b981", "#6366f1", "#f59e0b", "#ef4444", "#0a0a0a"].map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setEpColor(c)}
-                  className={cn(
-                    "h-6 w-6 rounded-full transition",
-                    epColor === c && "ring-2 ring-[#a1a1aa] ring-offset-2"
-                  )}
-                  style={{ backgroundColor: c }}
-                />
-              ))}
+            <div>
+              <Label>Icon theme color</Label>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                {PROJECT_COLOR_PALETTE.map((c) => {
+                  const taken = usedOtherProjectColors.has(c.toLowerCase());
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      disabled={taken}
+                      title={taken ? "Already used by another space" : c}
+                      onClick={() => setEpColor(c)}
+                      className={cn(
+                        "h-6 w-6 rounded-full transition",
+                        taken && "cursor-not-allowed opacity-20",
+                        epColor.toLowerCase() === c.toLowerCase() &&
+                          "ring-2 ring-[#a1a1aa] ring-offset-2"
+                      )}
+                      style={{ backgroundColor: c }}
+                    />
+                  );
+                })}
+              </div>
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setEditProj(null)}>
@@ -2867,10 +3466,20 @@ export function AppShell() {
       </Dialog>
 
       {/* Create Channel Modal */}
-      <Dialog open={chOpen} onOpenChange={setChOpen}>
+      <Dialog
+        open={chOpen}
+        onOpenChange={(open) => {
+          setChOpen(open);
+          if (!open) setChProjectId("");
+        }}
+      >
         <DialogContent className="border-[#e5e7eb] shadow-none">
           <DialogHeader>
-            <DialogTitle>Add Channel</DialogTitle>
+            <DialogTitle>
+              {chProjectId
+                ? `Add Channel to ${activeProjects.find((p) => p.id === chProjectId)?.name || "Space"}`
+                : "Add Channel"}
+            </DialogTitle>
           </DialogHeader>
           <form
             onSubmit={(e) => {
