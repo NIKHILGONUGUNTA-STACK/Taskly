@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { addMinutes, format } from "date-fns";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
@@ -18,7 +18,7 @@ import type {
   TaskPriority,
   WorkspaceMemberDTO,
 } from "@taskly/shared";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared";
@@ -70,6 +70,17 @@ function toIsoFromSlot(dateStr: string, timeStr: string, useUtc: boolean): strin
   return new Date(y, m - 1, d, hh, mm, 0, 0).toISOString();
 }
 
+function formatApiError(err: unknown): string {
+  if (err instanceof ApiError && err.details && typeof err.details === "object") {
+    const entries = Object.entries(err.details as Record<string, string[] | undefined>)
+      .flatMap(([field, msgs]) =>
+        Array.isArray(msgs) && msgs.length > 0 ? [`${field}: ${msgs[0]}`] : []
+      );
+    if (entries.length > 0) return entries.join(" · ");
+  }
+  return err instanceof Error ? err.message : "Could not save calendar item";
+}
+
 export function CalendarCreatePopover({
   open,
   onOpenChange,
@@ -91,9 +102,10 @@ export function CalendarCreatePopover({
   isTeam: boolean;
   tzLabel: string;
 }) {
-  const { activeWorkspace, user } = useAuth();
+  const { activeWorkspace, user, can } = useAuth();
   const qc = useQueryClient();
   const wid = activeWorkspace?.workspaceId;
+  const canAssignAny = can("tasks:assign_any");
 
   const [tab, setTab] = useState<CreateTab>("event");
   const [title, setTitle] = useState("");
@@ -111,28 +123,40 @@ export function CalendarCreatePopover({
   const [assigneeId, setAssigneeId] = useState<string>("");
   const [guestIds, setGuestIds] = useState<string[]>([]);
   const [guestQuery, setGuestQuery] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
+  const prevOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
-    setTab("event");
-    setTitle("");
-    setLocation("");
-    setDescription("");
-    setGuestIds([]);
-    setGuestQuery("");
-    setAddVideoCall(true);
-    setNotifyEmail(true);
-    setReminderMinutes("30");
-    setPriority("MEDIUM");
-    setAssigneeId(user?.id || "");
-    setProjectId(projects[0]?.id || "none");
-    setDateStr(format(initialDate, "yyyy-MM-dd"));
-    const sh = Math.min(23, Math.max(0, initialHour));
-    const eh = Math.min(23, sh + 1);
-    setStartTime(`${pad2(sh)}:00`);
-    setEndTime(sh === 23 ? "23:59" : `${pad2(eh)}:00`);
-    setDurationMins(30);
+    if (open && !prevOpenRef.current) {
+      setTab("event");
+      setTitle("");
+      setLocation("");
+      setDescription("");
+      setGuestIds([]);
+      setGuestQuery("");
+      setFormError(null);
+      setAddVideoCall(true);
+      setNotifyEmail(true);
+      setReminderMinutes("30");
+      setPriority("MEDIUM");
+      setAssigneeId(user?.id || "");
+      setProjectId(projects[0]?.id || "none");
+      setDateStr(format(initialDate, "yyyy-MM-dd"));
+      const sh = Math.min(23, Math.max(0, initialHour));
+      const eh = Math.min(23, sh + 1);
+      setStartTime(`${pad2(sh)}:00`);
+      setEndTime(sh === 23 ? "23:59" : `${pad2(eh)}:00`);
+      setDurationMins(30);
+    }
+    prevOpenRef.current = open;
   }, [open, initialDate, initialHour, projects, user?.id]);
+
+  // If projects finish loading while modal is open on Task tab, select the first one automatically
+  useEffect(() => {
+    if (open && tab === "task" && projectId === "none" && projects.length > 0) {
+      setProjectId(projects[0].id);
+    }
+  }, [open, tab, projectId, projects]);
 
   const applyDuration = (mins: number) => {
     setDurationMins(mins);
@@ -196,13 +220,17 @@ export function CalendarCreatePopover({
       qc.invalidateQueries({ queryKey: ["inbox", wid] });
       onOpenChange(false);
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: unknown) => {
+      const msg = formatApiError(err);
+      setFormError(msg);
+      toast.error(msg);
+    },
   });
 
   const createTaskMutation = useMutation({
     mutationFn: () => {
       const targetProjectId = projectId !== "none" ? projectId : projects[0]?.id;
-      if (!targetProjectId) throw new Error("Create a project first.");
+      if (!targetProjectId) throw new Error("Create a Work Space first to add tasks.");
       return api.post(`/workspaces/${wid}/tasks`, {
         projectId: targetProjectId,
         title: title.trim(),
@@ -211,7 +239,7 @@ export function CalendarCreatePopover({
         priority,
         dueDate: toIsoFromSlot(dateStr, startTime, useUtc),
         dueTime: startTime,
-        assigneeId: isTeam && assigneeId ? assigneeId : user?.id,
+        assigneeId: isTeam && canAssignAny && assigneeId ? assigneeId : user?.id,
       });
     },
     onSuccess: () => {
@@ -221,16 +249,44 @@ export function CalendarCreatePopover({
       qc.invalidateQueries({ queryKey: ["projects", wid] });
       onOpenChange(false);
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: unknown) => {
+      const msg = formatApiError(err);
+      setFormError(msg);
+      toast.error(msg);
+    },
   });
 
   const isPending = createMeetingMutation.isPending || createTaskMutation.isPending;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !dateStr) return;
-    if (tab === "task") createTaskMutation.mutate();
-    else createMeetingMutation.mutate();
+    setFormError(null);
+    const trimmed = title.trim();
+    if (!trimmed) {
+      setFormError("Please enter a title.");
+      return;
+    }
+    if (!dateStr) {
+      setFormError("Please pick a date.");
+      return;
+    }
+    if (!wid) {
+      setFormError("No active workspace selected.");
+      return;
+    }
+    if (tab === "task") {
+      if (projects.length === 0) {
+        setFormError("Create a Work Space first to add tasks.");
+        return;
+      }
+      createTaskMutation.mutate();
+    } else {
+      if (trimmed.length < 2) {
+        setFormError("Title must be at least 2 characters.");
+        return;
+      }
+      createMeetingMutation.mutate();
+    }
   };
 
   return (
@@ -241,7 +297,7 @@ export function CalendarCreatePopover({
           <DialogDescription>Schedule an event, task, or meeting.</DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} noValidate>
           {/* Top title + segmented tabs */}
           <div className="border-b border-[#eceef1] px-5 pb-3 pt-5 dark:border-[#232327]">
             <input
@@ -338,7 +394,7 @@ export function CalendarCreatePopover({
             </div>
 
             {/* Team People Picker */}
-            {isTeam && members.length > 0 && (
+            {isTeam && members.length > 0 && (tab !== "task" || canAssignAny) && (
               <div className="flex items-start gap-3">
                 <HIcon
                   icon={UserGroupIcon}
@@ -559,6 +615,11 @@ export function CalendarCreatePopover({
             )}
           </div>
 
+          {formError && (
+            <p className="border-t border-rose-100 bg-rose-50 px-5 py-2 text-[12px] font-medium text-rose-700 dark:border-rose-900/40 dark:bg-rose-950/30 dark:text-rose-300">
+              {formError}
+            </p>
+          )}
           <DialogFooter className="border-t border-[#eceef1] px-5 py-3 dark:border-[#232327]">
             <Button
               type="button"

@@ -8,6 +8,7 @@ import {
   Archive02Icon,
   ArchiveRestoreIcon,
   ArrowDown01Icon,
+  ArrowLeft01Icon,
   ArrowRight01Icon,
   AtIcon,
   Building02Icon,
@@ -116,6 +117,8 @@ export interface OutletContextValue {
   openTask: (taskId: string) => void;
   openQuickTask: (defaults?: { projectId?: string; dueDate?: string }) => void;
   openCreateProject: () => void;
+  setSidebarOpen: (open: boolean) => void;
+  sidebarOpen: boolean;
   searchQuery: string;
 }
 
@@ -2956,6 +2959,24 @@ export function AppShell() {
             >
               <HIcon icon={Menu01Icon} size={15} />
             </button>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => navigate(-1)}
+                aria-label="Go back"
+                className="flex h-7 w-7 items-center justify-center rounded-[7px] text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#1c1c22] dark:hover:text-white"
+              >
+                <HIcon icon={ArrowLeft01Icon} size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate(1)}
+                aria-label="Go forward"
+                className="flex h-7 w-7 items-center justify-center rounded-[7px] text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#1c1c22] dark:hover:text-white"
+              >
+                <HIcon icon={ArrowRight01Icon} size={14} />
+              </button>
+            </div>
             <span className="shrink-0 text-[13.5px] font-medium text-[#52525b] dark:text-[#a1a1aa]">
               {pageTitle}
             </span>
@@ -3069,6 +3090,11 @@ export function AppShell() {
                     setQuickTaskOpen(true);
                   },
                   openCreateProject: () => setProjOpen(true),
+                  setSidebarOpen: (open: boolean) => {
+                    setSuppressHover(!open);
+                    setPanelOpen(open);
+                  },
+                  sidebarOpen: panelOpen,
                   searchQuery,
                 } satisfies OutletContextValue
               }

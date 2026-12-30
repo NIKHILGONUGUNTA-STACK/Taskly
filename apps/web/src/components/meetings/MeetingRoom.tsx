@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
@@ -9,11 +10,15 @@ import {
   Delete01Icon,
   File01Icon,
   Mail01Icon,
+  Maximize01Icon,
   Message01Icon,
   Mic01Icon,
   MicOff01Icon,
+  Minimize01Icon,
+  MoreHorizontalCircle01Icon,
   PlusSignIcon,
   SentIcon,
+  Share08Icon,
   SmileIcon,
   Tick02Icon,
   UserGroupIcon,
@@ -27,12 +32,14 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { connectSocket, getSocket } from "@/lib/socket";
 import { cn } from "@/lib/utils";
+import type { OutletContextValue } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   Select,
   SelectContent,
@@ -141,12 +148,21 @@ export function MeetingRoom({
   onLeave: () => void;
 }) {
   const { activeWorkspace, user, can } = useAuth();
+  const { setSidebarOpen, sidebarOpen } = useOutletContext<OutletContextValue>();
   const qc = useQueryClient();
   const wid = activeWorkspace?.workspaceId;
   const roomCode = meeting.roomCode;
+  const sidebarWasOpenRef = useRef(sidebarOpen);
 
   // Stage: prejoin device check -> live room
   const [joined, setJoined] = useState(false);
+  const [pinnedSocketId, setPinnedSocketId] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
+  const [camDevices, setCamDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedMicId, setSelectedMicId] = useState<string>("");
+  const [selectedCamId, setSelectedCamId] = useState<string>("");
+  const roomContainerRef = useRef<HTMLDivElement | null>(null);
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
   const [sharing, setSharing] = useState(false);
@@ -205,6 +221,9 @@ export function MeetingRoom({
         }
         localStreamRef.current = stream;
         setLocalPreviewStream(stream);
+        const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+        setMicDevices(devices.filter((d) => d.kind === "audioinput"));
+        setCamDevices(devices.filter((d) => d.kind === "videoinput"));
       } catch {
         try {
           const audioOnly = await navigator.mediaDevices.getUserMedia({
@@ -595,8 +614,89 @@ export function MeetingRoom({
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
     peersRef.current.forEach((pc) => pc.close());
     peersRef.current.clear();
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+    if (sidebarWasOpenRef.current) setSidebarOpen(true);
     onLeave();
   };
+
+  const handleJoinNow = () => {
+    sidebarWasOpenRef.current = sidebarOpen;
+    setSidebarOpen(false);
+    setJoined(true);
+  };
+
+  const switchDevice = async (kind: "audioinput" | "videoinput", deviceId: string) => {
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const nextStream = await navigator.mediaDevices.getUserMedia(
+        kind === "audioinput"
+          ? { audio: { deviceId: { exact: deviceId } } }
+          : { video: { deviceId: { exact: deviceId } } }
+      );
+      const newTrack = nextStream.getTracks()[0];
+      if (!newTrack) return;
+      const trackKind = kind === "audioinput" ? "audio" : "video";
+      const oldStream = localStreamRef.current;
+      if (oldStream) {
+        oldStream.getTracks().filter((t) => t.kind === trackKind).forEach((t) => {
+          oldStream.removeTrack(t);
+          t.stop();
+        });
+        oldStream.addTrack(newTrack);
+        setLocalPreviewStream(new MediaStream(oldStream.getTracks()));
+      } else {
+        localStreamRef.current = nextStream;
+        setLocalPreviewStream(nextStream);
+      }
+      newTrack.enabled = trackKind === "audio" ? micOn : camOn;
+      for (const pc of peersRef.current.values()) {
+        const sender = pc.getSenders().find((s) => s.track?.kind === trackKind);
+        if (sender) await sender.replaceTrack(newTrack).catch(() => {});
+      }
+      if (kind === "audioinput") setSelectedMicId(deviceId);
+      else setSelectedCamId(deviceId);
+      toast.success(kind === "audioinput" ? "Microphone switched" : "Camera switched");
+    } catch {
+      toast.error("Could not switch device");
+    }
+  };
+
+  const toggleFullscreen = () => {
+    if (!roomContainerRef.current) return;
+    if (!document.fullscreenElement) {
+      roomContainerRef.current.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
+    } else {
+      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
+    }
+  };
+
+  const shareRoom = async () => {
+    const url = `${window.location.origin}/app/meetings?room=${encodeURIComponent(roomCode)}`;
+    const text = `${meeting.title}\nJoin on Taskly: ${url}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: meeting.title, text, url });
+        return;
+      } catch {
+        // fallback
+      }
+    }
+    navigator.clipboard.writeText(text);
+    toast.success("Share details copied");
+  };
+
+  const endMeetingMutation = useMutation({
+    mutationFn: () =>
+      api.patch(`/workspaces/${wid}/meetings/${meeting.id}`, { status: "ENDED" }),
+    onSuccess: () => {
+      toast.success("Meeting ended");
+      qc.invalidateQueries({ queryKey: ["meetings", wid] });
+      handleLeave();
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
 
   const toggleHand = () => {
     const next = !handRaised;
@@ -680,7 +780,11 @@ export function MeetingRoom({
   );
 
   const presenterPeer = remotePeers.find((p) => mediaStates[p.socketId]?.sharing);
-  const hasSpotlight = sharing || Boolean(presenterPeer);
+  const pinnedPeer = pinnedSocketId
+    ? remotePeers.find((p) => p.socketId === pinnedSocketId) ?? null
+    : null;
+  const spotlightPeer = presenterPeer ?? pinnedPeer;
+  const hasSpotlight = sharing || Boolean(spotlightPeer);
 
   const copyLink = () => {
     const url = `${window.location.origin}/app/meetings?room=${encodeURIComponent(roomCode)}`;
@@ -688,14 +792,14 @@ export function MeetingRoom({
     toast.success("Meeting link copied");
   };
 
-  // ---------- PRE-JOIN DEVICE CHECK ----------
+  // ---------- PRE-JOIN DEVICE CHECK (respects Light & Dark mode!) ----------
   if (!joined) {
     return (
-      <div className="flex min-h-[calc(100vh-116px)] flex-col items-center justify-center rounded-[14px] border border-[#e5e7eb] bg-[#0d0d10] p-6 text-white dark:border-[#232327]">
+      <div className="flex min-h-[calc(100vh-116px)] flex-col items-center justify-center rounded-[14px] border border-[#e5e7eb] bg-[#f9f9f8] p-6 text-[#0f172a] dark:border-[#232327] dark:bg-[#0d0d10] dark:text-white">
         <div className="grid w-full max-w-4xl grid-cols-1 items-center gap-8 md:grid-cols-5">
           {/* Camera preview */}
           <div className="md:col-span-3">
-            <div className="relative aspect-video overflow-hidden rounded-[14px] border border-white/10 bg-[#17171c]">
+            <div className="relative aspect-video overflow-hidden rounded-[14px] border border-[#e5e7eb] bg-[#17171c] dark:border-white/10">
               {camOn && localPreviewStream?.getVideoTracks().length ? (
                 <VideoStream stream={localPreviewStream} muted mirror />
               ) : (
@@ -748,7 +852,7 @@ export function MeetingRoom({
                       key={i}
                       className={cn(
                         "w-1 rounded-full transition-all",
-                        audioLevel >= threshold ? "bg-emerald-400" : "bg-white/20"
+                        audioLevel >= threshold ? "bg-emerald-400" : "bg-white/25"
                       )}
                       style={{ height: `${6 + i * 4}px` }}
                     />
@@ -756,34 +860,72 @@ export function MeetingRoom({
                 </div>
               )}
             </div>
+            {(micDevices.length > 0 || camDevices.length > 0) && (
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {micDevices.length > 0 && (
+                  <Select
+                    value={selectedMicId || micDevices[0]?.deviceId || ""}
+                    onValueChange={(id) => void switchDevice("audioinput", id)}
+                  >
+                    <SelectTrigger className="h-8 bg-white text-[11.5px] dark:bg-[#17171c]">
+                      <SelectValue placeholder="Microphone" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {micDevices.map((d, idx) => (
+                        <SelectItem key={d.deviceId || idx} value={d.deviceId || `mic-${idx}`}>
+                          {d.label || `Microphone ${idx + 1}`}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+                {camDevices.length > 0 && (
+                  <Select
+                    value={selectedCamId || camDevices[0]?.deviceId || ""}
+                    onValueChange={(id) => void switchDevice("videoinput", id)}
+                  >
+                    <SelectTrigger className="h-8 bg-white text-[11.5px] dark:bg-[#17171c]">
+                      <SelectValue placeholder="Camera" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {camDevices.map((d, idx) => (
+                        <SelectItem key={d.deviceId || idx} value={d.deviceId || `cam-${idx}`}>
+                          {d.label || `Camera ${idx + 1}`}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+            )}
             {deviceWarning && (
-              <p className="mt-2.5 text-center text-[12px] text-amber-300/90">
+              <p className="mt-2.5 text-center text-[12px] text-amber-600 dark:text-amber-300/90">
                 {deviceWarning}
               </p>
             )}
           </div>
 
           {/* Join card */}
-          <div className="space-y-4 md:col-span-2">
+          <div className="space-y-4 rounded-[14px] border border-[#e5e7eb] bg-white p-5 md:col-span-2 dark:border-white/10 dark:bg-[#141418]">
             <div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 font-mono text-[11px] text-zinc-300">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-2.5 py-0.5 font-mono text-[11px] text-[#52525b] dark:border-white/10 dark:bg-white/5 dark:text-zinc-300">
                 {roomCode}
               </span>
-              <h1 className="mt-3 text-[22px] font-semibold tracking-[-0.02em] text-white">
+              <h1 className="mt-3 text-[21px] font-semibold tracking-[-0.02em] text-[#0f172a] dark:text-white">
                 {meeting.title}
               </h1>
-              <p className="mt-1 text-[12.5px] text-zinc-400">
+              <p className="mt-1 text-[12.5px] text-[#71717a] dark:text-zinc-400">
                 {meeting.participants.length} invited · Ready when you are
               </p>
             </div>
-            {meeting.agenda && (
-              <p className="line-clamp-3 rounded-[10px] border border-white/10 bg-white/5 px-3 py-2 text-[12px] text-zinc-300">
-                {meeting.agenda}
+            {(meeting.description || meeting.agenda) && (
+              <p className="line-clamp-3 rounded-[10px] border border-[#eceef1] bg-[#f9f9f8] px-3 py-2 text-[12px] text-[#374151] dark:border-white/10 dark:bg-white/5 dark:text-zinc-300">
+                {meeting.description || meeting.agenda}
               </p>
             )}
             <div className="flex flex-col gap-2 pt-1">
               <Button
-                onClick={() => setJoined(true)}
+                onClick={handleJoinNow}
                 className="h-10 w-full rounded-full bg-[#0b6ef6] text-[13px] font-medium text-white hover:bg-[#095bd1]"
               >
                 Join now
@@ -791,7 +933,7 @@ export function MeetingRoom({
               <Button
                 variant="outline"
                 onClick={handleLeave}
-                className="h-9 w-full rounded-full border-white/15 bg-transparent text-[12.5px] text-zinc-300 hover:bg-white/10 hover:text-white"
+                className="h-9 w-full rounded-full text-[12.5px]"
               >
                 Back to meetings
               </Button>
@@ -843,11 +985,15 @@ export function MeetingRoom({
     const stream = remoteStreams[p.socketId] ?? null;
     const state = mediaStates[p.socketId];
     const hasVideo = Boolean(stream && (state?.camOn !== false || state?.sharing));
+    const isPinned = pinnedSocketId === p.socketId;
     return (
       <div
         key={p.socketId}
+        onClick={() => setPinnedSocketId((prev) => (prev === p.socketId ? null : p.socketId))}
+        title={isPinned ? "Unpin participant" : "Pin to spotlight"}
         className={cn(
-          "relative flex items-center justify-center overflow-hidden rounded-[12px] border border-white/10 bg-[#17171c]",
+          "relative flex cursor-pointer items-center justify-center overflow-hidden rounded-[12px] border bg-[#17171c] transition",
+          isPinned ? "border-[#0b6ef6]" : "border-[#e5e7eb] dark:border-white/10",
           compact ? "aspect-video w-full shrink-0" : "h-full min-h-[200px] w-full"
         )}
       >
@@ -891,18 +1037,21 @@ export function MeetingRoom({
       : "grid-cols-2 lg:grid-cols-3";
 
   return (
-    <div className="flex h-[calc(100vh-116px)] min-h-[600px] flex-col overflow-hidden rounded-[14px] border border-[#232327] bg-[#0d0d10] text-white">
+    <div
+      ref={roomContainerRef}
+      className="flex h-[calc(100vh-116px)] min-h-[600px] flex-col overflow-hidden rounded-[14px] border border-[#e5e7eb] bg-[#f9f9f8] text-[#0f172a] dark:border-[#232327] dark:bg-[#0d0d10] dark:text-white"
+    >
       {/* Slim top bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-[#e5e7eb] bg-white px-4 dark:border-white/10 dark:bg-[#111114]">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/20 px-2 py-0.5 text-[10.5px] font-semibold text-rose-300">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-rose-600 dark:bg-rose-500/20 dark:text-rose-300">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-500" />
             LIVE
           </span>
-          <h2 className="truncate text-[13.5px] font-semibold text-white">
+          <h2 className="truncate text-[13.5px] font-semibold">
             {meeting.title}
           </h2>
-          <span className="hidden font-mono text-[11px] text-zinc-400 sm:inline">
+          <span className="hidden font-mono text-[11px] text-[#71717a] sm:inline dark:text-zinc-400">
             {formatTimer(elapsed)}
           </span>
         </div>
@@ -910,15 +1059,56 @@ export function MeetingRoom({
           <button
             type="button"
             onClick={copyLink}
-            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 text-[11.5px] text-zinc-200 transition hover:bg-white/10"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-2.5 text-[11.5px] text-[#374151] transition hover:bg-[#efeeec] dark:border-white/10 dark:bg-white/5 dark:text-zinc-200 dark:hover:bg-white/10"
           >
             <HIcon icon={CopyLinkIcon} size={13} />
             <span className="hidden sm:inline">{roomCode}</span>
           </button>
-          <span className="inline-flex h-7 items-center gap-1 rounded-full bg-white/5 px-2.5 text-[11.5px] tabular-nums text-zinc-200">
+          <span className="inline-flex h-7 items-center gap-1 rounded-full bg-[#f2f3f5] px-2.5 text-[11.5px] tabular-nums text-[#374151] dark:bg-white/5 dark:text-zinc-200">
             <HIcon icon={UserGroupIcon} size={13} />
             {totalTiles}
           </span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="Meeting options"
+                className="flex h-7 w-7 items-center justify-center rounded-full border border-[#e5e7eb] text-[#52525b] hover:bg-[#f2f3f5] dark:border-white/10 dark:text-zinc-200 dark:hover:bg-white/10"
+              >
+                <HIcon icon={MoreHorizontalCircle01Icon} size={15} />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48 border-[#e5e7eb] shadow-none dark:border-[#27272c]">
+              <DropdownMenuItem onClick={copyLink}>
+                <HIcon icon={CopyLinkIcon} size={13} /> Copy meeting link
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void shareRoom()}>
+                <HIcon icon={Share08Icon} size={13} /> Share
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={toggleFullscreen}>
+                <HIcon icon={isFullscreen ? Minimize01Icon : Maximize01Icon} size={13} />
+                {isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => remindMutation.mutate()}>
+                <HIcon icon={Mail01Icon} size={13} /> Send email reminder
+              </DropdownMenuItem>
+              {meeting.organizer.id === user?.id && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => {
+                      if (confirm("End this meeting for everyone?")) {
+                        endMeetingMutation.mutate();
+                      }
+                    }}
+                    className="text-rose-600 focus:text-rose-600"
+                  >
+                    <HIcon icon={CallEnd02Icon} size={13} /> End meeting
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </header>
 
@@ -928,23 +1118,32 @@ export function MeetingRoom({
           {hasSpotlight ? (
             <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
               {/* Spotlight */}
-              <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-[12px] border border-white/10 bg-black">
+              <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-[12px] border border-[#e5e7eb] bg-black dark:border-white/10">
                 {sharing && screenPreviewStream ? (
                   <VideoStream
                     stream={screenPreviewStream}
                     muted
                     className="object-contain"
                   />
-                ) : presenterPeer && remoteStreams[presenterPeer.socketId] ? (
+                ) : spotlightPeer && remoteStreams[spotlightPeer.socketId] ? (
                   <VideoStream
-                    stream={remoteStreams[presenterPeer.socketId]}
+                    stream={remoteStreams[spotlightPeer.socketId]}
                     className="object-contain"
                   />
+                ) : spotlightPeer ? (
+                  <div
+                    className="flex h-24 w-24 items-center justify-center rounded-full text-[32px] font-semibold text-white"
+                    style={{ backgroundColor: spotlightPeer.avatarColor || "#6366f1" }}
+                  >
+                    {spotlightPeer.name.slice(0, 1).toUpperCase()}
+                  </div>
                 ) : null}
                 <div className="absolute left-3 top-3 rounded-full bg-black/70 px-2.5 py-1 text-[11.5px] font-medium text-sky-300 backdrop-blur-sm">
                   {sharing
                     ? "You are presenting"
-                    : `${presenterPeer?.name || "Participant"} is presenting`}
+                    : presenterPeer
+                    ? `${presenterPeer.name} is presenting`
+                    : `${spotlightPeer?.name || "Participant"} (Pinned)`}
                 </div>
               </div>
               {/* Filmstrip */}
@@ -966,10 +1165,10 @@ export function MeetingRoom({
               {reactions.map((r) => (
                 <div
                   key={r.id}
-                  className="flex items-center gap-1.5 rounded-full border border-white/15 bg-black/75 px-2.5 py-1 text-[13px] backdrop-blur-md"
+                  className="flex items-center gap-1.5 rounded-full border border-[#e5e7eb] bg-white/95 px-2.5 py-1 text-[13px] text-[#0f172a] backdrop-blur-md dark:border-white/15 dark:bg-black/75 dark:text-white"
                 >
                   <span>{r.emoji}</span>
-                  <span className="text-[11px] text-zinc-300">
+                  <span className="text-[11px] text-[#71717a] dark:text-zinc-300">
                     {r.userName.split(" ")[0]}
                   </span>
                 </div>
@@ -978,7 +1177,7 @@ export function MeetingRoom({
           )}
 
           {/* Floating Teams-style control dock */}
-          <div className="mx-auto mt-3 flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/10 bg-[#17171c]/95 px-3 py-1.5 backdrop-blur-md">
+          <div className="mx-auto mt-3 flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-[#e5e7eb] bg-white px-3 py-1.5 dark:border-white/10 dark:bg-[#17171c]/95">
             <button
               type="button"
               onClick={toggleMic}
@@ -986,7 +1185,7 @@ export function MeetingRoom({
               className={cn(
                 "flex h-10 w-10 items-center justify-center rounded-full transition",
                 micOn
-                  ? "bg-white/10 text-white hover:bg-white/20"
+                  ? "bg-[#f2f3f5] text-[#0f172a] hover:bg-[#e5e7eb] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
                   : "bg-rose-600 text-white hover:bg-rose-700"
               )}
             >
@@ -999,7 +1198,7 @@ export function MeetingRoom({
               className={cn(
                 "flex h-10 w-10 items-center justify-center rounded-full transition",
                 camOn
-                  ? "bg-white/10 text-white hover:bg-white/20"
+                  ? "bg-[#f2f3f5] text-[#0f172a] hover:bg-[#e5e7eb] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
                   : "bg-rose-600 text-white hover:bg-rose-700"
               )}
             >
@@ -1013,7 +1212,7 @@ export function MeetingRoom({
                 "flex h-10 w-10 items-center justify-center rounded-full transition",
                 sharing
                   ? "bg-[#0b6ef6] text-white"
-                  : "bg-white/10 text-white hover:bg-white/20"
+                  : "bg-[#f2f3f5] text-[#0f172a] hover:bg-[#e5e7eb] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
               )}
             >
               <HIcon icon={ComputerIcon} size={18} />
@@ -1026,7 +1225,7 @@ export function MeetingRoom({
                 "flex h-10 w-10 items-center justify-center rounded-full transition",
                 handRaised
                   ? "bg-amber-500 text-white"
-                  : "bg-white/10 text-white hover:bg-white/20"
+                  : "bg-[#f2f3f5] text-[#0f172a] hover:bg-[#e5e7eb] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
               )}
             >
               <HIcon icon={WavingHand01Icon} size={18} />
@@ -1037,20 +1236,20 @@ export function MeetingRoom({
                 <button
                   type="button"
                   title="Send reaction"
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white transition hover:bg-white/20"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-[#f2f3f5] text-[#0f172a] transition hover:bg-[#e5e7eb] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
                 >
                   <HIcon icon={SmileIcon} size={18} />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 side="top"
-                className="flex min-w-0 gap-1 rounded-full border-white/10 bg-[#1c1c22] p-1.5"
+                className="flex min-w-0 gap-1 rounded-full border-[#e5e7eb] bg-white p-1.5 shadow-none dark:border-white/10 dark:bg-[#1c1c22]"
               >
                 {REACTIONS.map((emoji) => (
                   <DropdownMenuItem
                     key={emoji}
                     onClick={() => sendReaction(emoji)}
-                    className="flex h-9 w-9 items-center justify-center rounded-full p-0 text-[18px] focus:bg-white/15"
+                    className="flex h-9 w-9 items-center justify-center rounded-full p-0 text-[18px] focus:bg-[#f2f3f5] dark:focus:bg-white/15"
                   >
                     {emoji}
                   </DropdownMenuItem>
@@ -1058,7 +1257,7 @@ export function MeetingRoom({
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <span className="mx-1 h-5 w-px bg-white/10" />
+            <span className="mx-1 h-5 w-px bg-[#e5e7eb] dark:bg-white/10" />
 
             <button
               type="button"
@@ -1067,8 +1266,8 @@ export function MeetingRoom({
               className={cn(
                 "flex h-10 w-10 items-center justify-center rounded-full transition",
                 sideTab === "chat"
-                  ? "bg-white text-[#0d0d10]"
-                  : "bg-white/10 text-white hover:bg-white/20"
+                  ? "bg-[#111113] text-white dark:bg-white dark:text-[#0d0d10]"
+                  : "bg-[#f2f3f5] text-[#0f172a] hover:bg-[#e5e7eb] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
               )}
             >
               <HIcon icon={Message01Icon} size={18} />
@@ -1080,8 +1279,8 @@ export function MeetingRoom({
               className={cn(
                 "flex h-10 w-10 items-center justify-center rounded-full transition",
                 sideTab === "people"
-                  ? "bg-white text-[#0d0d10]"
-                  : "bg-white/10 text-white hover:bg-white/20"
+                  ? "bg-[#111113] text-white dark:bg-white dark:text-[#0d0d10]"
+                  : "bg-[#f2f3f5] text-[#0f172a] hover:bg-[#e5e7eb] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
               )}
             >
               <HIcon icon={UserGroupIcon} size={18} />
@@ -1093,8 +1292,8 @@ export function MeetingRoom({
               className={cn(
                 "flex h-10 w-10 items-center justify-center rounded-full transition",
                 sideTab === "notes"
-                  ? "bg-white text-[#0d0d10]"
-                  : "bg-white/10 text-white hover:bg-white/20"
+                  ? "bg-[#111113] text-white dark:bg-white dark:text-[#0d0d10]"
+                  : "bg-[#f2f3f5] text-[#0f172a] hover:bg-[#e5e7eb] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
               )}
             >
               <HIcon icon={File01Icon} size={18} />
@@ -1114,8 +1313,8 @@ export function MeetingRoom({
 
         {/* Side Drawer (Chat / People / Notes & Action Items) */}
         {sideTab && (
-          <aside className="flex w-[320px] shrink-0 flex-col border-l border-white/10 bg-[#141418]">
-            <div className="flex h-11 shrink-0 items-center border-b border-white/10 px-3 text-[12.5px] font-semibold">
+          <aside className="flex w-[320px] shrink-0 flex-col border-l border-[#e5e7eb] bg-white dark:border-white/10 dark:bg-[#141418]">
+            <div className="flex h-11 shrink-0 items-center border-b border-[#e5e7eb] px-3 text-[12.5px] font-semibold dark:border-white/10">
               {sideTab === "chat"
                 ? "Meeting chat"
                 : sideTab === "people"
@@ -1142,7 +1341,7 @@ export function MeetingRoom({
                             })}
                           </span>
                         </div>
-                        <p className="break-words text-zinc-300">{m.text}</p>
+                        <p className="break-words text-[#374151] dark:text-zinc-300">{m.text}</p>
                       </div>
                     ))
                   )}
@@ -1150,13 +1349,13 @@ export function MeetingRoom({
                 </div>
                 <form
                   onSubmit={sendChat}
-                  className="flex shrink-0 items-center gap-2 border-t border-white/10 p-2.5"
+                  className="flex shrink-0 items-center gap-2 border-t border-[#e5e7eb] p-2.5 dark:border-white/10"
                 >
                   <Input
                     value={chatDraft}
                     onChange={(e) => setChatDraft(e.target.value)}
                     placeholder="Send a message..."
-                    className="h-9 border-white/10 bg-[#1c1c22] text-[12.5px] text-white placeholder:text-zinc-500"
+                    className="h-9 text-[12.5px] dark:border-white/10 dark:bg-[#1c1c22] dark:text-white dark:placeholder:text-zinc-500"
                   />
                   <button
                     type="submit"
@@ -1175,7 +1374,7 @@ export function MeetingRoom({
                     variant="outline"
                     size="sm"
                     onClick={copyLink}
-                    className="h-8 flex-1 gap-1.5 border-white/15 bg-transparent text-[11.5px] text-zinc-200 hover:bg-white/10"
+                    className="h-8 flex-1 gap-1.5 text-[11.5px] dark:border-white/15 dark:bg-transparent dark:text-zinc-200 dark:hover:bg-white/10"
                   >
                     <HIcon icon={CopyLinkIcon} size={13} /> Copy link
                   </Button>
@@ -1184,7 +1383,7 @@ export function MeetingRoom({
                     size="sm"
                     disabled={remindMutation.isPending}
                     onClick={() => remindMutation.mutate()}
-                    className="h-8 flex-1 gap-1.5 border-white/15 bg-transparent text-[11.5px] text-zinc-200 hover:bg-white/10"
+                    className="h-8 flex-1 gap-1.5 text-[11.5px] dark:border-white/15 dark:bg-transparent dark:text-zinc-200 dark:hover:bg-white/10"
                   >
                     <HIcon icon={Mail01Icon} size={13} /> Remind
                   </Button>
@@ -1192,10 +1391,10 @@ export function MeetingRoom({
 
                 <div className="space-y-1">
                   {/* Self */}
-                  <div className="flex items-center justify-between rounded-[8px] bg-white/5 px-2.5 py-2 text-[12.5px]">
+                  <div className="flex items-center justify-between rounded-[8px] bg-[#f5f6f8] px-2.5 py-2 text-[12.5px] dark:bg-white/5">
                     <div className="flex min-w-0 items-center gap-2">
                       <span
-                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold"
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white"
                         style={{ backgroundColor: user?.avatarColor || "#0b6ef6" }}
                       >
                         {(user?.name || "Y").slice(0, 1).toUpperCase()}
@@ -1204,12 +1403,12 @@ export function MeetingRoom({
                     </div>
                     <div className="flex items-center gap-1.5">
                       {handRaised && (
-                        <HIcon icon={WavingHand01Icon} size={13} className="text-amber-400" />
+                        <HIcon icon={WavingHand01Icon} size={13} className="text-amber-500 dark:text-amber-400" />
                       )}
                       <HIcon
                         icon={micOn ? Mic01Icon : MicOff01Icon}
                         size={13}
-                        className={micOn ? "text-emerald-400" : "text-rose-400"}
+                        className={micOn ? "text-emerald-600 dark:text-emerald-400" : "text-rose-500 dark:text-rose-400"}
                       />
                     </div>
                   </div>
@@ -1219,11 +1418,11 @@ export function MeetingRoom({
                     return (
                       <div
                         key={p.socketId}
-                        className="flex items-center justify-between rounded-[8px] px-2.5 py-2 text-[12.5px] hover:bg-white/5"
+                        className="flex items-center justify-between rounded-[8px] px-2.5 py-2 text-[12.5px] hover:bg-[#f5f6f8] dark:hover:bg-white/5"
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <span
-                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold"
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold text-white"
                             style={{ backgroundColor: p.avatarColor || "#6366f1" }}
                           >
                             {p.name.slice(0, 1).toUpperCase()}
@@ -1235,14 +1434,14 @@ export function MeetingRoom({
                             <HIcon
                               icon={WavingHand01Icon}
                               size={13}
-                              className="text-amber-400"
+                              className="text-amber-500 dark:text-amber-400"
                             />
                           )}
                           <HIcon
                             icon={st?.micOn === false ? MicOff01Icon : Mic01Icon}
                             size={13}
                             className={
-                              st?.micOn === false ? "text-rose-400" : "text-emerald-400"
+                              st?.micOn === false ? "text-rose-500 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"
                             }
                           />
                         </div>
@@ -1257,11 +1456,11 @@ export function MeetingRoom({
               <div className="flex-1 space-y-4 overflow-y-auto p-3">
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-medium text-zinc-400">
+                    <span className="text-[11px] font-medium text-[#71717a] dark:text-zinc-400">
                       Shared notes
                     </span>
                     {notesUpdatedBy && (
-                      <span className="text-[10px] text-zinc-500">
+                      <span className="text-[10px] text-[#8b8f98] dark:text-zinc-500">
                         {notesUpdatedBy} editing
                       </span>
                     )}
@@ -1277,20 +1476,21 @@ export function MeetingRoom({
                     }}
                     rows={5}
                     placeholder="Capture decisions, blockers, and follow-ups..."
-                    className="resize-none border-white/10 bg-[#1c1c22] text-[12px] text-white placeholder:text-zinc-500"
+                    className="resize-none text-[12px] dark:border-white/10 dark:bg-[#1c1c22] dark:text-white dark:placeholder:text-zinc-500"
                   />
                   <Button
                     size="sm"
+                    variant="outline"
                     disabled={saveNotesMutation.isPending}
                     onClick={() => saveNotesMutation.mutate()}
-                    className="h-7 w-full bg-white/10 text-[11.5px] text-white hover:bg-white/20"
+                    className="h-7 w-full text-[11.5px] dark:border-white/10 dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
                   >
                     {saveNotesMutation.isPending ? "Saving..." : "Save notes"}
                   </Button>
                 </div>
 
-                <div className="space-y-2 border-t border-white/10 pt-3">
-                  <span className="text-[11px] font-medium text-zinc-400">
+                <div className="space-y-2 border-t border-[#e5e7eb] pt-3 dark:border-white/10">
+                  <span className="text-[11px] font-medium text-[#71717a] dark:text-zinc-400">
                     Action items ({meeting.actionItems.length})
                   </span>
                   <form
@@ -1304,7 +1504,7 @@ export function MeetingRoom({
                       value={actionTitle}
                       onChange={(e) => setActionTitle(e.target.value)}
                       placeholder="Add action item..."
-                      className="h-8 border-white/10 bg-[#1c1c22] text-[12px] text-white placeholder:text-zinc-500"
+                      className="h-8 text-[12px] dark:border-white/10 dark:bg-[#1c1c22] dark:text-white dark:placeholder:text-zinc-500"
                     />
                     <button
                       type="submit"
@@ -1317,7 +1517,7 @@ export function MeetingRoom({
                   {can("tasks:create") && projects.length > 0 && meeting.actionItems.length > 0 && (
                     <div className="grid grid-cols-2 gap-1.5">
                       <Select value={convertProjectId} onValueChange={setConvertProjectId}>
-                        <SelectTrigger className="h-7 border-white/10 bg-[#1c1c22] text-[11px] text-zinc-200">
+                        <SelectTrigger className="h-7 text-[11px] dark:border-white/10 dark:bg-[#1c1c22] dark:text-zinc-200">
                           <SelectValue placeholder="Space" />
                         </SelectTrigger>
                         <SelectContent>
@@ -1332,7 +1532,7 @@ export function MeetingRoom({
                         value={convertPriority}
                         onValueChange={(v) => setConvertPriority(v as TaskPriority)}
                       >
-                        <SelectTrigger className="h-7 border-white/10 bg-[#1c1c22] text-[11px] text-zinc-200">
+                        <SelectTrigger className="h-7 text-[11px] dark:border-white/10 dark:bg-[#1c1c22] dark:text-zinc-200">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -1349,7 +1549,7 @@ export function MeetingRoom({
                     {meeting.actionItems.map((item) => (
                       <div
                         key={item.id}
-                        className="rounded-[8px] border border-white/10 bg-white/5 p-2 text-[12px]"
+                        className="rounded-[8px] border border-[#e5e7eb] bg-[#fafafa] p-2 text-[12px] dark:border-white/10 dark:bg-white/5"
                       >
                         <div className="flex items-start gap-2">
                           <button
@@ -1360,18 +1560,18 @@ export function MeetingRoom({
                                 isDone: !item.isDone,
                               })
                             }
-                            className="mt-0.5 shrink-0 text-zinc-400 hover:text-emerald-400"
+                            className="mt-0.5 shrink-0 text-[#71717a] hover:text-emerald-600 dark:text-zinc-400 dark:hover:text-emerald-400"
                           >
                             <HIcon
                               icon={item.isDone ? CheckmarkCircle02Icon : Tick02Icon}
                               size={14}
-                              className={item.isDone ? "text-emerald-400" : ""}
+                              className={item.isDone ? "text-emerald-600 dark:text-emerald-400" : ""}
                             />
                           </button>
                           <span
                             className={cn(
                               "flex-1 break-words",
-                              item.isDone && "line-through text-zinc-500"
+                              item.isDone && "line-through text-[#8b8f98] dark:text-zinc-500"
                             )}
                           >
                             {item.title}
@@ -1379,21 +1579,21 @@ export function MeetingRoom({
                           <button
                             type="button"
                             onClick={() => deleteActionMutation.mutate(item.id)}
-                            className="text-zinc-500 hover:text-rose-400"
+                            className="text-[#8b8f98] hover:text-rose-500 dark:text-zinc-500 dark:hover:text-rose-400"
                           >
                             <HIcon icon={Delete01Icon} size={12} />
                           </button>
                         </div>
                         <div className="mt-1.5 flex items-center justify-between">
                           {item.taskCode ? (
-                            <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
                               {item.taskCode}
                             </span>
                           ) : can("tasks:create") && projects.length > 0 ? (
                             <button
                               type="button"
                               onClick={() => convertActionMutation.mutate(item.id)}
-                              className="text-[11px] font-medium text-sky-400 hover:underline"
+                              className="text-[11px] font-medium text-[#0b6ef6] hover:underline dark:text-sky-400"
                             >
                               Convert to task
                             </button>
