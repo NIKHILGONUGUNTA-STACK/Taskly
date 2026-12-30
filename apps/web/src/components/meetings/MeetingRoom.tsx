@@ -9,6 +9,7 @@ import {
   CopyLinkIcon,
   Delete01Icon,
   File01Icon,
+  LockIcon,
   Mail01Icon,
   Maximize01Icon,
   Message01Icon,
@@ -19,15 +20,22 @@ import {
   PlusSignIcon,
   SentIcon,
   Share08Icon,
+  Shield01Icon,
   SmileIcon,
   Tick02Icon,
   UserGroupIcon,
+  UserRemove01Icon,
   Video01Icon,
   VideoOffIcon,
   WavingHand01Icon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
-import type { MeetingDTO, ProjectDTO, TaskPriority } from "@taskly/shared";
+import type {
+  MeetingDTO,
+  ProjectDTO,
+  TaskPriority,
+  WorkspaceMemberDTO,
+} from "@taskly/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { connectSocket, getSocket } from "@/lib/socket";
@@ -46,6 +54,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Switch,
 } from "@/components/ui/primitives";
 
 const ICE_SERVERS: RTCConfiguration = {
@@ -59,6 +68,23 @@ interface RemoteParticipant {
   userId: string;
   name: string;
   avatarColor: string;
+  isHost?: boolean;
+}
+
+interface WaitingGuest {
+  socketId: string;
+  userId: string;
+  name: string;
+  avatarColor: string;
+  requestedAt: string;
+}
+
+interface HostState {
+  organizerId: string;
+  locked: boolean;
+  allowChat: boolean;
+  allowScreenShare: boolean;
+  allowMic: boolean;
 }
 
 interface MediaState {
@@ -141,10 +167,12 @@ function VideoStream({
 export function MeetingRoom({
   meeting,
   projects,
+  wsMembers = [],
   onLeave,
 }: {
   meeting: MeetingDTO;
   projects: ProjectDTO[];
+  wsMembers?: WorkspaceMemberDTO[];
   onLeave: () => void;
 }) {
   const { activeWorkspace, user, can } = useAuth();
@@ -152,10 +180,21 @@ export function MeetingRoom({
   const qc = useQueryClient();
   const wid = activeWorkspace?.workspaceId;
   const roomCode = meeting.roomCode;
+  const isHost = meeting.organizer.id === user?.id;
   const sidebarWasOpenRef = useRef(sidebarOpen);
 
-  // Stage: prejoin device check -> live room
+  // Stage: prejoin -> waiting (if uninvited) -> admitted live room
   const [joined, setJoined] = useState(false);
+  const [admissionState, setAdmissionState] = useState<"idle" | "waiting" | "admitted">("idle");
+  const [waitingList, setWaitingList] = useState<WaitingGuest[]>([]);
+  const [hostState, setHostState] = useState<HostState>({
+    organizerId: meeting.organizer.id,
+    locked: false,
+    allowChat: true,
+    allowScreenShare: true,
+    allowMic: true,
+  });
+  const [inviteUid, setInviteUid] = useState("");
   const [pinnedSocketId, setPinnedSocketId] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
@@ -581,7 +620,73 @@ export function MeetingRoom({
       }));
     };
 
+    const onWaiting = (payload: { roomCode: string }) => {
+      if (payload.roomCode !== roomCode) return;
+      setAdmissionState("waiting");
+    };
+
+    const onAdmitted = (payload: { roomCode: string; hostState: HostState }) => {
+      if (payload.roomCode !== roomCode) return;
+      setHostState(payload.hostState);
+      setAdmissionState("admitted");
+      sock.emit("meeting:media-state", { roomCode, micOn, camOn, sharing });
+    };
+
+    const onWaitingList = (payload: { roomCode: string; waiting: WaitingGuest[] }) => {
+      if (payload.roomCode !== roomCode) return;
+      setWaitingList(payload.waiting);
+    };
+
+    const onHostControls = (payload: { roomCode: string; hostState: HostState }) => {
+      if (payload.roomCode !== roomCode) return;
+      setHostState(payload.hostState);
+      if (!isHost && !payload.hostState.allowMic) {
+        setMicOn(false);
+        localStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = false));
+      }
+      if (!isHost && !payload.hostState.allowScreenShare && screenStreamRef.current) {
+        void stopScreenShare();
+      }
+    };
+
+    const onForceMute = (payload: { roomCode: string }) => {
+      if (payload.roomCode !== roomCode) return;
+      setMicOn(false);
+      localStreamRef.current?.getAudioTracks().forEach((t) => (t.enabled = false));
+      sock.emit("meeting:media-state", { roomCode, micOn: false, camOn, sharing });
+      toast.info("The host muted your microphone.");
+    };
+
+    const onDenied = (payload: { roomCode: string; reason?: string }) => {
+      if (payload.roomCode !== roomCode) return;
+      toast.error(payload.reason || "Unable to join this meeting.");
+      if (sidebarWasOpenRef.current) setSidebarOpen(true);
+      onLeave();
+    };
+
+    const onKicked = (payload: { roomCode: string; reason?: string }) => {
+      if (payload.roomCode !== roomCode) return;
+      toast.error(payload.reason || "You were removed by the host.");
+      if (sidebarWasOpenRef.current) setSidebarOpen(true);
+      onLeave();
+    };
+
+    const onEnded = (payload: { roomCode: string }) => {
+      if (payload.roomCode !== roomCode) return;
+      toast.info("This meeting has ended.");
+      if (sidebarWasOpenRef.current) setSidebarOpen(true);
+      onLeave();
+    };
+
     sock.on("meeting:participants", onParticipants);
+    sock.on("meeting:waiting", onWaiting);
+    sock.on("meeting:admitted", onAdmitted);
+    sock.on("meeting:waiting-list", onWaitingList);
+    sock.on("meeting:host-controls", onHostControls);
+    sock.on("meeting:force-mute", onForceMute);
+    sock.on("meeting:denied", onDenied);
+    sock.on("meeting:kicked", onKicked);
+    sock.on("meeting:ended", onEnded);
     sock.on("webrtc:offer", onOffer);
     sock.on("webrtc:answer", onAnswer);
     sock.on("webrtc:ice", onIce);
@@ -594,6 +699,14 @@ export function MeetingRoom({
     return () => {
       sock.emit("meeting:leave", roomCode);
       sock.off("meeting:participants", onParticipants);
+      sock.off("meeting:waiting", onWaiting);
+      sock.off("meeting:admitted", onAdmitted);
+      sock.off("meeting:waiting-list", onWaitingList);
+      sock.off("meeting:host-controls", onHostControls);
+      sock.off("meeting:force-mute", onForceMute);
+      sock.off("meeting:denied", onDenied);
+      sock.off("meeting:kicked", onKicked);
+      sock.off("meeting:ended", onEnded);
       sock.off("webrtc:offer", onOffer);
       sock.off("webrtc:answer", onAnswer);
       sock.off("webrtc:ice", onIce);
@@ -619,6 +732,43 @@ export function MeetingRoom({
     }
     if (sidebarWasOpenRef.current) setSidebarOpen(true);
     onLeave();
+  };
+
+  const inviteMemberMutation = useMutation({
+    mutationFn: (userId: string) =>
+      api.post(`/workspaces/${wid}/meetings/${meeting.id}/invite`, { userId }),
+    onSuccess: () => {
+      toast.success("Teammate invited");
+      setInviteUid("");
+      qc.invalidateQueries({ queryKey: ["meetings", wid] });
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const updateHostControls = (patch: Partial<Omit<HostState, "organizerId">>) => {
+    getSocket()?.emit("meeting:host-controls", { roomCode, ...patch });
+  };
+
+  const admitGuest = (targetSocketId?: string, admitAll = false) => {
+    getSocket()?.emit("meeting:admit", { roomCode, targetSocketId, admitAll });
+  };
+
+  const denyGuest = (targetSocketId: string) => {
+    getSocket()?.emit("meeting:deny", { roomCode, targetSocketId });
+  };
+
+  const muteAll = () => {
+    getSocket()?.emit("meeting:mute-all", { roomCode });
+    toast.success("Muted all participants");
+  };
+
+  const muteUser = (targetSocketId: string) => {
+    getSocket()?.emit("meeting:mute-user", { roomCode, targetSocketId });
+  };
+
+  const kickUser = (targetSocketId: string, name: string) => {
+    if (!confirm(`Remove ${name} from this meeting?`)) return;
+    getSocket()?.emit("meeting:kick", { roomCode, targetSocketId });
   };
 
   const handleJoinNow = () => {
@@ -944,6 +1094,36 @@ export function MeetingRoom({
     );
   }
 
+  // ---------- WAITING FOR HOST ADMISSION ----------
+  if (joined && admissionState === "waiting") {
+    return (
+      <div className="flex min-h-[calc(100vh-116px)] flex-col items-center justify-center rounded-[14px] border border-[#e5e7eb] bg-[#f9f9f8] p-6 text-center dark:border-[#232327] dark:bg-[#0d0d10]">
+        <div className="max-w-sm space-y-4 rounded-[14px] border border-[#e5e7eb] bg-white p-6 dark:border-white/10 dark:bg-[#141418]">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#e8f4fe] text-[#0b6ef6] dark:bg-sky-950/50 dark:text-sky-300">
+            <HIcon icon={Shield01Icon} size={22} />
+          </div>
+          <div>
+            <h2 className="text-[17px] font-semibold text-[#0f172a] dark:text-white">
+              Asking to be let in...
+            </h2>
+            <p className="mt-1.5 text-[12.5px] text-[#71717a] dark:text-zinc-400">
+              You weren’t on the invite list for <strong>{meeting.title}</strong>. The host has
+              been notified and can admit you shortly.
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleLeave}
+            className="h-9 w-full rounded-full"
+          >
+            Cancel &amp; leave
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   // ---------- LIVE TEAMS-STYLE MEETING ROOM ----------
   const renderLocalTile = (compact = false) => (
     <div
@@ -1051,6 +1231,15 @@ export function MeetingRoom({
           <h2 className="truncate text-[13.5px] font-semibold">
             {meeting.title}
           </h2>
+          {hostState.locked && (
+            <span
+              title="Meeting locked by host"
+              className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-300"
+            >
+              <HIcon icon={LockIcon} size={11} />
+              Locked
+            </span>
+          )}
           <span className="hidden font-mono text-[11px] text-[#71717a] sm:inline dark:text-zinc-400">
             {formatTimer(elapsed)}
           </span>
@@ -1115,6 +1304,64 @@ export function MeetingRoom({
       {/* Main stage + optional right panel */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="relative flex min-w-0 flex-1 flex-col p-3">
+          {/* Host waiting-room knock banner */}
+          {isHost && waitingList.length > 0 && (
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[#bfdbfe] bg-[#eff6ff] px-3.5 py-2 text-[12.5px] text-[#1e3a8a] dark:border-sky-900/60 dark:bg-sky-950/50 dark:text-sky-100">
+              <div className="flex items-center gap-2">
+                <HIcon icon={Shield01Icon} size={15} className="shrink-0 text-[#0b6ef6] dark:text-sky-300" />
+                <span>
+                  {waitingList.length === 1 ? (
+                    <>
+                      <strong>{waitingList[0].name}</strong> wants to join this meeting
+                    </>
+                  ) : (
+                    <>
+                      <strong>{waitingList.length} people</strong> waiting to join
+                    </>
+                  )}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {waitingList.length === 1 ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => denyGuest(waitingList[0].socketId)}
+                      className="h-7 rounded-full px-3 text-[11.5px]"
+                    >
+                      Deny
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => admitGuest(waitingList[0].socketId)}
+                      className="h-7 rounded-full bg-[#0b6ef6] px-3 text-[11.5px] text-white hover:bg-[#095bd1]"
+                    >
+                      Admit
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setSideTab("people")}
+                      className="h-7 rounded-full px-3 text-[11.5px]"
+                    >
+                      View all
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => admitGuest(undefined, true)}
+                      className="h-7 rounded-full bg-[#0b6ef6] px-3 text-[11.5px] text-white hover:bg-[#095bd1]"
+                    >
+                      Admit all
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
           {hasSpotlight ? (
             <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
               {/* Spotlight */}
@@ -1180,10 +1427,17 @@ export function MeetingRoom({
           <div className="mx-auto mt-3 flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-[#e5e7eb] bg-white px-3 py-1.5 dark:border-white/10 dark:bg-[#17171c]/95">
             <button
               type="button"
+              disabled={!isHost && !hostState.allowMic}
               onClick={toggleMic}
-              title={micOn ? "Mute" : "Unmute"}
+              title={
+                !isHost && !hostState.allowMic
+                  ? "Microphones disabled by host"
+                  : micOn
+                  ? "Mute"
+                  : "Unmute"
+              }
               className={cn(
-                "flex h-10 w-10 items-center justify-center rounded-full transition",
+                "flex h-10 w-10 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-45",
                 micOn
                   ? "bg-[#f2f3f5] text-[#0f172a] hover:bg-[#e5e7eb] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
                   : "bg-rose-600 text-white hover:bg-rose-700"
@@ -1206,10 +1460,17 @@ export function MeetingRoom({
             </button>
             <button
               type="button"
+              disabled={!isHost && !hostState.allowScreenShare}
               onClick={toggleScreenShare}
-              title={sharing ? "Stop presenting" : "Share screen"}
+              title={
+                !isHost && !hostState.allowScreenShare
+                  ? "Screen sharing disabled by host"
+                  : sharing
+                  ? "Stop presenting"
+                  : "Share screen"
+              }
               className={cn(
-                "flex h-10 w-10 items-center justify-center rounded-full transition",
+                "flex h-10 w-10 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-45",
                 sharing
                   ? "bg-[#0b6ef6] text-white"
                   : "bg-[#f2f3f5] text-[#0f172a] hover:bg-[#e5e7eb] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
@@ -1353,13 +1614,19 @@ export function MeetingRoom({
                 >
                   <Input
                     value={chatDraft}
+                    disabled={!isHost && !hostState.allowChat}
                     onChange={(e) => setChatDraft(e.target.value)}
-                    placeholder="Send a message..."
+                    placeholder={
+                      !isHost && !hostState.allowChat
+                        ? "Chat disabled by host"
+                        : "Send a message..."
+                    }
                     className="h-9 text-[12.5px] dark:border-white/10 dark:bg-[#1c1c22] dark:text-white dark:placeholder:text-zinc-500"
                   />
                   <button
                     type="submit"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0b6ef6] text-white hover:bg-[#095bd1]"
+                    disabled={!isHost && !hostState.allowChat}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0b6ef6] text-white hover:bg-[#095bd1] disabled:opacity-45"
                   >
                     <HIcon icon={SentIcon} size={15} />
                   </button>
@@ -1389,6 +1656,136 @@ export function MeetingRoom({
                   </Button>
                 </div>
 
+                {isHost && waitingList.length > 0 && (
+                  <div className="space-y-1.5 rounded-[10px] border border-[#bfdbfe] bg-[#eff6ff] p-2.5 dark:border-sky-900/60 dark:bg-sky-950/35">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-[#1e3a8a] dark:text-sky-200">
+                        Waiting room ({waitingList.length})
+                      </span>
+                      {waitingList.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => admitGuest(undefined, true)}
+                          className="text-[11px] font-medium text-[#0b6ef6] hover:underline"
+                        >
+                          Admit all
+                        </button>
+                      )}
+                    </div>
+                    {waitingList.map((g) => (
+                      <div
+                        key={g.socketId}
+                        className="flex items-center justify-between gap-2 rounded-[7px] bg-white px-2 py-1.5 text-[12px] dark:bg-[#141418]"
+                      >
+                        <span className="truncate font-medium">{g.name}</span>
+                        <div className="flex shrink-0 gap-1">
+                          <button
+                            type="button"
+                            onClick={() => denyGuest(g.socketId)}
+                            className="rounded px-2 py-0.5 text-[10.5px] font-medium text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                          >
+                            Deny
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => admitGuest(g.socketId)}
+                            className="rounded bg-[#0b6ef6] px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-[#095bd1]"
+                          >
+                            Admit
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {isHost && (
+                  <div className="space-y-2 rounded-[10px] border border-[#e5e7eb] bg-[#fafafa] p-2.5 dark:border-white/10 dark:bg-white/5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-[#374151] dark:text-zinc-200">
+                        Host controls
+                      </span>
+                      {remotePeers.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={muteAll}
+                          className="text-[11px] font-medium text-rose-600 hover:underline dark:text-rose-400"
+                        >
+                          Mute all
+                        </button>
+                      )}
+                    </div>
+                    {(
+                      [
+                        {
+                          label: "Lock meeting",
+                          checked: hostState.locked,
+                          onChange: (v: boolean) => updateHostControls({ locked: v }),
+                        },
+                        {
+                          label: "Allow chat",
+                          checked: hostState.allowChat,
+                          onChange: (v: boolean) => updateHostControls({ allowChat: v }),
+                        },
+                        {
+                          label: "Allow screen sharing",
+                          checked: hostState.allowScreenShare,
+                          onChange: (v: boolean) =>
+                            updateHostControls({ allowScreenShare: v }),
+                        },
+                        {
+                          label: "Allow microphones",
+                          checked: hostState.allowMic,
+                          onChange: (v: boolean) => updateHostControls({ allowMic: v }),
+                        },
+                      ] as const
+                    ).map((ctrl) => (
+                      <div
+                        key={ctrl.label}
+                        className="flex items-center justify-between text-[12px] text-[#374151] dark:text-zinc-300"
+                      >
+                        <span>{ctrl.label}</span>
+                        <Switch checked={ctrl.checked} onCheckedChange={ctrl.onChange} />
+                      </div>
+                    ))}
+
+                    {wsMembers.filter(
+                      (m) =>
+                        m.userId !== user?.id &&
+                        !meeting.participants.some((p) => p.user.id === m.userId)
+                    ).length > 0 && (
+                      <div className="flex gap-1.5 border-t border-[#e5e7eb] pt-2 dark:border-white/10">
+                        <Select value={inviteUid} onValueChange={setInviteUid}>
+                          <SelectTrigger className="h-7 flex-1 bg-white text-[11px] dark:bg-[#17171c]">
+                            <SelectValue placeholder="Invite teammate..." />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {wsMembers
+                              .filter(
+                                (m) =>
+                                  m.userId !== user?.id &&
+                                  !meeting.participants.some((p) => p.user.id === m.userId)
+                              )
+                              .map((m) => (
+                                <SelectItem key={m.userId} value={m.userId}>
+                                  {m.user.name}
+                                </SelectItem>
+                              ))}
+                          </SelectContent>
+                        </Select>
+                        <Button
+                          size="sm"
+                          disabled={!inviteUid || inviteMemberMutation.isPending}
+                          onClick={() => inviteMemberMutation.mutate(inviteUid)}
+                          className="h-7 bg-[#0b6ef6] px-2.5 text-[11px] text-white hover:bg-[#095bd1]"
+                        >
+                          Invite
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div className="space-y-1">
                   {/* Self */}
                   <div className="flex items-center justify-between rounded-[8px] bg-[#f5f6f8] px-2.5 py-2 text-[12.5px] dark:bg-white/5">
@@ -1399,7 +1796,9 @@ export function MeetingRoom({
                       >
                         {(user?.name || "Y").slice(0, 1).toUpperCase()}
                       </span>
-                      <span className="truncate">{user?.name} (You)</span>
+                      <span className="truncate">
+                        {user?.name} (You){isHost ? " · Host" : ""}
+                      </span>
                     </div>
                     <div className="flex items-center gap-1.5">
                       {handRaised && (
@@ -1427,15 +1826,38 @@ export function MeetingRoom({
                           >
                             {p.name.slice(0, 1).toUpperCase()}
                           </span>
-                          <span className="truncate">{p.name}</span>
+                          <span className="truncate">
+                            {p.name}
+                            {p.isHost ? " · Host" : ""}
+                          </span>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1">
                           {raisedHands[p.socketId] && (
                             <HIcon
                               icon={WavingHand01Icon}
                               size={13}
                               className="text-amber-500 dark:text-amber-400"
                             />
+                          )}
+                          {isHost && (
+                            <>
+                              <button
+                                type="button"
+                                title={`Mute ${p.name}`}
+                                onClick={() => muteUser(p.socketId)}
+                                className="flex h-6 w-6 items-center justify-center rounded text-[#71717a] hover:bg-[#e5e7eb] hover:text-[#0f172a] dark:hover:bg-white/10"
+                              >
+                                <HIcon icon={MicOff01Icon} size={12.5} />
+                              </button>
+                              <button
+                                type="button"
+                                title={`Remove ${p.name}`}
+                                onClick={() => kickUser(p.socketId, p.name)}
+                                className="flex h-6 w-6 items-center justify-center rounded text-[#71717a] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                              >
+                                <HIcon icon={UserRemove01Icon} size={12.5} />
+                              </button>
+                            </>
                           )}
                           <HIcon
                             icon={st?.micOn === false ? MicOff01Icon : Mic01Icon}

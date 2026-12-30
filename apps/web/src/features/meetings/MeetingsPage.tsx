@@ -216,6 +216,7 @@ export function MeetingsPage() {
       <MeetingRoom
         meeting={activeMeeting}
         projects={activeProjects}
+        wsMembers={members}
         onLeave={() => {
           const next = new URLSearchParams(params);
           next.delete("room");
@@ -307,20 +308,14 @@ export function MeetingsPage() {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56 border-[#e5e7eb] shadow-none dark:border-[#27272c]">
                 <DropdownMenuItem
-                  onClick={() => startInstantMutation.mutate({ title: "Instant meeting" })}
-                >
-                  <HIcon icon={Video01Icon} size={14} className="text-[#0b6ef6]" />
-                  Start an instant meeting
-                </DropdownMenuItem>
-                <DropdownMenuItem
                   onClick={() =>
                     startInstantMutation.mutate({
-                      title: "Scheduled call",
+                      title: "Meeting",
                       openLinkOnly: true,
                     })
                   }
                 >
-                  <HIcon icon={Link01Icon} size={14} />
+                  <HIcon icon={Link01Icon} size={14} className="text-[#0b6ef6]" />
                   Create a meeting link
                 </DropdownMenuItem>
                 <DropdownMenuItem
@@ -596,6 +591,11 @@ export function MeetingsPage() {
                           <h3 className="truncate text-[14.5px] font-semibold text-[#0f172a] dark:text-white">
                             {m.title}
                           </h3>
+                          {m.organizer.id === user?.id && (
+                            <span className="rounded-full bg-[#f2f3f5] px-2 py-0.5 text-[10px] font-medium text-[#52525b] dark:bg-[#232329] dark:text-[#d4d4d8]">
+                              Host
+                            </span>
+                          )}
                           {m.project && (
                             <span
                               className="rounded-[5px] px-1.5 py-0.5 text-[10px] font-medium text-white"
@@ -662,7 +662,9 @@ export function MeetingsPage() {
                           >
                             <HIcon icon={Mail01Icon} size={13} /> Send email reminder
                           </DropdownMenuItem>
-                          {can("meetings:create") && (
+                          {(m.organizer.id === user?.id ||
+                            activeWorkspace?.role === "OWNER" ||
+                            activeWorkspace?.role === "ADMIN") && (
                             <>
                               <DropdownMenuSeparator />
                               <DropdownMenuItem
