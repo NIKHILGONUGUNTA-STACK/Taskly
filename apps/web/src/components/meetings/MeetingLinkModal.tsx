@@ -15,6 +15,7 @@ import { useAuth } from "@/lib/auth-context";
 import { UserAvatar } from "@/components/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ActionTooltip, TooltipProvider } from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -125,6 +126,7 @@ export function MeetingLinkModal({
   };
 
   return (
+    <TooltipProvider delayDuration={120} skipDelayDuration={200}>
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-[380px] gap-3.5 overflow-hidden border-[#e5e7eb] p-5 shadow-none dark:border-[#27272c] dark:bg-[#16161b]">
         <DialogHeader className="space-y-1">
@@ -141,14 +143,16 @@ export function MeetingLinkModal({
           <span className="truncate font-mono text-[13px] font-medium text-[#0f172a] dark:text-white">
             {meeting.roomCode}
           </span>
-          <button
-            type="button"
-            onClick={handleCopy}
-            title="Copy meeting link"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#52525b] transition hover:bg-[#e5e7eb] hover:text-[#0f172a] dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white"
-          >
-            <HIcon icon={copied ? Tick02Icon : Copy01Icon} size={15} />
-          </button>
+          <ActionTooltip label={copied ? "Copied" : "Copy meeting link"} side="left">
+            <button
+              type="button"
+              onClick={handleCopy}
+              aria-label="Copy meeting link"
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#52525b] transition hover:bg-[#e5e7eb] hover:text-[#0f172a] dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white"
+            >
+              <HIcon icon={copied ? Tick02Icon : Copy01Icon} size={15} />
+            </button>
+          </ActionTooltip>
         </div>
 
         {/* Compact invite people by name/email (Team Plan) */}
@@ -218,5 +222,6 @@ export function MeetingLinkModal({
         </div>
       </DialogContent>
     </Dialog>
+    </TooltipProvider>
   );
 }

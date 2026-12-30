@@ -43,6 +43,7 @@ import { MeetingLinkModal } from "@/components/meetings/MeetingLinkModal";
 import { MeetingRoom } from "@/components/meetings/MeetingRoom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ActionTooltip, TooltipProvider } from "@/components/ui/tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -244,6 +245,7 @@ export function MeetingsPage() {
   const today = new Date();
 
   return (
+    <TooltipProvider delayDuration={120} skipDelayDuration={200}>
     <div className="space-y-5">
       {/* Top Meet-inspired action bar (Light & Dark theme-aware) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -400,20 +402,22 @@ export function MeetingsPage() {
                           </p>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        disabled={startInstantMutation.isPending}
-                        onClick={() =>
-                          startInstantMutation.mutate({
-                            title: `Call with ${m.user.name.split(" ")[0]}`,
-                            participantIds: [m.userId],
-                          })
-                        }
-                        title={`Video call ${m.user.name}`}
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0b6ef6] text-white transition hover:bg-[#095bd1]"
-                      >
-                        <HIcon icon={Video01Icon} size={14} />
-                      </button>
+                      <ActionTooltip label={`Video call ${m.user.name}`} side="top">
+                        <button
+                          type="button"
+                          disabled={startInstantMutation.isPending}
+                          aria-label={`Video call ${m.user.name}`}
+                          onClick={() =>
+                            startInstantMutation.mutate({
+                              title: `Call with ${m.user.name.split(" ")[0]}`,
+                              participantIds: [m.userId],
+                            })
+                          }
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0b6ef6] text-white transition hover:bg-[#095bd1]"
+                        >
+                          <HIcon icon={Video01Icon} size={14} />
+                        </button>
+                      </ActionTooltip>
                     </div>
                   );
                 })}
@@ -434,14 +438,16 @@ export function MeetingsPage() {
             </div>
 
             <div className="flex items-center gap-1.5 sm:gap-2">
-              <button
-                type="button"
-                aria-label="Previous week"
-                onClick={() => setSelectedDay((d) => subWeeks(d, 1))}
-                className="flex h-7 w-7 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
-              >
-                <HIcon icon={ArrowLeft01Icon} size={14} />
-              </button>
+              <ActionTooltip label="Previous week" side="top">
+                <button
+                  type="button"
+                  aria-label="Previous week"
+                  onClick={() => setSelectedDay((d) => subWeeks(d, 1))}
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                >
+                  <HIcon icon={ArrowLeft01Icon} size={14} />
+                </button>
+              </ActionTooltip>
               <div className="flex items-center gap-1 sm:gap-2">
                 {weekDays.map((day) => {
                   const active = isSameDay(day, selectedDay);
@@ -479,14 +485,16 @@ export function MeetingsPage() {
                   );
                 })}
               </div>
-              <button
-                type="button"
-                aria-label="Next week"
-                onClick={() => setSelectedDay((d) => addWeeks(d, 1))}
-                className="flex h-7 w-7 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
-              >
-                <HIcon icon={ArrowRight01Icon} size={14} />
-              </button>
+              <ActionTooltip label="Next week" side="top">
+                <button
+                  type="button"
+                  aria-label="Next week"
+                  onClick={() => setSelectedDay((d) => addWeeks(d, 1))}
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-[#71717a] hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#1f1f26]"
+                >
+                  <HIcon icon={ArrowRight01Icon} size={14} />
+                </button>
+              </ActionTooltip>
             </div>
           </div>
 
@@ -735,5 +743,6 @@ export function MeetingsPage() {
         onJoinMeeting={(code) => setParams({ room: code })}
       />
     </div>
+    </TooltipProvider>
   );
 }

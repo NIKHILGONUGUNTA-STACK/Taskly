@@ -11,7 +11,6 @@ import {
   CheckmarkCircle02Icon,
   ComputerIcon,
   Copy01Icon,
-  CopyLinkIcon,
   Delete01Icon,
   File01Icon,
   InformationCircleIcon,
@@ -52,6 +51,7 @@ import { cn } from "@/lib/utils";
 import type { OutletContextValue } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
+import { ActionTooltip, TooltipProvider } from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -1107,6 +1107,7 @@ export function MeetingRoom({
   // ---------- PRE-JOIN DEVICE CHECK (respects Light & Dark mode!) ----------
   if (!joined) {
     return (
+      <TooltipProvider delayDuration={120} skipDelayDuration={200}>
       <div className="flex min-h-[calc(100vh-116px)] flex-col items-center justify-center rounded-[14px] border border-[#e5e7eb] bg-[#f9f9f8] p-6 text-[#0f172a] dark:border-[#232327] dark:bg-[#0d0d10] dark:text-white">
         <div className="grid w-full max-w-4xl grid-cols-1 items-center gap-8 md:grid-cols-5">
           {/* Camera preview */}
@@ -1128,32 +1129,36 @@ export function MeetingRoom({
 
               {/* Mic / Cam pill overlay */}
               <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-black/60 px-2 py-1.5 backdrop-blur-md">
-                <button
-                  type="button"
-                  onClick={toggleMic}
-                  className={cn(
-                    "flex h-10 w-10 items-center justify-center rounded-full transition",
-                    micOn
-                      ? "bg-white/15 text-white hover:bg-white/25"
-                      : "bg-rose-600 text-white hover:bg-rose-700"
-                  )}
-                  title={micOn ? "Mute microphone" : "Unmute microphone"}
-                >
-                  <HIcon icon={micOn ? Mic01Icon : MicOff01Icon} size={18} />
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleCam}
-                  className={cn(
-                    "flex h-10 w-10 items-center justify-center rounded-full transition",
-                    camOn
-                      ? "bg-white/15 text-white hover:bg-white/25"
-                      : "bg-rose-600 text-white hover:bg-rose-700"
-                  )}
-                  title={camOn ? "Turn camera off" : "Turn camera on"}
-                >
-                  <HIcon icon={camOn ? Video01Icon : VideoOffIcon} size={18} />
-                </button>
+                <ActionTooltip label={micOn ? "Mute microphone" : "Unmute microphone"} side="top">
+                  <button
+                    type="button"
+                    onClick={toggleMic}
+                    aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
+                    className={cn(
+                      "flex h-10 w-10 items-center justify-center rounded-full transition",
+                      micOn
+                        ? "bg-white/15 text-white hover:bg-white/25"
+                        : "bg-rose-600 text-white hover:bg-rose-700"
+                    )}
+                  >
+                    <HIcon icon={micOn ? Mic01Icon : MicOff01Icon} size={18} />
+                  </button>
+                </ActionTooltip>
+                <ActionTooltip label={camOn ? "Turn camera off" : "Turn camera on"} side="top">
+                  <button
+                    type="button"
+                    onClick={toggleCam}
+                    aria-label={camOn ? "Turn camera off" : "Turn camera on"}
+                    className={cn(
+                      "flex h-10 w-10 items-center justify-center rounded-full transition",
+                      camOn
+                        ? "bg-white/15 text-white hover:bg-white/25"
+                        : "bg-rose-600 text-white hover:bg-rose-700"
+                    )}
+                  >
+                    <HIcon icon={camOn ? Video01Icon : VideoOffIcon} size={18} />
+                  </button>
+                </ActionTooltip>
               </div>
 
               {/* Audio level bar */}
@@ -1253,6 +1258,7 @@ export function MeetingRoom({
           </div>
         </div>
       </div>
+      </TooltipProvider>
     );
   }
 
@@ -1292,9 +1298,9 @@ export function MeetingRoom({
       style={
         keepRatio
           ? {
-              width: "min(100cqw, calc(100cqh * 16 / 9))",
-              height: "min(100cqh, calc(100cqw * 9 / 16))",
-            }
+            width: "min(100cqw, calc(100cqh * 16 / 9))",
+            height: "min(100cqh, calc(100cqw * 9 / 16))",
+          }
           : undefined
       }
       className={cn(
@@ -1305,8 +1311,8 @@ export function MeetingRoom({
         compact
           ? "aspect-video w-full shrink-0"
           : keepRatio
-          ? "aspect-video shrink-0"
-          : "h-full min-h-[200px] w-full"
+            ? "aspect-video shrink-0"
+            : "h-full min-h-[200px] w-full"
       )}
     >
       {sharing && screenPreviewStream ? (
@@ -1343,10 +1349,13 @@ export function MeetingRoom({
     const hasVideo = Boolean(stream && (state?.camOn !== false || state?.sharing));
     const isPinned = pinnedSocketId === p.socketId;
     return (
-      <div
+      <ActionTooltip
         key={p.socketId}
+        label={isPinned ? "Unpin participant" : "Pin to spotlight"}
+        side="top"
+      >
+      <div
         onClick={() => setPinnedSocketId((prev) => (prev === p.socketId ? null : p.socketId))}
-        title={isPinned ? "Unpin participant" : "Pin to spotlight"}
         className={cn(
           "relative flex cursor-pointer items-center justify-center overflow-hidden rounded-[16px] bg-[#17171c] transition",
           isPinned
@@ -1381,6 +1390,7 @@ export function MeetingRoom({
           </span>
         )}
       </div>
+      </ActionTooltip>
     );
   };
 
@@ -1393,6 +1403,7 @@ export function MeetingRoom({
         : "grid-cols-1 sm:grid-cols-2";
 
   return (
+    <TooltipProvider delayDuration={120} skipDelayDuration={200}>
     <div
       ref={roomContainerRef}
       className="flex h-full w-full flex-col overflow-hidden bg-white text-[#0f172a] dark:bg-[#131314] dark:text-white"
@@ -1400,83 +1411,89 @@ export function MeetingRoom({
       {/* Minimal Google Meet top bar */}
       <div className="flex h-12 shrink-0 items-center justify-between gap-3 px-4">
         <div className="flex min-w-0 items-center gap-2 text-[13px]">
-          <button
-            type="button"
-            onClick={handleLeave}
-            title="Back to meetings"
-            aria-label="Back to meetings"
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-2.5 text-[12px] font-medium text-[#52525b] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:border-white/10 dark:bg-white/10 dark:text-zinc-200 dark:hover:bg-white/15 dark:hover:text-white"
-          >
-            <HIcon icon={ArrowLeft01Icon} size={14} />
-            <span className="hidden sm:inline">Meetings</span>
-          </button>
+          <ActionTooltip label="Back to meetings" side="bottom">
+            <button
+              type="button"
+              onClick={handleLeave}
+              aria-label="Back to meetings"
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-2.5 text-[12px] font-medium text-[#52525b] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:border-white/10 dark:bg-white/10 dark:text-zinc-200 dark:hover:bg-white/15 dark:hover:text-white"
+            >
+              <HIcon icon={ArrowLeft01Icon} size={14} />
+              <span className="hidden sm:inline">Meetings</span>
+            </button>
+          </ActionTooltip>
           <span className="text-[#cbd5e1] dark:text-white/20">|</span>
           <span className="font-medium tabular-nums text-[#0f172a] dark:text-zinc-100">
             {clockLabel}
           </span>
           <span className="text-[#cbd5e1] dark:text-white/20">|</span>
-          <button
-            type="button"
-            onClick={() => setInfoOpen(true)}
-            title="Meeting details"
-            className="truncate font-mono text-[12.5px] text-[#52525b] transition hover:text-[#0f172a] dark:text-zinc-300 dark:hover:text-white"
-          >
-            {roomCode}
-          </button>
-          <button
-            type="button"
-            onClick={() => setInfoOpen(true)}
-            aria-label="Meeting details"
-            title="Meeting details"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-white"
-          >
-            <HIcon icon={InformationCircleIcon} size={15} />
-          </button>
-          {hostState.locked && (
-            <span
-              title="Meeting locked by host"
-              className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-300"
+          <ActionTooltip label="Meeting details" side="bottom">
+            <button
+              type="button"
+              onClick={() => setInfoOpen(true)}
+              className="truncate font-mono text-[12.5px] text-[#52525b] transition hover:text-[#0f172a] dark:text-zinc-300 dark:hover:text-white"
             >
-              <HIcon icon={LockIcon} size={11} />
-              Locked
-            </span>
+              {roomCode}
+            </button>
+          </ActionTooltip>
+          <ActionTooltip label="Meeting details" side="bottom">
+            <button
+              type="button"
+              onClick={() => setInfoOpen(true)}
+              aria-label="Meeting details"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-white"
+            >
+              <HIcon icon={InformationCircleIcon} size={15} />
+            </button>
+          </ActionTooltip>
+          {hostState.locked && (
+            <ActionTooltip label="Meeting locked by host" side="bottom">
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10.5px] font-medium text-amber-700 dark:text-amber-300">
+                <HIcon icon={LockIcon} size={11} />
+                Locked
+              </span>
+            </ActionTooltip>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setSideTab((t) => (t === "people" ? null : "people"))}
-            title="People in meeting"
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-2.5 text-[12px] font-medium tabular-nums text-[#0f172a] transition hover:bg-[#efeeec] dark:border-white/10 dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
-          >
-            <span
-              className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-semibold text-white"
-              style={{ backgroundColor: user?.avatarColor || "#0b6ef6" }}
+          <ActionTooltip label="People in meeting" side="bottom">
+            <button
+              type="button"
+              onClick={() => setSideTab((t) => (t === "people" ? null : "people"))}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-2.5 text-[12px] font-medium tabular-nums text-[#0f172a] transition hover:bg-[#efeeec] dark:border-white/10 dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
             >
-              {(user?.name || "Y").slice(0, 1).toUpperCase()}
-            </span>
-            <span>{totalTiles}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="Meeting settings"
-            title="Settings"
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e5e7eb] bg-[#f9f9f8] text-[#52525b] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:border-white/10 dark:bg-white/10 dark:text-zinc-200 dark:hover:bg-white/15 dark:hover:text-white"
-          >
-            <HIcon icon={Settings01Icon} size={15} />
-          </button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label="More options"
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e5e7eb] bg-[#f9f9f8] text-[#52525b] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:border-white/10 dark:bg-white/10 dark:text-zinc-200 dark:hover:bg-white/15 dark:hover:text-white"
+              <span
+                className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-semibold text-white"
+                style={{ backgroundColor: user?.avatarColor || "#0b6ef6" }}
               >
-                <HIcon icon={MoreHorizontalCircle01Icon} size={15} />
-              </button>
-            </DropdownMenuTrigger>
+                {(user?.name || "Y").slice(0, 1).toUpperCase()}
+              </span>
+              <span>{totalTiles}</span>
+            </button>
+          </ActionTooltip>
+          <ActionTooltip label="Settings" side="bottom">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Meeting settings"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e5e7eb] bg-[#f9f9f8] text-[#52525b] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:border-white/10 dark:bg-white/10 dark:text-zinc-200 dark:hover:bg-white/15 dark:hover:text-white"
+            >
+              <HIcon icon={Settings01Icon} size={15} />
+            </button>
+          </ActionTooltip>
+          <DropdownMenu>
+            <ActionTooltip label="More options" side="bottom">
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="More options"
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e5e7eb] bg-[#f9f9f8] text-[#52525b] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:border-white/10 dark:bg-white/10 dark:text-zinc-200 dark:hover:bg-white/15 dark:hover:text-white"
+                >
+                  <HIcon icon={MoreHorizontalCircle01Icon} size={15} />
+                </button>
+              </DropdownMenuTrigger>
+            </ActionTooltip>
             <DropdownMenuContent
               align="end"
               className="w-52 border-[#e5e7eb] shadow-none dark:border-[#27272c]"
@@ -1668,14 +1685,16 @@ export function MeetingRoom({
                     ? "People"
                     : "Notes & action items"}
               </span>
-              <button
-                type="button"
-                aria-label="Close panel"
-                onClick={() => setSideTab(null)}
-                className="flex h-7 w-7 items-center justify-center rounded-full text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-white"
-              >
-                <HIcon icon={Cancel01Icon} size={15} />
-              </button>
+              <ActionTooltip label="Close panel" side="left">
+                <button
+                  type="button"
+                  aria-label="Close panel"
+                  onClick={() => setSideTab(null)}
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-white"
+                >
+                  <HIcon icon={Cancel01Icon} size={15} />
+                </button>
+              </ActionTooltip>
             </div>
 
             {sideTab === "chat" && (
@@ -1937,22 +1956,26 @@ export function MeetingRoom({
                                 )}
                                 {isHost && (
                                   <>
-                                    <button
-                                      type="button"
-                                      title={`Mute ${p.name}`}
-                                      onClick={() => muteUser(p.socketId)}
-                                      className="flex h-6 w-6 items-center justify-center rounded text-[#71717a] hover:bg-[#e5e7eb] hover:text-[#0f172a] dark:hover:bg-white/10"
-                                    >
-                                      <HIcon icon={MicOff01Icon} size={12.5} />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      title={`Remove ${p.name}`}
-                                      onClick={() => kickUser(p.socketId, p.name)}
-                                      className="flex h-6 w-6 items-center justify-center rounded text-[#71717a] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
-                                    >
-                                      <HIcon icon={UserRemove01Icon} size={12.5} />
-                                    </button>
+                                    <ActionTooltip label={`Mute ${p.name}`} side="top">
+                                      <button
+                                        type="button"
+                                        aria-label={`Mute ${p.name}`}
+                                        onClick={() => muteUser(p.socketId)}
+                                        className="flex h-6 w-6 items-center justify-center rounded text-[#71717a] hover:bg-[#e5e7eb] hover:text-[#0f172a] dark:hover:bg-white/10"
+                                      >
+                                        <HIcon icon={MicOff01Icon} size={12.5} />
+                                      </button>
+                                    </ActionTooltip>
+                                    <ActionTooltip label={`Remove ${p.name}`} side="top">
+                                      <button
+                                        type="button"
+                                        aria-label={`Remove ${p.name}`}
+                                        onClick={() => kickUser(p.socketId, p.name)}
+                                        className="flex h-6 w-6 items-center justify-center rounded text-[#71717a] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40"
+                                      >
+                                        <HIcon icon={UserRemove01Icon} size={12.5} />
+                                      </button>
+                                    </ActionTooltip>
                                   </>
                                 )}
                                 <HIcon
@@ -2201,70 +2224,88 @@ export function MeetingRoom({
         </div>
 
         <div className="mx-auto flex items-center gap-1.5 rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-2.5 py-1.5 dark:border-white/10 dark:bg-[#1e1f22]">
-          <button
-            type="button"
-            disabled={!isHost && !hostState.allowMic}
-            onClick={toggleMic}
-            title={
+          <ActionTooltip
+            label={
               !isHost && !hostState.allowMic
                 ? "Microphones disabled by host"
                 : micOn
                   ? "Mute"
                   : "Unmute"
             }
-            className={cn(
-              "flex h-10 w-10 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-45",
-              micOn
-                ? "bg-white text-[#0f172a] hover:bg-[#efeeec] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
-                : "bg-rose-600 text-white hover:bg-rose-700"
-            )}
+            side="top"
           >
-            <HIcon icon={micOn ? Mic01Icon : MicOff01Icon} size={18} />
-          </button>
-          <button
-            type="button"
-            onClick={toggleCam}
-            title={camOn ? "Turn off camera" : "Turn on camera"}
-            className={cn(
-              "flex h-10 w-10 items-center justify-center rounded-full transition",
-              camOn
-                ? "bg-white text-[#0f172a] hover:bg-[#efeeec] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
-                : "bg-rose-600 text-white hover:bg-rose-700"
-            )}
-          >
-            <HIcon icon={camOn ? Video01Icon : VideoOffIcon} size={18} />
-          </button>
-          <button
-            type="button"
-            disabled={!isHost && !hostState.allowScreenShare}
-            onClick={toggleScreenShare}
-            title={
+            <span className="inline-flex">
+              <button
+                type="button"
+                disabled={!isHost && !hostState.allowMic}
+                onClick={toggleMic}
+                aria-label={micOn ? "Mute" : "Unmute"}
+                className={cn(
+                  "flex h-10 w-10 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-45",
+                  micOn
+                    ? "bg-white text-[#0f172a] hover:bg-[#efeeec] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+                    : "bg-rose-600 text-white hover:bg-rose-700"
+                )}
+              >
+                <HIcon icon={micOn ? Mic01Icon : MicOff01Icon} size={18} />
+              </button>
+            </span>
+          </ActionTooltip>
+          <ActionTooltip label={camOn ? "Turn off camera" : "Turn on camera"} side="top">
+            <button
+              type="button"
+              onClick={toggleCam}
+              aria-label={camOn ? "Turn off camera" : "Turn on camera"}
+              className={cn(
+                "flex h-10 w-10 items-center justify-center rounded-full transition",
+                camOn
+                  ? "bg-white text-[#0f172a] hover:bg-[#efeeec] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+                  : "bg-rose-600 text-white hover:bg-rose-700"
+              )}
+            >
+              <HIcon icon={camOn ? Video01Icon : VideoOffIcon} size={18} />
+            </button>
+          </ActionTooltip>
+          <ActionTooltip
+            label={
               !isHost && !hostState.allowScreenShare
                 ? "Screen sharing disabled by host"
                 : sharing
                   ? "Stop presenting"
                   : "Share screen"
             }
-            className={cn(
-              "flex h-10 w-10 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-45",
-              sharing
-                ? "bg-[#0b6ef6] text-white"
-                : "bg-white text-[#0f172a] hover:bg-[#efeeec] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
-            )}
+            side="top"
           >
-            <HIcon icon={ComputerIcon} size={18} />
-          </button>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+            <span className="inline-flex">
               <button
                 type="button"
-                title="Send reaction"
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0f172a] transition hover:bg-[#efeeec] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+                disabled={!isHost && !hostState.allowScreenShare}
+                onClick={toggleScreenShare}
+                aria-label={sharing ? "Stop presenting" : "Share screen"}
+                className={cn(
+                  "flex h-10 w-10 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-45",
+                  sharing
+                    ? "bg-[#0b6ef6] text-white"
+                    : "bg-white text-[#0f172a] hover:bg-[#efeeec] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+                )}
               >
-                <HIcon icon={SmileIcon} size={18} />
+                <HIcon icon={ComputerIcon} size={18} />
               </button>
-            </DropdownMenuTrigger>
+            </span>
+          </ActionTooltip>
+
+          <DropdownMenu>
+            <ActionTooltip label="Send reaction" side="top">
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Send reaction"
+                  className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0f172a] transition hover:bg-[#efeeec] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+                >
+                  <HIcon icon={SmileIcon} size={18} />
+                </button>
+              </DropdownMenuTrigger>
+            </ActionTooltip>
             <DropdownMenuContent
               side="top"
               className="flex min-w-0 gap-1 rounded-full border-[#e5e7eb] bg-white p-1.5 shadow-none dark:border-white/10 dark:bg-[#1c1c22]"
@@ -2281,73 +2322,83 @@ export function MeetingRoom({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <button
-            type="button"
-            onClick={toggleHand}
-            title={handRaised ? "Lower hand" : "Raise hand"}
-            className={cn(
-              "flex h-10 w-10 items-center justify-center rounded-full transition",
-              handRaised
-                ? "bg-amber-500 text-white"
-                : "bg-white text-[#0f172a] hover:bg-[#efeeec] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
-            )}
-          >
-            <HIcon icon={WavingHand01Icon} size={18} />
-          </button>
+          <ActionTooltip label={handRaised ? "Lower hand" : "Raise hand"} side="top">
+            <button
+              type="button"
+              onClick={toggleHand}
+              aria-label={handRaised ? "Lower hand" : "Raise hand"}
+              className={cn(
+                "flex h-10 w-10 items-center justify-center rounded-full transition",
+                handRaised
+                  ? "bg-amber-500 text-white"
+                  : "bg-white text-[#0f172a] hover:bg-[#efeeec] dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+              )}
+            >
+              <HIcon icon={WavingHand01Icon} size={18} />
+            </button>
+          </ActionTooltip>
 
-          <button
-            type="button"
-            onClick={handleLeave}
-            title="Leave call"
-            className="ml-1 inline-flex h-10 items-center gap-1.5 rounded-full bg-rose-600 px-5 text-[12.5px] font-medium text-white transition hover:bg-rose-700"
-          >
-            <HIcon icon={CallEnd02Icon} size={18} />
-          </button>
+          <ActionTooltip label="Leave call" side="top">
+            <button
+              type="button"
+              onClick={handleLeave}
+              aria-label="Leave call"
+              className="ml-1 inline-flex h-10 items-center gap-1.5 rounded-full bg-rose-600 px-5 text-[12.5px] font-medium text-white transition hover:bg-rose-700"
+            >
+              <HIcon icon={CallEnd02Icon} size={18} />
+            </button>
+          </ActionTooltip>
         </div>
 
         <div className="flex shrink-0 items-center gap-1 rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-1.5 py-1 dark:border-white/10 dark:bg-[#1e1f22]">
-          <button
-            type="button"
-            onClick={() => setSideTab((t) => (t === "chat" ? null : "chat"))}
-            title="Chat with everyone"
-            className={cn(
-              "flex h-9 w-9 items-center justify-center rounded-full transition",
-              sideTab === "chat"
-                ? "bg-[#111113] text-white dark:bg-white dark:text-[#131314]"
-                : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white"
-            )}
-          >
-            <HIcon icon={Message01Icon} size={17} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setSideTab((t) => (t === "people" ? null : "people"))}
-            title="People"
-            className={cn(
-              "relative flex h-9 w-9 items-center justify-center rounded-full transition",
-              sideTab === "people"
-                ? "bg-[#111113] text-white dark:bg-white dark:text-[#131314]"
-                : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white"
-            )}
-          >
-            <HIcon icon={UserGroupIcon} size={17} />
-            {isHost && waitingList.length > 0 && (
-              <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#0b6ef6]" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSideTab((t) => (t === "notes" ? null : "notes"))}
-            title="Notes & action items"
-            className={cn(
-              "flex h-9 w-9 items-center justify-center rounded-full transition",
-              sideTab === "notes"
-                ? "bg-[#111113] text-white dark:bg-white dark:text-[#131314]"
-                : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white"
-            )}
-          >
-            <HIcon icon={File01Icon} size={17} />
-          </button>
+          <ActionTooltip label="Chat with everyone" side="top">
+            <button
+              type="button"
+              onClick={() => setSideTab((t) => (t === "chat" ? null : "chat"))}
+              aria-label="Chat with everyone"
+              className={cn(
+                "flex h-9 w-9 items-center justify-center rounded-full transition",
+                sideTab === "chat"
+                  ? "bg-[#111113] text-white dark:bg-white dark:text-[#131314]"
+                  : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white"
+              )}
+            >
+              <HIcon icon={Message01Icon} size={17} />
+            </button>
+          </ActionTooltip>
+          <ActionTooltip label="People" side="top">
+            <button
+              type="button"
+              onClick={() => setSideTab((t) => (t === "people" ? null : "people"))}
+              aria-label="People"
+              className={cn(
+                "relative flex h-9 w-9 items-center justify-center rounded-full transition",
+                sideTab === "people"
+                  ? "bg-[#111113] text-white dark:bg-white dark:text-[#131314]"
+                  : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white"
+              )}
+            >
+              <HIcon icon={UserGroupIcon} size={17} />
+              {isHost && waitingList.length > 0 && (
+                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#0b6ef6]" />
+              )}
+            </button>
+          </ActionTooltip>
+          <ActionTooltip label="Notes & action items" side="top">
+            <button
+              type="button"
+              onClick={() => setSideTab((t) => (t === "notes" ? null : "notes"))}
+              aria-label="Notes & action items"
+              className={cn(
+                "flex h-9 w-9 items-center justify-center rounded-full transition",
+                sideTab === "notes"
+                  ? "bg-[#111113] text-white dark:bg-white dark:text-[#131314]"
+                  : "text-[#52525b] hover:bg-[#efeeec] hover:text-[#0f172a] dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white"
+              )}
+            >
+              <HIcon icon={File01Icon} size={17} />
+            </button>
+          </ActionTooltip>
         </div>
       </div>
 
@@ -2364,14 +2415,16 @@ export function MeetingRoom({
             <span className="truncate font-mono text-[13px] font-medium text-[#0f172a] dark:text-zinc-100">
               {roomCode}
             </span>
-            <button
-              type="button"
-              onClick={copyLink}
-              title="Copy joining link"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-[#52525b] transition hover:bg-[#e5e7eb] hover:text-[#0f172a] dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white"
-            >
-              <HIcon icon={copiedCode ? Tick02Icon : Copy01Icon} size={15} />
-            </button>
+            <ActionTooltip label={copiedCode ? "Copied" : "Copy joining link"} side="left">
+              <button
+                type="button"
+                onClick={copyLink}
+                aria-label="Copy joining link"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-[#52525b] transition hover:bg-[#e5e7eb] hover:text-[#0f172a] dark:text-zinc-300 dark:hover:bg-white/10 dark:hover:text-white"
+              >
+                <HIcon icon={copiedCode ? Tick02Icon : Copy01Icon} size={15} />
+              </button>
+            </ActionTooltip>
           </div>
           <div className="flex items-center justify-end gap-2 pt-1">
             <Button
@@ -2499,5 +2552,6 @@ export function MeetingRoom({
         </DialogContent>
       </Dialog>
     </div>
+    </TooltipProvider>
   );
 }
