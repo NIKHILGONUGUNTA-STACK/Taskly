@@ -525,8 +525,18 @@ export function TasksWorkspace() {
   const qc = useQueryClient();
   const wid = activeWorkspace?.workspaceId;
   const projectId = params.get("project") || "";
+  const taskParam = params.get("task") || "";
   const scope = params.get("scope") || "";
   const viewParam = params.get("view") || "";
+
+  // Deep-link support for copied task links (/app/tasks?project=...&task=...)
+  useEffect(() => {
+    if (!taskParam) return;
+    openTask(taskParam);
+    const next = new URLSearchParams(params);
+    next.delete("task");
+    setParams(next, { replace: true });
+  }, [taskParam]);
 
   const [view, setView] = useState<ViewMode>(() => {
     const allowed: ViewMode[] = [

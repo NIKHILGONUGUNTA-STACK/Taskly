@@ -9,6 +9,7 @@ import {
   CheckListIcon,
   CheckmarkCircle02Icon,
   Comment01Icon,
+  Copy01Icon,
   Delete01Icon,
   Download01Icon,
   Flag02Icon,
@@ -18,6 +19,7 @@ import {
   SentIcon,
   Shield01Icon,
   Target02Icon,
+  Tick02Icon,
   Upload01Icon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
@@ -36,6 +38,8 @@ import { api, getAccessToken } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { cn, formatBytes, timeAgo } from "@/lib/utils";
 import { DatePicker } from "@/components/ui/date-picker";
+import { ActionTooltip, TooltipProvider } from "@/components/ui/tooltip";
+import { copyToClipboard } from "@/components/tasks/TaskDraftAttachments";
 import {
   Checkbox,
   Select,
@@ -96,6 +100,7 @@ export function TaskDetailDrawer({
   const [linkUrl, setLinkUrl] = useState("");
   const [linkTitle, setLinkTitle] = useState("");
   const [depTaskId, setDepTaskId] = useState("");
+  const [copiedTaskLink, setCopiedTaskLink] = useState(false);
 
   useEffect(() => {
     setTab("checklist");
@@ -318,6 +323,7 @@ export function TaskDetailDrawer({
   ];
 
   return (
+    <TooltipProvider delayDuration={120} skipDelayDuration={200}>
     <div className="fixed inset-0 z-50 flex justify-end">
       <div className="fixed inset-0 bg-black/15" onClick={onClose} />
       <aside className="relative z-10 m-[5px] flex h-[calc(100vh-10px)] w-[calc(100%-10px)] max-w-[460px] flex-col overflow-hidden rounded-[16px] border border-[#e5e7eb] bg-white shadow-none dark:border-[#24242a] dark:bg-[#111114]">
@@ -367,26 +373,58 @@ export function TaskDetailDrawer({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {task && (
+              <ActionTooltip
+                label={copiedTaskLink ? "Copied" : "Copy task link"}
+                side="bottom"
+              >
+                <button
+                  type="button"
+                  aria-label="Copy task link"
+                  onClick={() => {
+                    const url = `${window.location.origin}/app/tasks?project=${encodeURIComponent(
+                      task.projectId
+                    )}&task=${encodeURIComponent(task.id)}`;
+                    void copyToClipboard(url).then((ok) => {
+                      if (!ok) {
+                        toast.error("Could not copy task link");
+                        return;
+                      }
+                      setCopiedTaskLink(true);
+                      toast.success("Task link copied");
+                      window.setTimeout(() => setCopiedTaskLink(false), 1600);
+                    });
+                  }}
+                  className="flex h-7 w-7 items-center justify-center rounded-[7px] text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#1e1e24] dark:hover:text-white"
+                >
+                  <HIcon icon={copiedTaskLink ? Tick02Icon : Copy01Icon} size={14} />
+                </button>
+              </ActionTooltip>
+            )}
             {can("tasks:delete_any") && task && (
+              <ActionTooltip label="Delete task" side="bottom">
+                <button
+                  type="button"
+                  aria-label="Delete task"
+                  onClick={() => {
+                    if (confirm(`Delete "${task.title}"?`)) deleteMutation.mutate();
+                  }}
+                  className="flex h-7 w-7 items-center justify-center rounded-[7px] text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:bg-[#1e1e24]"
+                >
+                  <HIcon icon={Delete01Icon} size={15} />
+                </button>
+              </ActionTooltip>
+            )}
+            <ActionTooltip label="Close" side="bottom">
               <button
                 type="button"
-                onClick={() => {
-                  if (confirm(`Delete "${task.title}"?`)) deleteMutation.mutate();
-                }}
-                title="Delete task"
-                className="flex h-7 w-7 items-center justify-center rounded-[7px] text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-rose-600 dark:hover:bg-[#1e1e24]"
+                onClick={onClose}
+                aria-label="Close"
+                className="flex h-7 w-7 items-center justify-center rounded-[7px] text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#1e1e24] dark:hover:text-white"
               >
-                <HIcon icon={Delete01Icon} size={15} />
+                <HIcon icon={Cancel01Icon} size={15} />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="flex h-7 w-7 items-center justify-center rounded-[7px] text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#1e1e24] dark:hover:text-white"
-            >
-              <HIcon icon={Cancel01Icon} size={15} />
-            </button>
+            </ActionTooltip>
           </div>
         </div>
 
@@ -1077,5 +1115,6 @@ export function TaskDetailDrawer({
         )}
       </aside>
     </div>
+    </TooltipProvider>
   );
 }
