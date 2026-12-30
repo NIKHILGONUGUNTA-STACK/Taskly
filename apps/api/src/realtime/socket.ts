@@ -32,13 +32,55 @@ const meetingHostState = new Map<
   }
 >();
 
+/** Ensure one userId only occupies a single live/waiting socket per meeting room. */
+function evictUserSocketsFromRoom(
+  io: SocketServer,
+  roomCode: string,
+  targetUserId: string,
+  exceptSocketId?: string
+) {
+  const roomMap = meetingRooms.get(roomCode);
+  if (roomMap) {
+    for (const [sid, info] of Array.from(roomMap.entries())) {
+      if (info.userId === targetUserId && sid !== exceptSocketId) {
+        roomMap.delete(sid);
+        const oldSock = io.sockets.sockets.get(sid);
+        if (oldSock) {
+          oldSock.leave(`meeting:${roomCode}`);
+          oldSock.emit("meeting:replaced", {
+            roomCode,
+            reason: "You joined this meeting from another tab or window.",
+          });
+        }
+      }
+    }
+  }
+  const waitingMap = meetingWaiting.get(roomCode);
+  if (waitingMap) {
+    for (const [sid, info] of Array.from(waitingMap.entries())) {
+      if (info.userId === targetUserId && sid !== exceptSocketId) {
+        waitingMap.delete(sid);
+        io.to(sid).emit("meeting:replaced", {
+          roomCode,
+          reason: "You joined this meeting from another tab or window.",
+        });
+      }
+    }
+  }
+}
+
 function emitWaitingListToHost(io: SocketServer, roomCode: string) {
   const state = meetingHostState.get(roomCode);
   const participants = meetingRooms.get(roomCode);
   if (!state || !participants) return;
-  const waiting = Array.from(meetingWaiting.get(roomCode)?.entries() ?? []).map(
-    ([socketId, info]) => ({ socketId, ...info })
-  );
+  const dedupedWaiting = new Map<
+    string,
+    { socketId: string; userId: string; name: string; avatarColor: string; requestedAt: string }
+  >();
+  for (const [socketId, info] of meetingWaiting.get(roomCode)?.entries() ?? []) {
+    dedupedWaiting.set(info.userId, { socketId, ...info });
+  }
+  const waiting = Array.from(dedupedWaiting.values());
   for (const [sid, p] of participants.entries()) {
     if (p.userId === state.organizerId) {
       io.to(sid).emit("meeting:waiting-list", { roomCode, waiting });
@@ -48,10 +90,14 @@ function emitWaitingListToHost(io: SocketServer, roomCode: string) {
 
 function broadcastParticipants(io: SocketServer, roomCode: string) {
   const participants = meetingRooms.get(roomCode);
-  const list = Array.from(participants?.entries() ?? []).map(([socketId, info]) => ({
-    socketId,
-    ...info,
-  }));
+  const deduped = new Map<
+    string,
+    { socketId: string; userId: string; name: string; avatarColor: string; isHost: boolean }
+  >();
+  for (const [socketId, info] of participants?.entries() ?? []) {
+    deduped.set(info.userId, { socketId, ...info });
+  }
+  const list = Array.from(deduped.values());
   io.to(`meeting:${roomCode}`).emit("meeting:participants", {
     roomCode,
     participants: list,
@@ -301,6 +347,7 @@ export function initRealtime(server: http.Server): SocketServer {
           return;
         }
         if (!meetingWaiting.has(roomCode)) meetingWaiting.set(roomCode, new Map());
+        evictUserSocketsFromRoom(io, roomCode, user.id, socket.id);
         meetingWaiting.get(roomCode)!.set(socket.id, {
           userId: user.id,
           name: user.name,
@@ -313,6 +360,7 @@ export function initRealtime(server: http.Server): SocketServer {
       }
 
       const roomKey = `meeting:${roomCode}`;
+      evictUserSocketsFromRoom(io, roomCode, user.id, socket.id);
       socket.join(roomKey);
       if (!meetingRooms.has(roomCode)) meetingRooms.set(roomCode, new Map());
       meetingRooms.get(roomCode)!.set(socket.id, {
@@ -363,6 +411,7 @@ export function initRealtime(server: http.Server): SocketServer {
 
           const targetSocket = io.sockets.sockets.get(sid);
           if (targetSocket) {
+            evictUserSocketsFromRoom(io, data.roomCode, info.userId, sid);
             targetSocket.join(`meeting:${data.roomCode}`);
             roomMap.set(sid, {
               userId: info.userId,
