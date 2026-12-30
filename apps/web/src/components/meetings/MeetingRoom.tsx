@@ -4,12 +4,14 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import {
   ArrowDown01Icon,
+  ArrowLeft01Icon,
   ArrowUp01Icon,
   CallEnd02Icon,
   Cancel01Icon,
   CheckmarkCircle02Icon,
   ComputerIcon,
   Copy01Icon,
+  CopyLinkIcon,
   Delete01Icon,
   File01Icon,
   InformationCircleIcon,
@@ -323,7 +325,7 @@ export function MeetingRoom({
       screenStreamRef.current = null;
       peersRef.current.forEach((pc) => pc.close());
       peersRef.current.clear();
-      audioCtxRef.current?.close().catch(() => {});
+      audioCtxRef.current?.close().catch(() => { });
     };
   }, []);
 
@@ -353,7 +355,7 @@ export function MeetingRoom({
       raf = window.requestAnimationFrame(tick);
       return () => {
         window.cancelAnimationFrame(raf);
-        ctx.close().catch(() => {});
+        ctx.close().catch(() => { });
       };
     } catch {
       return;
@@ -377,6 +379,32 @@ export function MeetingRoom({
     const t = window.setInterval(updateClock, 30000);
     return () => window.clearInterval(t);
   }, []);
+
+  // Keep fullscreen state in sync when user exits via Esc / browser chrome
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
+
+  // Refresh audio/video device list whenever Settings opens or hardware changes
+  useEffect(() => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const refreshDevices = async () => {
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      setMicDevices(devices.filter((d) => d.kind === "audioinput" && d.deviceId));
+      setCamDevices(devices.filter((d) => d.kind === "videoinput" && d.deviceId));
+    };
+    if (settingsOpen) {
+      void refreshDevices();
+    }
+    navigator.mediaDevices.addEventListener?.("devicechange", refreshDevices);
+    return () => {
+      navigator.mediaDevices.removeEventListener?.("devicechange", refreshDevices);
+    };
+  }, [settingsOpen]);
 
   // Auto-hide main app header and collapse sidebar while inside a live call
   useEffect(() => {
@@ -431,7 +459,7 @@ export function MeetingRoom({
     for (const pc of peersRef.current.values()) {
       const sender = pc.getSenders().find((s) => s.track?.kind === "video");
       if (sender) {
-        await sender.replaceTrack(track).catch(() => {});
+        await sender.replaceTrack(track).catch(() => { });
       } else if (track && localStreamRef.current) {
         pc.addTrack(track, localStreamRef.current);
       }
@@ -781,7 +809,7 @@ export function MeetingRoom({
     peersRef.current.forEach((pc) => pc.close());
     peersRef.current.clear();
     if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
+      document.exitFullscreen().catch(() => { });
     }
     setMeetingActive(false);
     if (sidebarWasOpenRef.current) setSidebarOpen(true);
@@ -831,13 +859,42 @@ export function MeetingRoom({
     setJoined(true);
   };
 
+  const copyTextSafe = async (text: string): Promise<boolean> => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        return ok;
+      } catch {
+        return false;
+      }
+    }
+  };
+
   const switchDevice = async (kind: "audioinput" | "videoinput", deviceId: string) => {
-    if (!navigator.mediaDevices?.getUserMedia) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast.error("Device switching is not supported in this browser.");
+      return;
+    }
+    const useExact =
+      Boolean(deviceId) &&
+      deviceId !== "default" &&
+      !deviceId.startsWith("mic-") &&
+      !deviceId.startsWith("cam-");
     try {
       const nextStream = await navigator.mediaDevices.getUserMedia(
         kind === "audioinput"
-          ? { audio: { deviceId: { exact: deviceId } } }
-          : { video: { deviceId: { exact: deviceId } } }
+          ? { audio: useExact ? { deviceId: { exact: deviceId } } : true }
+          : { video: useExact ? { deviceId: { exact: deviceId } } : true }
       );
       const newTrack = nextStream.getTracks()[0];
       if (!newTrack) return;
@@ -857,22 +914,31 @@ export function MeetingRoom({
       newTrack.enabled = trackKind === "audio" ? micOn : camOn;
       for (const pc of peersRef.current.values()) {
         const sender = pc.getSenders().find((s) => s.track?.kind === trackKind);
-        if (sender) await sender.replaceTrack(newTrack).catch(() => {});
+        if (sender) await sender.replaceTrack(newTrack).catch(() => { });
       }
       if (kind === "audioinput") setSelectedMicId(deviceId);
       else setSelectedCamId(deviceId);
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      setMicDevices(devices.filter((d) => d.kind === "audioinput" && d.deviceId));
+      setCamDevices(devices.filter((d) => d.kind === "videoinput" && d.deviceId));
       toast.success(kind === "audioinput" ? "Microphone switched" : "Camera switched");
     } catch {
       toast.error("Could not switch device");
     }
   };
 
-  const toggleFullscreen = () => {
-    if (!roomContainerRef.current) return;
-    if (!document.fullscreenElement) {
-      roomContainerRef.current.requestFullscreen().then(() => setIsFullscreen(true)).catch(() => {});
-    } else {
-      document.exitFullscreen().then(() => setIsFullscreen(false)).catch(() => {});
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        // Fullscreen documentElement so Radix Settings/Info dialogs, menus, and toasts remain visible
+        await document.documentElement.requestFullscreen();
+        setIsFullscreen(true);
+      } else {
+        await document.exitFullscreen();
+        setIsFullscreen(false);
+      }
+    } catch {
+      toast.error("Fullscreen isn't available in this browser.");
     }
   };
 
@@ -883,12 +949,13 @@ export function MeetingRoom({
       try {
         await navigator.share({ title: meeting.title, text, url });
         return;
-      } catch {
-        // fallback
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
       }
     }
-    navigator.clipboard.writeText(text);
-    toast.success("Share details copied");
+    const ok = await copyTextSafe(text);
+    if (ok) toast.success("Share details copied");
+    else toast.error("Could not copy share details");
   };
 
   const endMeetingMutation = useMutation({
@@ -973,7 +1040,13 @@ export function MeetingRoom({
   const remindMutation = useMutation({
     mutationFn: () =>
       api.post<{ notified: number }>(`/workspaces/${wid}/meetings/${meeting.id}/remind`, {}),
-    onSuccess: (res) => toast.success(`Email reminder sent to ${res.notified} attendee(s)`),
+    onSuccess: (res) => {
+      if (res.notified > 0) {
+        toast.success(`Email reminder sent to ${res.notified} attendee(s)`);
+      } else {
+        toast.info("No other invitees yet — add people or share the meeting code.");
+      }
+    },
     onError: (err: Error) => toast.error(err.message),
   });
 
@@ -1004,8 +1077,8 @@ export function MeetingRoom({
     () =>
       normalizedPeopleSearch
         ? remotePeers.filter((p) =>
-            p.name.toLowerCase().includes(normalizedPeopleSearch)
-          )
+          p.name.toLowerCase().includes(normalizedPeopleSearch)
+        )
         : remotePeers,
     [remotePeers, normalizedPeopleSearch]
   );
@@ -1019,9 +1092,13 @@ export function MeetingRoom({
     [wsMembers, user?.id, meeting.participants]
   );
 
-  const copyLink = () => {
+  const copyLink = async () => {
     const url = `${window.location.origin}/app/meetings?room=${encodeURIComponent(roomCode)}`;
-    navigator.clipboard.writeText(url);
+    const ok = await copyTextSafe(url);
+    if (!ok) {
+      toast.error("Could not copy meeting link");
+      return;
+    }
     setCopiedCode(true);
     toast.success("Meeting link copied");
     window.setTimeout(() => setCopiedCode(false), 1800);
@@ -1210,14 +1287,26 @@ export function MeetingRoom({
   }
 
   // ---------- LIVE GOOGLE MEET–STYLE MEETING ROOM (edge-to-edge, light & dark native) ----------
-  const renderLocalTile = (compact = false) => (
+  const renderLocalTile = (compact = false, keepRatio = false) => (
     <div
+      style={
+        keepRatio
+          ? {
+              width: "min(100cqw, calc(100cqh * 16 / 9))",
+              height: "min(100cqh, calc(100cqw * 9 / 16))",
+            }
+          : undefined
+      }
       className={cn(
         "relative flex items-center justify-center overflow-hidden rounded-[16px] bg-[#17171c] transition",
         audioLevel > 0.25 && micOn && remotePeers.length > 0
           ? "ring-2 ring-[#0b6ef6]"
           : "border border-[#e5e7eb] dark:border-white/10",
-        compact ? "aspect-video w-full shrink-0" : "h-full min-h-[200px] w-full"
+        compact
+          ? "aspect-video w-full shrink-0"
+          : keepRatio
+          ? "aspect-video shrink-0"
+          : "h-full min-h-[200px] w-full"
       )}
     >
       {sharing && screenPreviewStream ? (
@@ -1300,8 +1389,8 @@ export function MeetingRoom({
     totalTiles === 1
       ? "grid-cols-1"
       : totalTiles === 2
-      ? "grid-cols-1 md:grid-cols-2"
-      : "grid-cols-1 sm:grid-cols-2";
+        ? "grid-cols-1 md:grid-cols-2"
+        : "grid-cols-1 sm:grid-cols-2";
 
   return (
     <div
@@ -1311,6 +1400,17 @@ export function MeetingRoom({
       {/* Minimal Google Meet top bar */}
       <div className="flex h-12 shrink-0 items-center justify-between gap-3 px-4">
         <div className="flex min-w-0 items-center gap-2 text-[13px]">
+          <button
+            type="button"
+            onClick={handleLeave}
+            title="Back to meetings"
+            aria-label="Back to meetings"
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-[#e5e7eb] bg-[#f9f9f8] px-2.5 text-[12px] font-medium text-[#52525b] transition hover:bg-[#efeeec] hover:text-[#0f172a] dark:border-white/10 dark:bg-white/10 dark:text-zinc-200 dark:hover:bg-white/15 dark:hover:text-white"
+          >
+            <HIcon icon={ArrowLeft01Icon} size={14} />
+            <span className="hidden sm:inline">Meetings</span>
+          </button>
+          <span className="text-[#cbd5e1] dark:text-white/20">|</span>
           <span className="font-medium tabular-nums text-[#0f172a] dark:text-zinc-100">
             {clockLabel}
           </span>
@@ -1384,7 +1484,7 @@ export function MeetingRoom({
               <DropdownMenuItem onClick={() => setInfoOpen(true)}>
                 <HIcon icon={InformationCircleIcon} size={13.5} /> Meeting details
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={copyLink}>
+              <DropdownMenuItem onClick={() => void copyLink()}>
                 <HIcon icon={Copy01Icon} size={13.5} /> Copy meeting link
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => void shareRoom()}>
@@ -1393,27 +1493,31 @@ export function MeetingRoom({
               <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
                 <HIcon icon={Settings01Icon} size={13.5} /> Audio, video &amp; layout
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={toggleFullscreen}>
+              <DropdownMenuItem onClick={() => void toggleFullscreen()}>
                 <HIcon icon={isFullscreen ? Minimize01Icon : Maximize01Icon} size={13.5} />
                 {isFullscreen ? "Exit fullscreen" : "Fullscreen"}
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => remindMutation.mutate()}>
+              <DropdownMenuItem
+                disabled={remindMutation.isPending}
+                onClick={() => remindMutation.mutate()}
+              >
                 <HIcon icon={Mail01Icon} size={13.5} /> Send email reminder
               </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={handleLeave}>
+                <HIcon icon={ArrowLeft01Icon} size={13.5} /> Back to meetings
+              </DropdownMenuItem>
               {isHost && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={() => {
-                      if (confirm("End this meeting for everyone?")) {
-                        endMeetingMutation.mutate();
-                      }
-                    }}
-                    className="text-rose-600 focus:text-rose-600"
-                  >
-                    <HIcon icon={CallEnd02Icon} size={13.5} /> End meeting
-                  </DropdownMenuItem>
-                </>
+                <DropdownMenuItem
+                  onClick={() => {
+                    if (confirm("End this meeting for everyone?")) {
+                      endMeetingMutation.mutate();
+                    }
+                  }}
+                  className="text-rose-600 focus:text-rose-600"
+                >
+                  <HIcon icon={CallEnd02Icon} size={13.5} /> End meeting
+                </DropdownMenuItem>
               )}
             </DropdownMenuContent>
           </DropdownMenu>
@@ -1509,8 +1613,8 @@ export function MeetingRoom({
                   {sharing
                     ? "You are presenting"
                     : presenterPeer
-                    ? `${presenterPeer.name} is presenting`
-                    : `${spotlightPeer?.name || "Participant"}`}
+                      ? `${presenterPeer.name} is presenting`
+                      : `${spotlightPeer?.name || "Participant"}`}
                 </div>
               </div>
               {/* Stacked member strip (right side) */}
@@ -1520,6 +1624,13 @@ export function MeetingRoom({
                   .filter((p) => sharing || p.socketId !== spotlightPeer?.socketId)
                   .map((p) => renderRemoteTile(p, true))}
               </div>
+            </div>
+          ) : totalTiles === 1 ? (
+            <div
+              className="flex min-h-0 flex-1 items-center justify-center p-1 sm:p-2"
+              style={{ containerType: "size" }}
+            >
+              {renderLocalTile(false, true)}
             </div>
           ) : (
             <div className={cn("grid min-h-0 flex-1 gap-3", gridClass)}>
@@ -1554,8 +1665,8 @@ export function MeetingRoom({
                 {sideTab === "chat"
                   ? "Meeting chat"
                   : sideTab === "people"
-                  ? "People"
-                  : "Notes & action items"}
+                    ? "People"
+                    : "Notes & action items"}
               </span>
               <button
                 type="button"
@@ -2098,8 +2209,8 @@ export function MeetingRoom({
               !isHost && !hostState.allowMic
                 ? "Microphones disabled by host"
                 : micOn
-                ? "Mute"
-                : "Unmute"
+                  ? "Mute"
+                  : "Unmute"
             }
             className={cn(
               "flex h-10 w-10 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-45",
@@ -2131,8 +2242,8 @@ export function MeetingRoom({
               !isHost && !hostState.allowScreenShare
                 ? "Screen sharing disabled by host"
                 : sharing
-                ? "Stop presenting"
-                : "Share screen"
+                  ? "Stop presenting"
+                  : "Share screen"
             }
             className={cn(
               "flex h-10 w-10 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-45",
@@ -2373,6 +2484,9 @@ export function MeetingRoom({
                   Spotlight (left big)
                 </button>
               </div>
+              <p className="text-[11px] text-[#8b8f98]">
+                Single view keeps 16:9 ratio. Spotlight activates when others join or share.
+              </p>
             </div>
 
             <div className="flex items-center justify-between border-t border-[#e5e7eb] pt-3 text-[12px] text-[#71717a] dark:border-white/10 dark:text-zinc-400">
