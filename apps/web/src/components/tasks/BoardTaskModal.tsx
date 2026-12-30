@@ -7,8 +7,9 @@ import {
   Cancel01Icon,
   CheckListIcon,
   Comment01Icon,
+  Copy01Icon,
   Flag02Icon,
-  Link01Icon,
+  Tick02Icon,
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import {
@@ -28,8 +29,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Checkbox, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/primitives";
-import { DatePicker } from "@/components/ui/date-picker";
+import { DateRangePicker } from "@/components/ui/date-picker";
+import { ActionTooltip, TooltipProvider } from "@/components/ui/tooltip";
 import { UserAvatar } from "@/components/shared";
+import {
+  TaskDraftAttachments,
+  copyToClipboard,
+  uploadTaskDrafts,
+  type DraftLink,
+} from "@/components/tasks/TaskDraftAttachments";
 
 interface DraftCheckItem {
   id: string;
@@ -89,9 +97,12 @@ export function BoardTaskModal({
   const [projectId, setProjectId] = useState("");
   const [status, setStatus] = useState<TaskStatus>(defaultStatus);
   const [priority, setPriority] = useState<TaskPriority>("MEDIUM");
+  const [startDate, setStartDate] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
-  const [linkInput, setLinkInput] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [links, setLinks] = useState<DraftLink[]>([]);
+  const [copiedBoard, setCopiedBoard] = useState(false);
   const [chatNote, setChatNote] = useState("");
   const [checkInput, setCheckInput] = useState("");
   const [checklist, setChecklist] = useState<DraftCheckItem[]>([]);
@@ -102,8 +113,11 @@ export function BoardTaskModal({
       setDescription("");
       setStatus(defaultStatus);
       setPriority("MEDIUM");
+      setStartDate("");
       setDueDate("");
-      setLinkInput("");
+      setFiles([]);
+      setLinks([]);
+      setCopiedBoard(false);
       setChatNote("");
       setCheckInput("");
       setChecklist([]);
@@ -134,11 +148,6 @@ export function BoardTaskModal({
   const createMutation = useMutation({
     mutationFn: async () => {
       if (!projectId) throw new Error("Create a project first before adding tasks.");
-      const links = linkInput
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((raw) => (raw.startsWith("http://") || raw.startsWith("https://") ? raw : `https://${raw}`));
 
       const created = await api.post<TaskDTO>(`/workspaces/${wid}/tasks`, {
         projectId,
@@ -147,17 +156,16 @@ export function BoardTaskModal({
         status,
         priority,
         assigneeId: isTeam && canAssignAny ? assigneeId || user?.id : user?.id,
+        startDate: startDate || null,
         dueDate: dueDate || null,
       });
 
-      // Persist structured clickable links directly to PostgreSQL TaskLink table
-      for (const url of links) {
-        try {
-          await api.post(`/workspaces/${wid}/tasks/${created.id}/links`, { url });
-        } catch {
-          // ignore malformed single link without blocking task creation
-        }
-      }
+      const { failedFiles, failedLinks } = await uploadTaskDrafts(
+        wid!,
+        created.id,
+        files,
+        links
+      );
 
       // Persist checklist subtasks directly to PostgreSQL
       for (const item of checklist) {
@@ -179,10 +187,28 @@ export function BoardTaskModal({
         });
       }
 
-      return created;
+      return { created, failedFiles, failedLinks };
     },
-    onSuccess: () => {
-      toast.success("Task created");
+    onSuccess: ({ created, failedFiles, failedLinks }) => {
+      const taskUrl = `${window.location.origin}/app/tasks?project=${encodeURIComponent(
+        created.projectId
+      )}&task=${encodeURIComponent(created.id)}`;
+      if (failedFiles || failedLinks) {
+        toast.warning(
+          `Task created (${failedFiles} file(s), ${failedLinks} link(s) failed)`
+        );
+      } else {
+        toast.success(`Created ${created.code}`, {
+          action: {
+            label: "Copy link",
+            onClick: () => {
+              void copyToClipboard(taskUrl).then((ok) => {
+                if (ok) toast.success("Task link copied");
+              });
+            },
+          },
+        });
+      }
       qc.invalidateQueries({ queryKey: ["tasks", wid] });
       qc.invalidateQueries({ queryKey: ["projects", wid] });
       qc.invalidateQueries({ queryKey: ["activities", wid] });
@@ -192,21 +218,47 @@ export function BoardTaskModal({
     onError: (err: Error) => toast.error(err.message),
   });
 
+  const handleCopyBoardLink = async () => {
+    const pid = projectId || projects[0]?.id;
+    const url = pid
+      ? `${window.location.origin}/app/tasks?project=${encodeURIComponent(pid)}`
+      : `${window.location.origin}/app/tasks`;
+    const ok = await copyToClipboard(url);
+    if (!ok) {
+      toast.error("Could not copy link");
+      return;
+    }
+    setCopiedBoard(true);
+    toast.success("Board link copied");
+    window.setTimeout(() => setCopiedBoard(false), 1600);
+  };
+
   const selectedMember = members.find((m) => m.userId === assigneeId)?.user ?? user;
 
   return (
+    <TooltipProvider delayDuration={120} skipDelayDuration={200}>
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* Strictly zero-scroll clean compact modal */}
-      <DialogContent className="w-[calc(100%-2rem)] max-w-[680px] gap-0 overflow-hidden rounded-[16px] border border-[#e5e7eb] bg-white p-0 shadow-none dark:border-[#26262c] dark:bg-[#111114]">
-        <div className="flex items-center justify-between border-b border-[#eceef1] px-5 py-3.5 dark:border-[#232327]">
+      <DialogContent className="w-[calc(100%-2rem)] max-w-[700px] gap-0 overflow-hidden rounded-[16px] border border-[#e5e7eb] bg-white p-0 shadow-none dark:border-[#26262c] dark:bg-[#111114]">
+        <div className="flex h-12 items-center justify-between border-b border-[#eceef1] pl-5 pr-12 dark:border-[#232327]">
           <div className="flex items-center gap-2.5">
-            <DialogTitle className="text-[15px] font-semibold tracking-[-0.01em] text-[#0f172a] dark:text-white">
+            <DialogTitle className="text-[14.5px] font-semibold tracking-[-0.01em] text-[#0f172a] dark:text-white">
               Create Task
             </DialogTitle>
-            <span className="rounded-full bg-[#f2f3f5] px-2 py-0.5 text-[11px] font-medium text-[#52525b] dark:bg-[#1e1e24] dark:text-[#d4d4d8]">
+            <span className="rounded-full bg-[#f2f3f5] px-2 py-0.5 text-[10.5px] font-medium text-[#52525b] dark:bg-[#1e1e24] dark:text-[#d4d4d8]">
               {BOARD_STATUSES.find((s) => s.value === status)?.label ?? status}
             </span>
           </div>
+          <ActionTooltip label={copiedBoard ? "Copied" : "Copy board link"} side="left">
+            <button
+              type="button"
+              aria-label="Copy board link"
+              onClick={() => void handleCopyBoardLink()}
+              className="flex h-7 w-7 items-center justify-center rounded-[7px] text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:hover:bg-[#1e1e24] dark:hover:text-white"
+            >
+              <HIcon icon={copiedBoard ? Tick02Icon : Copy01Icon} size={14} />
+            </button>
+          </ActionTooltip>
         </div>
 
         <form
@@ -373,14 +425,22 @@ export function BoardTaskModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-[#52525b] dark:text-[#a1a1aa]">
-                    <HIcon icon={Calendar01Icon} size={12} />
-                    Due date
-                  </label>
-                  <DatePicker value={dueDate} onChange={setDueDate} />
-                </div>
+              <div>
+                <label className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-[#52525b] dark:text-[#a1a1aa]">
+                  <HIcon icon={Calendar01Icon} size={12} />
+                  Start → End date
+                </label>
+                <DateRangePicker
+                  startDate={startDate}
+                  endDate={dueDate}
+                  onChange={(s, e) => {
+                    setStartDate(s);
+                    setDueDate(e);
+                  }}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-2">
                 <div>
                   <label className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-[#52525b] dark:text-[#a1a1aa]">
                     <HIcon icon={Flag02Icon} size={12} />
@@ -435,18 +495,12 @@ export function BoardTaskModal({
                 </div>
               )}
 
-              <div>
-                <label className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-[#52525b] dark:text-[#a1a1aa]">
-                  <HIcon icon={Link01Icon} size={12} />
-                  Links
-                </label>
-                <input
-                  value={linkInput}
-                  onChange={(e) => setLinkInput(e.target.value)}
-                  placeholder="https://... (comma separated)"
-                  className="h-8 w-full rounded-[9px] border border-[#e2e5ea] bg-white px-2.5 text-[12px] outline-none placeholder:text-[#a3aab5] focus:border-[#a1a1aa] focus:ring-1 focus:ring-[#a1a1aa]/30 dark:border-[#27272c] dark:bg-[#17171b] dark:text-white"
-                />
-              </div>
+              <TaskDraftAttachments
+                files={files}
+                onFilesChange={setFiles}
+                links={links}
+                onLinksChange={setLinks}
+              />
 
               <div>
                 <label className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-[#52525b] dark:text-[#a1a1aa]">
@@ -482,5 +536,6 @@ export function BoardTaskModal({
         </form>
       </DialogContent>
     </Dialog>
+    </TooltipProvider>
   );
 }

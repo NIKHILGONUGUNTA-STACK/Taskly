@@ -20,7 +20,7 @@ import {
   requireWorkspaceMember,
   validateBody,
 } from "../../middleware/index.js";
-import { emitToUser, emitToWorkspace } from "../../realtime/socket.js";
+import { emitToUser, emitToWorkspace, notifyMeetingEnded } from "../../realtime/socket.js";
 
 const meetingInclude = {
   project: { select: { id: true, name: true, key: true, color: true } },
@@ -219,6 +219,20 @@ meetingRouter.patch(
       where: { id: req.params.mid, workspaceId: req.workspaceId! },
     });
     if (!existing) throw AppError.notFound("Meeting not found");
+    const isHostOrAdmin =
+      existing.organizerId === req.user!.id ||
+      req.workspaceRole === "OWNER" ||
+      req.workspaceRole === "ADMIN";
+    if (
+      (req.body.status === "ENDED" ||
+        req.body.status === "CANCELLED" ||
+        req.body.title !== undefined ||
+        req.body.startTime !== undefined ||
+        req.body.endTime !== undefined) &&
+      !isHostOrAdmin
+    ) {
+      throw AppError.forbidden("Only the meeting host or an admin can modify this meeting");
+    }
     const updated = await prisma.meeting.update({
       where: { id: existing.id },
       data: {
@@ -228,6 +242,9 @@ meetingRouter.patch(
       },
       include: meetingInclude,
     });
+    if (req.body.status === "ENDED" || req.body.status === "CANCELLED") {
+      notifyMeetingEnded(updated.roomCode);
+    }
     res.json(serializeMeeting(updated));
   })
 );
@@ -237,10 +254,83 @@ meetingRouter.delete(
   requireWorkspaceMember,
   requirePermission("meetings:create"),
   asyncHandler(async (req, res) => {
-    await prisma.meeting.deleteMany({
+    const existing = await prisma.meeting.findFirst({
       where: { id: req.params.mid, workspaceId: req.workspaceId! },
     });
+    if (!existing) throw AppError.notFound("Meeting not found");
+    const isHostOrAdmin =
+      existing.organizerId === req.user!.id ||
+      req.workspaceRole === "OWNER" ||
+      req.workspaceRole === "ADMIN";
+    if (!isHostOrAdmin) {
+      throw AppError.forbidden("Only the meeting host or an admin can delete this meeting");
+    }
+    notifyMeetingEnded(existing.roomCode);
+    await prisma.meeting.delete({ where: { id: existing.id } });
     res.json({ ok: true });
+  })
+);
+
+meetingRouter.post(
+  "/:wid/meetings/:mid/invite",
+  requireWorkspaceMember,
+  requirePermission("meetings:join"),
+  asyncHandler(async (req, res) => {
+    const meeting = await prisma.meeting.findFirst({
+      where: { id: req.params.mid, workspaceId: req.workspaceId! },
+      include: meetingInclude,
+    });
+    if (!meeting) throw AppError.notFound("Meeting not found");
+    const isHostOrAdmin =
+      meeting.organizerId === req.user!.id ||
+      req.workspaceRole === "OWNER" ||
+      req.workspaceRole === "ADMIN";
+    if (!isHostOrAdmin) {
+      throw AppError.forbidden("Only the meeting host or an admin can invite participants");
+    }
+    const targetUserId = typeof req.body?.userId === "string" ? req.body.userId : "";
+    if (!targetUserId) throw AppError.badRequest("userId is required");
+    const wsMember = await prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId: req.workspaceId!, userId: targetUserId } },
+      include: { user: { select: userSummarySelect } },
+    });
+    if (!wsMember) throw AppError.badRequest("User is not a member of this workspace");
+
+    await prisma.meetingParticipant.upsert({
+      where: { meetingId_userId: { meetingId: meeting.id, userId: targetUserId } },
+      update: { rsvp: "ACCEPTED" },
+      create: { meetingId: meeting.id, userId: targetUserId, rsvp: "ACCEPTED" },
+    });
+
+    const webBase = allowedOrigins[0] || "http://localhost:5173";
+    const joinUrl = `${webBase}/app/meetings?room=${encodeURIComponent(meeting.roomCode)}`;
+    if (targetUserId !== req.user!.id) {
+      const item = await prisma.inboxItem.create({
+        data: {
+          workspaceId: req.workspaceId!,
+          recipientId: targetUserId,
+          actorId: req.user!.id,
+          type: "MEETING",
+          title: `Invited to join: ${meeting.title}`,
+          subtitle: meeting.startTime.toUTCString().replace("GMT", "UTC"),
+          body: `Join link: ${joinUrl}`,
+          meetingId: meeting.id,
+        },
+        include: { actor: { select: userSummarySelect } },
+      });
+      emitToUser(targetUserId, "inbox:new", item);
+      void sendEmail({
+        to: wsMember.user.email,
+        subject: `Invite: ${meeting.title}`,
+        text: `Hi ${wsMember.user.name},\n${req.user!.name} invited you to "${meeting.title}".\nJoin: ${joinUrl}`,
+      }).catch(() => {});
+    }
+
+    const updated = await prisma.meeting.findUnique({
+      where: { id: meeting.id },
+      include: meetingInclude,
+    });
+    res.json(serializeMeeting(updated!));
   })
 );
 

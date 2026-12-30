@@ -8,6 +8,7 @@ import {
   Archive02Icon,
   ArchiveRestoreIcon,
   ArrowDown01Icon,
+  ArrowLeft01Icon,
   ArrowRight01Icon,
   AtIcon,
   Building02Icon,
@@ -116,6 +117,9 @@ export interface OutletContextValue {
   openTask: (taskId: string) => void;
   openQuickTask: (defaults?: { projectId?: string; dueDate?: string }) => void;
   openCreateProject: () => void;
+  setSidebarOpen: (open: boolean) => void;
+  sidebarOpen: boolean;
+  setMeetingActive: (active: boolean) => void;
   searchQuery: string;
 }
 
@@ -340,6 +344,8 @@ export function AppShell() {
   const [dmOpen, setDmOpen] = useState(false);
 
   const [quickTaskOpen, setQuickTaskOpen] = useState(false);
+  const [meetingActive, setMeetingActive] = useState(false);
+  const [headerPeek, setHeaderPeek] = useState(false);
   const [quickTaskDefaults, setQuickTaskDefaults] = useState<{
     projectId?: string;
     dueDate?: string;
@@ -2944,9 +2950,27 @@ export function AppShell() {
 
       {/* Main Content Area — flush with sidebar on desktop, single rounded card with internal header border-b */}
       <div className="flex min-w-0 flex-1 overflow-hidden p-[5px] lg:pl-0">
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[16px] border border-[#e6e7eb] bg-white dark:border-[#232327] dark:bg-[#111114]">
-          {/* Crisp Header with single grey bottom divider */}
-          <header className="flex h-[54px] shrink-0 items-center justify-between gap-3 border-b border-[#e6e7eb] px-4 lg:px-5 dark:border-[#232327]">
+        <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-[16px] border border-[#e6e7eb] bg-white dark:border-[#232327] dark:bg-[#111114]">
+          {/* Invisible hover strip to reveal header during live meetings */}
+          {meetingActive && (
+            <div
+              onMouseEnter={() => setHeaderPeek(true)}
+              className="absolute left-0 right-0 top-0 z-30 h-3"
+            />
+          )}
+          {/* Crisp Header — collapses during live meetings and drops down smoothly on top-edge hover */}
+          <header
+            onMouseLeave={() => {
+              if (meetingActive) setHeaderPeek(false);
+            }}
+            className={cn(
+              "flex h-[54px] shrink-0 items-center justify-between gap-3 border-b border-[#e6e7eb] bg-white px-4 transition-all duration-200 lg:px-5 dark:border-[#232327] dark:bg-[#111114]",
+              meetingActive &&
+                (headerPeek
+                  ? "absolute left-0 right-0 top-0 z-40 translate-y-0 opacity-100"
+                  : "pointer-events-none absolute left-0 right-0 top-0 z-40 -translate-y-full opacity-0")
+            )}
+          >
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
@@ -2956,6 +2980,24 @@ export function AppShell() {
             >
               <HIcon icon={Menu01Icon} size={15} />
             </button>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => navigate(-1)}
+                aria-label="Go back"
+                className="flex h-7 w-7 items-center justify-center rounded-[7px] text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#1c1c22] dark:hover:text-white"
+              >
+                <HIcon icon={ArrowLeft01Icon} size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate(1)}
+                aria-label="Go forward"
+                className="flex h-7 w-7 items-center justify-center rounded-[7px] text-[#71717a] transition hover:bg-[#f2f3f5] hover:text-[#0f172a] dark:text-[#a1a1aa] dark:hover:bg-[#1c1c22] dark:hover:text-white"
+              >
+                <HIcon icon={ArrowRight01Icon} size={14} />
+              </button>
+            </div>
             <span className="shrink-0 text-[13.5px] font-medium text-[#52525b] dark:text-[#a1a1aa]">
               {pageTitle}
             </span>
@@ -3055,7 +3097,7 @@ export function AppShell() {
           <main
             className={cn(
               "flex-1",
-              location.pathname === "/app/chat"
+              location.pathname === "/app/chat" || meetingActive
                 ? "overflow-hidden"
                 : "overflow-y-auto px-5 py-5 lg:px-6"
             )}
@@ -3069,6 +3111,15 @@ export function AppShell() {
                     setQuickTaskOpen(true);
                   },
                   openCreateProject: () => setProjOpen(true),
+                  setSidebarOpen: (open: boolean) => {
+                    setSuppressHover(!open);
+                    setPanelOpen(open);
+                  },
+                  sidebarOpen: panelOpen,
+                  setMeetingActive: (active: boolean) => {
+                    setMeetingActive(active);
+                    if (!active) setHeaderPeek(false);
+                  },
                   searchQuery,
                 } satisfies OutletContextValue
               }

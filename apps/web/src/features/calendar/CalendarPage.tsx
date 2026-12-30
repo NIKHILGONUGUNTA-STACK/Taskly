@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   addDays,
@@ -54,6 +54,110 @@ type CalView = "day" | "week" | "month";
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i);
 const HOUR_HEIGHT = 52;
+
+const CALENDAR_PALETTE = [
+  "#0b6ef6",
+  "#10b981",
+  "#f59e0b",
+  "#8b5cf6",
+  "#ef4444",
+  "#06b6d4",
+  "#ec4899",
+  "#f97316",
+  "#14b8a6",
+  "#6366f1",
+  "#84cc16",
+  "#e11d48",
+] as const;
+
+interface PositionedEvent {
+  ev: CalendarEventDTO;
+  color: string;
+  startMins: number;
+  endMins: number;
+  col: number;
+  totalCols: number;
+}
+
+function getTimedRange(ev: CalendarEventDTO, useUtc: boolean): { startMins: number; endMins: number } {
+  let startMins = 0;
+  let durationMins = 45;
+  if (ev.kind === "MEETING") {
+    const p = getEventParts(ev.start, useUtc);
+    startMins = p.hour * 60 + p.minute;
+    if (ev.end) {
+      const diff = (new Date(ev.end).getTime() - new Date(ev.start).getTime()) / 60000;
+      durationMins = Math.max(30, Math.min(diff, 24 * 60 - startMins));
+    } else {
+      durationMins = 60;
+    }
+  } else if (ev.meta) {
+    const [hh, mm] = ev.meta.split(":").map(Number);
+    if (!Number.isNaN(hh)) {
+      startMins = hh * 60 + (Number.isNaN(mm) ? 0 : mm);
+      durationMins = 50;
+    }
+  }
+  return { startMins, endMins: Math.min(24 * 60, startMins + durationMins) };
+}
+
+function layoutDayEvents(
+  items: CalendarEventDTO[],
+  colorMap: Map<string, string>,
+  useUtc: boolean
+): PositionedEvent[] {
+  const sorted = items
+    .map((ev) => ({ ev, ...getTimedRange(ev, useUtc) }))
+    .sort((a, b) => a.startMins - b.startMins || b.endMins - a.endMins);
+
+  const result: PositionedEvent[] = [];
+  let cluster: { ev: CalendarEventDTO; startMins: number; endMins: number; col: number }[] = [];
+  let clusterEnd = -1;
+  let colEnds: number[] = [];
+
+  const flush = () => {
+    if (cluster.length === 0) return;
+    const totalCols = Math.max(1, colEnds.length);
+    for (const c of cluster) {
+      result.push({
+        ...c,
+        color: colorMap.get(c.ev.id) ?? c.ev.color,
+        totalCols,
+      });
+    }
+    cluster = [];
+    colEnds = [];
+    clusterEnd = -1;
+  };
+
+  for (const item of sorted) {
+    if (cluster.length > 0 && item.startMins >= clusterEnd) {
+      flush();
+    }
+    let col = colEnds.findIndex((end) => end <= item.startMins);
+    if (col === -1) {
+      col = colEnds.length;
+      colEnds.push(item.endMins);
+    } else {
+      colEnds[col] = item.endMins;
+    }
+    clusterEnd = Math.max(clusterEnd, item.endMins);
+    cluster.push({ ...item, col });
+  }
+  flush();
+  return result;
+}
+
+function buildSplitBackground(colors: string[], alphaHex: string): string | undefined {
+  if (colors.length === 0) return undefined;
+  if (colors.length === 1) return `${colors[0]}${alphaHex}`;
+  const step = 100 / colors.length;
+  const stops = colors.map(
+    (c, i) =>
+      `${c}${alphaHex} ${(i * step).toFixed(2)}%, ${c}${alphaHex} ${((i + 1) * step).toFixed(2)}%`
+  );
+  return `linear-gradient(90deg, ${stops.join(", ")})`;
+}
 
 function HIcon({
   icon,
@@ -121,8 +225,10 @@ function formatShortTime(iso: string, useUtc: boolean): string {
 
 export function CalendarPage() {
   const { activeWorkspace, onlineUserIds } = useAuth();
+  const { darkMode } = useAuth();
   const { openTask } = useOutletContext<OutletContextValue>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const qc = useQueryClient();
 
   const wid = activeWorkspace?.workspaceId;
@@ -140,9 +246,23 @@ export function CalendarPage() {
   const [selectedPeople, setSelectedPeople] = useState<string[]>([]);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [createTab, setCreateTab] = useState<"event" | "task" | "schedule">("event");
   const [slotDate, setSlotDate] = useState(() => new Date());
   const [slotHour, setSlotHour] = useState(9);
   const [detailEvent, setDetailEvent] = useState<CalendarEventDTO | null>(null);
+
+  useEffect(() => {
+    if (searchParams.get("schedule") === "1") {
+      const nowD = new Date();
+      setSlotDate(nowD);
+      setSlotHour(Math.min(22, nowD.getHours() + 1));
+      setCreateTab("schedule");
+      setCreateOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete("schedule");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
   const scrolledOnceRef = useRef(false);
@@ -203,6 +323,32 @@ export function CalendarPage() {
       return true;
     });
   }, [events, showMeetings, showTasks, showMilestones, isTeam, selectedPeople]);
+
+  // Assign a distinct color to every event so overlapping/sibling boxes never duplicate colors
+  const eventColorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    const used = new Set<string>();
+    const sorted = [...filteredEvents].sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
+    for (const ev of sorted) {
+      const preferred = (ev.color || "").toLowerCase();
+      if (preferred && !used.has(preferred)) {
+        map.set(ev.id, ev.color);
+        used.add(preferred);
+        continue;
+      }
+      const nextFree = CALENDAR_PALETTE.find((c) => !used.has(c.toLowerCase()));
+      if (nextFree) {
+        map.set(ev.id, nextFree);
+        used.add(nextFree.toLowerCase());
+      } else {
+        const fallback = CALENDAR_PALETTE[map.size % CALENDAR_PALETTE.length];
+        map.set(ev.id, fallback);
+      }
+    }
+    return map;
+  }, [filteredEvents]);
+
+  const getEvColor = (ev: CalendarEventDTO) => eventColorMap.get(ev.id) ?? ev.color;
 
   const deleteMeetingMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/workspaces/${wid}/meetings/${id}`),
@@ -276,6 +422,7 @@ export function CalendarPage() {
   const openSlot = (day: Date, hour: number) => {
     setSlotDate(day);
     setSlotHour(hour);
+    setCreateTab("event");
     setCreateOpen(true);
   };
 
@@ -583,15 +730,30 @@ export function CalendarPage() {
                 );
                 const isToday = isSameDay(day, now);
                 const inMonth = isSameMonth(day, selectedDate);
+                const dayColors = Array.from(
+                  new Set(dayEvents.map((ev) => getEvColor(ev)))
+                );
+                const monthBarBg = buildSplitBackground(dayColors, "");
+                const dayTintBg = buildSplitBackground(
+                  dayColors,
+                  darkMode ? "22" : "14"
+                );
                 return (
                   <div
                     key={day.toISOString()}
                     onClick={() => openSlot(day, 9)}
+                    style={dayTintBg ? { background: dayTintBg } : undefined}
                     className={cn(
-                      "min-h-[104px] cursor-pointer border-b border-r border-[#eceef1] p-1.5 transition hover:bg-[#fafafa] dark:border-[#1f1f25] dark:hover:bg-[#16161b]",
+                      "relative min-h-[104px] cursor-pointer border-b border-r border-[#eceef1] p-1.5 transition hover:brightness-[0.98] dark:border-[#1f1f25]",
                       !inMonth && "opacity-45"
                     )}
                   >
+                    {monthBarBg && (
+                      <div
+                        className="absolute left-0 right-0 top-0 h-[3px]"
+                        style={{ background: monthBarBg }}
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={(e) => {
@@ -617,7 +779,7 @@ export function CalendarPage() {
                             e.stopPropagation();
                             handleEventClick(ev);
                           }}
-                          style={{ backgroundColor: ev.color }}
+                          style={{ backgroundColor: getEvColor(ev) }}
                           className="block w-full truncate rounded-[5px] px-1.5 py-0.5 text-left text-[10.5px] font-medium text-white"
                         >
                           {ev.kind === "MEETING" ? `${formatShortTime(ev.start, useUtc)} ` : ""}
@@ -715,7 +877,7 @@ export function CalendarPage() {
                             e.stopPropagation();
                             handleEventClick(ev);
                           }}
-                          style={{ backgroundColor: ev.color }}
+                          style={{ backgroundColor: getEvColor(ev) }}
                           className="block w-full truncate rounded-[4px] px-1.5 py-0.5 text-left text-[10px] font-medium text-white"
                         >
                           {ev.title}
@@ -756,7 +918,7 @@ export function CalendarPage() {
                   ))}
                 </div>
 
-                {/* Day columns with clickable empty hour boxes + positioned events */}
+                {/* Day columns with clickable colored/split hour boxes + side-by-side events */}
                 {visibleDays.map((day) => {
                   const isToday = isSameDay(day, now);
                   const timedEvents = filteredEvents.filter(
@@ -764,20 +926,39 @@ export function CalendarPage() {
                       (ev.kind === "MEETING" || isTimedTask(ev)) &&
                       matchesDay(ev.start, day, useUtc)
                   );
+                  const positioned = layoutDayEvents(timedEvents, eventColorMap, useUtc);
                   return (
                     <div
                       key={day.toISOString()}
                       className="relative border-r border-[#eceef1] last:border-r-0 dark:border-[#232327]"
                     >
-                      {/* Empty clickable hour slots */}
-                      {HOURS.map((h) => (
-                        <div
-                          key={h}
-                          onClick={() => openSlot(day, h)}
-                          style={{ height: `${HOUR_HEIGHT}px` }}
-                          className="cursor-pointer border-b border-[#f0f1f4] transition-colors hover:bg-[#f5f8ff] dark:border-[#1c1c22] dark:hover:bg-[#191d28]"
-                        />
-                      ))}
+                      {/* Hour boxes — tinted with event color, or divided into distinct colors when 2+ overlap */}
+                      {HOURS.map((h) => {
+                        const hStart = h * 60;
+                        const hEnd = (h + 1) * 60;
+                        const coveringColors = Array.from(
+                          new Set(
+                            positioned
+                              .filter((p) => p.startMins < hEnd && p.endMins > hStart)
+                              .map((p) => p.color)
+                          )
+                        );
+                        const boxBg = buildSplitBackground(
+                          coveringColors,
+                          darkMode ? "30" : "1f"
+                        );
+                        return (
+                          <div
+                            key={h}
+                            onClick={() => openSlot(day, h)}
+                            style={{
+                              height: `${HOUR_HEIGHT}px`,
+                              ...(boxBg ? { background: boxBg } : {}),
+                            }}
+                            className="cursor-pointer border-b border-[#f0f1f4] transition-colors hover:brightness-[0.97] dark:border-[#1c1c22]"
+                          />
+                        );
+                      })}
 
                       {/* Current time indicator */}
                       {isToday && (
@@ -790,29 +971,12 @@ export function CalendarPage() {
                         </div>
                       )}
 
-                      {/* Positioned timed chips */}
-                      {timedEvents.map((ev) => {
-                        let startMins = 0;
-                        let durationMins = 45;
-                        if (ev.kind === "MEETING") {
-                          const p = getEventParts(ev.start, useUtc);
-                          startMins = p.hour * 60 + p.minute;
-                          if (ev.end) {
-                            const diff =
-                              (new Date(ev.end).getTime() -
-                                new Date(ev.start).getTime()) /
-                              60000;
-                            durationMins = Math.max(25, Math.min(diff, 24 * 60 - startMins));
-                          }
-                        } else if (ev.meta) {
-                          const [hh, mm] = ev.meta.split(":").map(Number);
-                          if (!Number.isNaN(hh)) {
-                            startMins = hh * 60 + (Number.isNaN(mm) ? 0 : mm);
-                            durationMins = 40;
-                          }
-                        }
-                        const top = (startMins / 60) * HOUR_HEIGHT;
-                        const height = Math.max((durationMins / 60) * HOUR_HEIGHT - 2, 24);
+                      {/* Side-by-side positioned timed chips (no overlap, unique colors) */}
+                      {positioned.map(({ ev, color, startMins, endMins, col, totalCols }) => {
+                        const top = (startMins / 60) * HOUR_HEIGHT + 1;
+                        const height = Math.max(((endMins - startMins) / 60) * HOUR_HEIGHT - 3, 24);
+                        const leftPct = (col / totalCols) * 100;
+                        const widthPct = 100 / totalCols;
 
                         return (
                           <button
@@ -825,9 +989,11 @@ export function CalendarPage() {
                             style={{
                               top: `${top}px`,
                               height: `${height}px`,
-                              backgroundColor: ev.color,
+                              left: `calc(${leftPct}% + 2px)`,
+                              width: `calc(${widthPct}% - 4px)`,
+                              backgroundColor: color,
                             }}
-                            className="absolute left-1 right-1.5 z-10 flex flex-col overflow-hidden rounded-[6px] px-2 py-1 text-left text-white transition hover:brightness-95"
+                            className="absolute z-10 flex flex-col overflow-hidden rounded-[6px] px-2 py-1 text-left text-white ring-1 ring-white/40 transition hover:brightness-95 dark:ring-black/30"
                           >
                             <span className="truncate text-[11px] font-semibold leading-tight">
                               {ev.title}
@@ -859,6 +1025,7 @@ export function CalendarPage() {
         onOpenChange={setCreateOpen}
         initialDate={slotDate}
         initialHour={slotHour}
+        initialTab={createTab}
         useUtc={useUtc}
         projects={activeProjects}
         members={members}
@@ -880,7 +1047,7 @@ export function CalendarPage() {
                 <div className="flex items-center gap-2">
                   <span
                     className="h-3 w-3 shrink-0 rounded-[4px]"
-                    style={{ backgroundColor: detailEvent.color }}
+                    style={{ backgroundColor: getEvColor(detailEvent) }}
                   />
                   <DialogTitle className="truncate">{detailEvent.title}</DialogTitle>
                 </div>
