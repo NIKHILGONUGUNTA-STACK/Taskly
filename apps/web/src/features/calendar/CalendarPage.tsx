@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useOutletContext } from "react-router-dom";
+import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   addDays,
@@ -228,6 +228,7 @@ export function CalendarPage() {
   const { darkMode } = useAuth();
   const { openTask } = useOutletContext<OutletContextValue>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const qc = useQueryClient();
 
   const wid = activeWorkspace?.workspaceId;
@@ -245,9 +246,23 @@ export function CalendarPage() {
   const [selectedPeople, setSelectedPeople] = useState<string[]>([]);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [createTab, setCreateTab] = useState<"event" | "task" | "schedule">("event");
   const [slotDate, setSlotDate] = useState(() => new Date());
   const [slotHour, setSlotHour] = useState(9);
   const [detailEvent, setDetailEvent] = useState<CalendarEventDTO | null>(null);
+
+  useEffect(() => {
+    if (searchParams.get("schedule") === "1") {
+      const nowD = new Date();
+      setSlotDate(nowD);
+      setSlotHour(Math.min(22, nowD.getHours() + 1));
+      setCreateTab("schedule");
+      setCreateOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete("schedule");
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
 
   const gridScrollRef = useRef<HTMLDivElement | null>(null);
   const scrolledOnceRef = useRef(false);
@@ -407,6 +422,7 @@ export function CalendarPage() {
   const openSlot = (day: Date, hour: number) => {
     setSlotDate(day);
     setSlotHour(hour);
+    setCreateTab("event");
     setCreateOpen(true);
   };
 
@@ -1009,6 +1025,7 @@ export function CalendarPage() {
         onOpenChange={setCreateOpen}
         initialDate={slotDate}
         initialHour={slotHour}
+        initialTab={createTab}
         useUtc={useUtc}
         projects={activeProjects}
         members={members}

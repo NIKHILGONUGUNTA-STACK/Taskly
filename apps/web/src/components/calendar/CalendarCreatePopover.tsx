@@ -86,6 +86,7 @@ export function CalendarCreatePopover({
   onOpenChange,
   initialDate,
   initialHour,
+  initialTab = "event",
   useUtc,
   projects,
   members,
@@ -96,6 +97,7 @@ export function CalendarCreatePopover({
   onOpenChange: (open: boolean) => void;
   initialDate: Date;
   initialHour: number;
+  initialTab?: CreateTab;
   useUtc: boolean;
   projects: ProjectDTO[];
   members: WorkspaceMemberDTO[];
@@ -128,7 +130,7 @@ export function CalendarCreatePopover({
 
   useEffect(() => {
     if (open && !prevOpenRef.current) {
-      setTab("event");
+      setTab(initialTab);
       setTitle("");
       setLocation("");
       setDescription("");
@@ -149,7 +151,7 @@ export function CalendarCreatePopover({
       setDurationMins(30);
     }
     prevOpenRef.current = open;
-  }, [open, initialDate, initialHour, projects, user?.id]);
+  }, [open, initialDate, initialHour, initialTab, projects, user?.id]);
 
   // If projects finish loading while modal is open on Task tab, select the first one automatically
   useEffect(() => {

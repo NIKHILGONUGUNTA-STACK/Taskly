@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   addDays,
@@ -39,8 +39,8 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared";
+import { MeetingLinkModal } from "@/components/meetings/MeetingLinkModal";
 import { MeetingRoom } from "@/components/meetings/MeetingRoom";
-import { ScheduleMeetingModal } from "@/components/meetings/ScheduleMeetingModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -82,20 +82,20 @@ function extractRoomCode(input: string): string {
 
 export function MeetingsPage() {
   const { activeWorkspace, user, onlineUserIds, can } = useAuth();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const qc = useQueryClient();
   const wid = activeWorkspace?.workspaceId;
   const isTeam = activeWorkspace?.type === "TEAM";
 
   const roomParam = params.get("room") || "";
+  const isInstantParam = params.get("instant") === "1";
   const [mode, setMode] = useState<LobbyMode>("meetings");
   const [filter, setFilter] = useState<MeetingFilter>("upcoming");
   const [selectedDay, setSelectedDay] = useState<Date>(() => new Date());
   const [joinCode, setJoinCode] = useState("");
-  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [linkModalOpen, setLinkModalOpen] = useState(false);
   const [linkPreviewMeeting, setLinkPreviewMeeting] = useState<MeetingDTO | null>(null);
-
-  const scheduleDate = useMemo(() => selectedDay, [selectedDay]);
 
   const { data: meetings = [], isLoading } = useQuery({
     queryKey: ["meetings", wid],
@@ -149,9 +149,9 @@ export function MeetingsPage() {
       qc.invalidateQueries({ queryKey: ["calendar", wid] });
       if (openLinkOnly) {
         setLinkPreviewMeeting(res);
-        setScheduleOpen(true);
+        setLinkModalOpen(true);
       } else {
-        setParams({ room: res.roomCode });
+        setParams({ room: res.roomCode, instant: "1" });
       }
     },
     onError: (err: Error) => toast.error(err.message),
@@ -217,9 +217,11 @@ export function MeetingsPage() {
         meeting={activeMeeting}
         projects={activeProjects}
         wsMembers={members}
+        isInstant={isInstantParam}
         onLeave={() => {
           const next = new URLSearchParams(params);
           next.delete("room");
+          next.delete("instant");
           setParams(next);
         }}
       />
@@ -306,7 +308,7 @@ export function MeetingsPage() {
                   New
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56 border-[#e5e7eb] shadow-none dark:border-[#27272c]">
+              <DropdownMenuContent align="end" className="w-60 border-[#e5e7eb] shadow-none dark:border-[#27272c]">
                 <DropdownMenuItem
                   onClick={() =>
                     startInstantMutation.mutate({
@@ -315,17 +317,22 @@ export function MeetingsPage() {
                     })
                   }
                 >
-                  <HIcon icon={Link01Icon} size={14} className="text-[#0b6ef6]" />
-                  Create a meeting link
+                  <HIcon icon={Link01Icon} size={14} />
+                  Create a meeting for later
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onClick={() => {
-                    setLinkPreviewMeeting(null);
-                    setScheduleOpen(true);
-                  }}
+                  onClick={() =>
+                    startInstantMutation.mutate({ title: "Instant meeting" })
+                  }
+                >
+                  <HIcon icon={Video01Icon} size={14} className="text-[#0b6ef6]" />
+                  Start an instant meeting
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => navigate("/app/calendar?schedule=1")}
                 >
                   <HIcon icon={Calendar03Icon} size={14} />
-                  Schedule meeting
+                  Schedule in Calendar
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -554,10 +561,9 @@ export function MeetingsPage() {
               {can("meetings:create") && (
                 <Button
                   size="sm"
-                  onClick={() => {
-                    setLinkPreviewMeeting(null);
-                    setScheduleOpen(true);
-                  }}
+                  onClick={() =>
+                    startInstantMutation.mutate({ title: "Instant meeting" })
+                  }
                   className="mt-4 h-9 gap-1.5 rounded-full bg-[#0b6ef6] px-5 text-[12.5px] text-white hover:bg-[#095bd1]"
                 >
                   <HIcon icon={PlusSignIcon} size={14} />
@@ -717,17 +723,15 @@ export function MeetingsPage() {
         </div>
       )}
 
-      <ScheduleMeetingModal
-        open={scheduleOpen}
+      <MeetingLinkModal
+        open={linkModalOpen}
         onOpenChange={(open) => {
-          setScheduleOpen(open);
+          setLinkModalOpen(open);
           if (!open) setLinkPreviewMeeting(null);
         }}
-        projects={activeProjects}
+        meeting={linkPreviewMeeting}
         members={members}
         isTeam={isTeam}
-        initialDate={scheduleDate}
-        createdMeetingOnly={linkPreviewMeeting}
         onJoinMeeting={(code) => setParams({ room: code })}
       />
     </div>
