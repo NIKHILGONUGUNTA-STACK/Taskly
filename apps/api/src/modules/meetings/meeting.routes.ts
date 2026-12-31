@@ -11,6 +11,7 @@ import { prisma } from "../../config/prisma.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
 import { parseOptionalDate } from "../../core/jwt.js";
+import { meetingInviteEmail, meetingReminderEmail } from "../../core/email-templates.js";
 import { sendEmail } from "../../core/mailer.js";
 import { userSummarySelect } from "../../core/serializers.js";
 import { dispatchWebhookEvent } from "../../core/webhooks.js";
@@ -163,27 +164,20 @@ meetingRouter.post(
       const webBase = allowedOrigins[0] || "http://localhost:5173";
       const joinUrl = `${webBase}/app/meetings?room=${encodeURIComponent(meeting.roomCode)}`;
       const timeLabel = `${meeting.startTime.toUTCString().replace("GMT", "UTC")} – ${meeting.endTime.toUTCString().replace("GMT", "UTC")}`;
-      const reminderNote =
-        data.reminderMinutes !== undefined && data.reminderMinutes !== null
-          ? `Reminder preference: ${data.reminderMinutes === 0 ? "at start time" : `${data.reminderMinutes} min before`}.`
-          : "";
       for (const p of meeting.participants) {
         if (p.user.id === req.user!.id && participants.length > 1) continue;
-        void sendEmail({
-          to: p.user.email,
-          subject: `Invite: ${meeting.title}`,
-          text: [
-            `Hi ${p.user.name},`,
-            `${req.user!.name} scheduled "${meeting.title}".`,
-            `When: ${timeLabel}`,
-            meeting.agenda ? `Agenda: ${meeting.agenda}` : "",
-            reminderNote,
-          ]
-            .filter(Boolean)
-            .join("\n"),
-          actionUrl: meeting.meetingLink || joinUrl,
-          actionLabel: "Join meeting",
-        }).catch(() => {});
+        void sendEmail(
+          meetingInviteEmail({
+            to: p.user.email,
+            recipientName: p.user.name,
+            organizerName: req.user!.name,
+            title: meeting.title,
+            when: timeLabel,
+            roomCode: meeting.roomCode,
+            agenda: meeting.agenda,
+            joinUrl: meeting.meetingLink || joinUrl,
+          })
+        ).catch(() => {});
       }
     }
 
@@ -320,13 +314,18 @@ meetingRouter.post(
         include: { actor: { select: userSummarySelect } },
       });
       emitToUser(targetUserId, "inbox:new", item);
-      void sendEmail({
-        to: wsMember.user.email,
-        subject: `Invite: ${meeting.title}`,
-        text: `Hi ${wsMember.user.name},\n${req.user!.name} invited you to "${meeting.title}".`,
-        actionUrl: joinUrl,
-        actionLabel: "Join meeting",
-      }).catch(() => {});
+      void sendEmail(
+        meetingInviteEmail({
+          to: wsMember.user.email,
+          recipientName: wsMember.user.name,
+          organizerName: req.user!.name,
+          title: meeting.title,
+          when: meeting.startTime.toUTCString().replace("GMT", "UTC"),
+          roomCode: meeting.roomCode,
+          agenda: meeting.agenda,
+          joinUrl,
+        })
+      ).catch(() => {});
     }
 
     const updated = await prisma.meeting.findUnique({
@@ -354,19 +353,22 @@ meetingRouter.post(
     let count = 0;
 
     for (const p of meeting.participants) {
-      await sendEmail({
-        to: p.user.email,
-        subject: `Reminder: ${meeting.title}`,
-        text: [
-          `Hi ${p.user.name},`,
-          `Reminder for "${meeting.title}" scheduled at ${when}.`,
-          meeting.agenda ? `Agenda: ${meeting.agenda}` : "",
-        ]
-          .filter(Boolean)
-          .join("\n"),
-        actionUrl: meeting.meetingLink || joinUrl,
-        actionLabel: "Join meeting",
-      }).catch(() => {});
+      const minsLeft = Math.max(
+        0,
+        Math.round((meeting.startTime.getTime() - Date.now()) / 60000)
+      );
+      await sendEmail(
+        meetingReminderEmail({
+          to: p.user.email,
+          recipientName: p.user.name,
+          title: meeting.title,
+          when,
+          roomCode: meeting.roomCode,
+          minutesUntil: minsLeft > 0 && minsLeft <= 120 ? minsLeft : null,
+          agenda: meeting.agenda,
+          joinUrl: meeting.meetingLink || joinUrl,
+        })
+      ).catch(() => {});
 
       if (p.user.id !== req.user!.id) {
         const item = await prisma.inboxItem.create({

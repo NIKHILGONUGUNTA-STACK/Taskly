@@ -1,7 +1,11 @@
 import { Router } from "express";
+import { allowedOrigins } from "../../config/env.js";
 import { prisma } from "../../config/prisma.js";
 import { asyncHandler } from "../../core/async-handler.js";
+import { messageEmail } from "../../core/email-templates.js";
 import { AppError } from "../../core/errors.js";
+import { sendEmail } from "../../core/mailer.js";
+import { shouldSendMessageEmail } from "../../core/reminder-scheduler.js";
 import { userSummarySelect } from "../../core/serializers.js";
 import { authenticate } from "../../middleware/index.js";
 import { emitToUser, isUserOnline } from "../../realtime/socket.js";
@@ -438,6 +442,29 @@ dmRouter.post(
     emitToUser(uid, "dm:message", dto);
     emitToUser(peerId, "dm:updated", { pairKey });
     emitToUser(uid, "dm:updated", { pairKey });
+
+    // Send offline email notification card with 10-min cooldown per sender->recipient
+    if (!isUserOnline(peerId) && shouldSendMessageEmail(uid, peerId)) {
+      const peer = await prisma.user.findUnique({
+        where: { id: peerId },
+        select: { name: true, email: true },
+      });
+      if (peer?.email) {
+        const webBase = allowedOrigins[0] || "http://localhost:5173";
+        void sendEmail(
+          messageEmail({
+            to: peer.email,
+            recipientName: peer.name,
+            senderName: msg.sender.name,
+            senderColor: msg.sender.avatarColor,
+            contextLabel: "Direct message",
+            preview: msg.body,
+            isEncrypted: msg.isEncrypted,
+            openUrl: `${webBase}/app/chat`,
+          })
+        ).catch(() => {});
+      }
+    }
 
     res.status(201).json(dto);
   })

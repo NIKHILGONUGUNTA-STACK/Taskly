@@ -12,11 +12,15 @@ import {
   updateChannelSchema,
   updateMessageSchema,
 } from "@taskly/shared";
+import { allowedOrigins } from "../../config/env.js";
 import { prisma } from "../../config/prisma.js";
 import { assertChannelAccess, assertProjectAccess } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
+import { messageEmail } from "../../core/email-templates.js";
 import { AppError } from "../../core/errors.js";
 import { slugify } from "../../core/jwt.js";
+import { sendEmail } from "../../core/mailer.js";
+import { shouldSendMessageEmail } from "../../core/reminder-scheduler.js";
 import { userSummarySelect } from "../../core/serializers.js";
 import { dispatchWebhookEvent } from "../../core/webhooks.js";
 import {
@@ -30,6 +34,7 @@ import {
   emitToUser,
   emitToWorkspace,
   evictUserFromChannel,
+  isUserOnline,
 } from "../../realtime/socket.js";
 
 export function resolveHistoryVisibleFrom(
@@ -907,6 +912,27 @@ chatRouter.post(
             include: { actor: { select: userSummarySelect } },
           });
           emitToUser(uid, "inbox:new", dmInbox);
+          if (!isUserOnline(uid) && shouldSendMessageEmail(req.user!.id, uid)) {
+            const recipient = await prisma.user.findUnique({
+              where: { id: uid },
+              select: { name: true, email: true },
+            });
+            if (recipient?.email) {
+              const webBase = allowedOrigins[0] || "http://localhost:5173";
+              void sendEmail(
+                messageEmail({
+                  to: recipient.email,
+                  recipientName: recipient.name,
+                  senderName: msg.author.name,
+                  senderColor: msg.author.avatarColor,
+                  contextLabel: "Direct message",
+                  preview: msg.body,
+                  isEncrypted: msg.isEncrypted,
+                  openUrl: `${webBase}/app/chat?channel=${encodeURIComponent(channel.id)}`,
+                })
+              ).catch(() => {});
+            }
+          }
         }
       }
     } else {
@@ -960,6 +986,21 @@ chatRouter.post(
           include: { actor: { select: userSummarySelect } },
         });
         emitToUser(m.user.id, "inbox:new", mentionItem);
+        if (!isUserOnline(m.user.id) && shouldSendMessageEmail(req.user!.id, m.user.id)) {
+          const webBase = allowedOrigins[0] || "http://localhost:5173";
+          void sendEmail(
+            messageEmail({
+              to: m.user.email,
+              recipientName: m.user.name,
+              senderName: msg.author.name,
+              senderColor: msg.author.avatarColor,
+              contextLabel: `#${channel.name}`,
+              preview: msg.body,
+              isMention: true,
+              openUrl: `${webBase}/app/chat?channel=${encodeURIComponent(channel.id)}`,
+            })
+          ).catch(() => {});
+        }
       }
     }
 

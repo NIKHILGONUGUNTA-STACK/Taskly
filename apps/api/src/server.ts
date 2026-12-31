@@ -21,6 +21,10 @@ import { analyticsRouter } from "./modules/analytics/analytics.routes.js";
 import { inboundWebhookRouter, integrationRouter } from "./modules/integrations/integration.routes.js";
 import { searchRouter } from "./modules/search/search.routes.js";
 import { initRealtime } from "./realtime/socket.js";
+import {
+  startReminderScheduler,
+  stopReminderScheduler,
+} from "./core/reminder-scheduler.js";
 
 const app = express();
 const server = http.createServer(app);
@@ -90,6 +94,10 @@ app.use("/api/v1/*", (_req, res) => {
 app.use(errorHandler);
 
 initRealtime(server);
+startReminderScheduler();
+
+process.once("SIGTERM", () => stopReminderScheduler());
+process.once("SIGINT", () => stopReminderScheduler());
 
 server.listen(env.PORT, () => {
   console.log(`Taskly v2 API listening on http://localhost:${env.PORT}`);

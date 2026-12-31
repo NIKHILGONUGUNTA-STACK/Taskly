@@ -15,7 +15,9 @@ import {
   updateSubtaskSchema,
   updateTaskSchema,
 } from "@taskly/shared";
-import { env } from "../../config/env.js";
+import { allowedOrigins, env } from "../../config/env.js";
+import { taskAssignedEmail } from "../../core/email-templates.js";
+import { sendEmail } from "../../core/mailer.js";
 import { prisma } from "../../config/prisma.js";
 import {
   assertProjectAccess,
@@ -186,6 +188,28 @@ taskRouter.post(
         include: { actor: { select: userSummarySelect } },
       });
       emitToUser(targetAssignee, "inbox:new", item);
+      if (task.assignee?.email) {
+        const webBase = allowedOrigins[0] || "http://localhost:5173";
+        const taskUrl = `${webBase}/app/tasks?project=${encodeURIComponent(
+          task.projectId
+        )}&task=${encodeURIComponent(task.id)}`;
+        const dueDateLabel = task.dueDate
+          ? task.dueDate.toISOString().slice(0, 10) + (task.dueTime ? ` · ${task.dueTime}` : "")
+          : null;
+        void sendEmail(
+          taskAssignedEmail({
+            to: task.assignee.email,
+            recipientName: task.assignee.name,
+            assignerName: req.user!.name,
+            taskCode: code,
+            taskTitle: task.title,
+            projectName: project.name,
+            priority: task.priority,
+            dueDateLabel,
+            taskUrl,
+          })
+        ).catch(() => {});
+      }
     }
 
     const dto = serializeTask(task);
