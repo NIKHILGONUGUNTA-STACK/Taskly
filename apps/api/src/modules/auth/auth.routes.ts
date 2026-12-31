@@ -21,6 +21,7 @@ import {
   signAccessToken,
   slugify,
 } from "../../core/jwt.js";
+import { authEmail } from "../../core/email-templates.js";
 import { sendEmail } from "../../core/mailer.js";
 import { userSummarySelect } from "../../core/serializers.js";
 import { authenticate, validateBody } from "../../middleware/index.js";
@@ -177,12 +178,14 @@ async function issueVerificationEmail(user: { id: string; email: string; name: s
     },
   });
   const url = `${CLIENT_BASE}/verify-email?token=${encodeURIComponent(raw)}`;
-  await sendEmail({
-    to: user.email,
-    subject: "Verify your Taskly email address",
-    text: `Hi ${user.name}, confirm your email address within 24 hours to verify your Taskly account.`,
-    actionUrl: url,
-  });
+  await sendEmail(
+    authEmail({
+      to: user.email,
+      recipientName: user.name,
+      kind: "verify",
+      actionUrl: url,
+    })
+  );
 }
 
 async function getWorkspacesForUser(userId: string) {
@@ -628,12 +631,14 @@ authRouter.post(
         },
       });
       const url = `${CLIENT_BASE}/reset-password?token=${encodeURIComponent(raw)}`;
-      await sendEmail({
-        to: user.email,
-        subject: "Reset your Taskly password",
-        text: `Hi ${user.name}, use the link below within 1 hour to reset your Taskly password.`,
-        actionUrl: url,
-      });
+      await sendEmail(
+        authEmail({
+          to: user.email,
+          recipientName: user.name,
+          kind: "reset",
+          actionUrl: url,
+        })
+      );
     }
 
     res.json({

@@ -15,12 +15,17 @@ import {
   updateSubtaskSchema,
   updateTaskSchema,
 } from "@taskly/shared";
-import { env } from "../../config/env.js";
+import { allowedOrigins, env } from "../../config/env.js";
+import { taskAssignedEmail } from "../../core/email-templates.js";
+import { sendEmail } from "../../core/mailer.js";
 import { prisma } from "../../config/prisma.js";
 import {
   assertProjectAccess,
-  emitToProjectAudience,
+  assertTaskVisibility,
+  canViewAllTasks,
+  emitToTaskAudience,
   getAccessibleProjectIds,
+  getTaskVisibilityWhere,
 } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
@@ -55,8 +60,16 @@ taskRouter.get(
   asyncHandler(async (req, res) => {
     const { projectId, assigneeId, status, priority, search, scope } = req.query;
     const where: Record<string, unknown> = { workspaceId: req.workspaceId! };
+    const andClauses: Record<string, unknown>[] = [];
     if (typeof projectId === "string" && projectId) where.projectId = projectId;
-    if (typeof assigneeId === "string" && assigneeId) where.assigneeId = assigneeId;
+    if (typeof assigneeId === "string" && assigneeId) {
+      if (canViewAllTasks(req.workspaceRole) || assigneeId === req.user!.id) {
+        where.assigneeId = assigneeId;
+      } else {
+        // Non-leads cannot query another member's tasks via assigneeId filter
+        return res.json([]);
+      }
+    }
     if (typeof status === "string" && status) where.status = status;
     if (typeof priority === "string" && priority) where.priority = priority;
     if (scope === "mine") where.assigneeId = req.user!.id;
@@ -74,11 +87,22 @@ taskRouter.get(
       where.status = { not: "DONE" };
     }
     if (typeof search === "string" && search.trim()) {
-      where.OR = [
-        { title: { contains: search.trim(), mode: "insensitive" } },
-        { code: { contains: search.trim(), mode: "insensitive" } },
-        { description: { contains: search.trim(), mode: "insensitive" } },
-      ];
+      andClauses.push({
+        OR: [
+          { title: { contains: search.trim(), mode: "insensitive" } },
+          { code: { contains: search.trim(), mode: "insensitive" } },
+          { description: { contains: search.trim(), mode: "insensitive" } },
+        ],
+      });
+    }
+
+    // Strict member isolation: only Owners, Admins, and Team Leads see everyone's tasks
+    const visWhere = getTaskVisibilityWhere(req.user!.id, req.workspaceRole);
+    if (Object.keys(visWhere).length > 0) {
+      andClauses.push(visWhere);
+    }
+    if (andClauses.length > 0) {
+      where.AND = andClauses;
     }
 
     const isAdminOrOwner = req.workspaceRole === "OWNER" || req.workspaceRole === "ADMIN";
@@ -186,10 +210,32 @@ taskRouter.post(
         include: { actor: { select: userSummarySelect } },
       });
       emitToUser(targetAssignee, "inbox:new", item);
+      if (task.assignee?.email) {
+        const webBase = allowedOrigins[0] || "http://localhost:5173";
+        const taskUrl = `${webBase}/app/tasks?project=${encodeURIComponent(
+          task.projectId
+        )}&task=${encodeURIComponent(task.id)}`;
+        const dueDateLabel = task.dueDate
+          ? task.dueDate.toISOString().slice(0, 10) + (task.dueTime ? ` · ${task.dueTime}` : "")
+          : null;
+        void sendEmail(
+          taskAssignedEmail({
+            to: task.assignee.email,
+            recipientName: task.assignee.name,
+            assignerName: req.user!.name,
+            taskCode: code,
+            taskTitle: task.title,
+            projectName: project.name,
+            priority: task.priority,
+            dueDateLabel,
+            taskUrl,
+          })
+        ).catch(() => {});
+      }
     }
 
     const dto = serializeTask(task);
-    await emitToProjectAudience(req.workspaceId!, task.projectId, "task:created", dto);
+    await emitToTaskAudience(req.workspaceId!, task, "task:created", dto);
     void dispatchWebhookEvent(
       req.workspaceId!,
       targetAssignee !== req.user!.id ? "task.assigned" : "task.created",
@@ -245,6 +291,7 @@ taskRouter.get(
       req.user!.id,
       req.workspaceRole
     );
+    assertTaskVisibility(task, req.user!.id, req.workspaceRole);
 
     const base = serializeTask(task);
     res.json({
@@ -321,6 +368,7 @@ taskRouter.patch(
       req.user!.id,
       req.workspaceRole
     );
+    assertTaskVisibility(existing, req.user!.id, req.workspaceRole);
 
     const canAssignAny = hasPermission(req.workspaceRole!, "tasks:assign_any");
     const isOwnTask =
@@ -448,7 +496,7 @@ taskRouter.patch(
     }
 
     const dto = serializeTask(updated);
-    await emitToProjectAudience(req.workspaceId!, updated.projectId, "task:updated", dto);
+    await emitToTaskAudience(req.workspaceId!, updated, "task:updated", dto);
     res.json(dto);
   })
 );
@@ -470,6 +518,7 @@ taskRouter.post(
       req.user!.id,
       req.workspaceRole
     );
+    assertTaskVisibility(existing, req.user!.id, req.workspaceRole);
 
     const nextStatus = req.body.status ?? existing.status;
     const updated = await prisma.task.update({
@@ -485,7 +534,7 @@ taskRouter.post(
     });
 
     const dto = serializeTask(updated);
-    await emitToProjectAudience(req.workspaceId!, updated.projectId, "task:updated", dto);
+    await emitToTaskAudience(req.workspaceId!, updated, "task:updated", dto);
     res.json(dto);
   })
 );
@@ -502,6 +551,7 @@ taskRouter.post(
       include: { project: true },
     });
     if (!existing) throw AppError.notFound("Task not found");
+    assertTaskVisibility(existing, req.user!.id, req.workspaceRole);
 
     // Pick reviewer: explicit -> task reviewer -> project lead -> any TEAM_LEAD/OWNER
     let reviewerId = req.body.reviewerId ?? existing.reviewerId ?? existing.project.leadId;
@@ -554,7 +604,7 @@ taskRouter.post(
     }
 
     const dto = serializeTask(updated);
-    await emitToProjectAudience(req.workspaceId!, updated.projectId, "task:updated", dto);
+    await emitToTaskAudience(req.workspaceId!, updated, "task:updated", dto);
     void dispatchWebhookEvent(req.workspaceId!, "task.review_requested", {
       taskId: updated.id,
       code: updated.code,
@@ -632,7 +682,7 @@ taskRouter.post(
     }
 
     const dto = serializeTask(updated);
-    await emitToProjectAudience(req.workspaceId!, updated.projectId, "task:updated", dto);
+    await emitToTaskAudience(req.workspaceId!, updated, "task:updated", dto);
     if (approved) {
       void dispatchWebhookEvent(req.workspaceId!, "task.approved", {
         taskId: updated.id,
@@ -662,7 +712,7 @@ taskRouter.delete(
       throw AppError.forbidden("Only task creator or Team Lead/Admin/Owner can delete");
     }
     await prisma.task.delete({ where: { id: existing.id } });
-    await emitToProjectAudience(req.workspaceId!, existing.projectId, "task:deleted", {
+    await emitToTaskAudience(req.workspaceId!, existing, "task:deleted", {
       id: existing.id,
     });
     void dispatchWebhookEvent(req.workspaceId!, "task.deleted", {
@@ -680,6 +730,11 @@ taskRouter.post(
   requirePermission("tasks:edit_own"),
   validateBody(createSubtaskSchema),
   asyncHandler(async (req, res) => {
+    const task = await prisma.task.findFirst({
+      where: { id: req.params.tid, workspaceId: req.workspaceId! },
+    });
+    if (!task) throw AppError.notFound("Task not found");
+    assertTaskVisibility(task, req.user!.id, req.workspaceRole);
     const count = await prisma.subtask.count({ where: { taskId: req.params.tid } });
     const sub = await prisma.subtask.create({
       data: {
@@ -702,6 +757,7 @@ taskRouter.patch(
       where: { id: req.params.tid, workspaceId: req.workspaceId! },
     });
     if (!task) throw AppError.notFound("Task not found");
+    assertTaskVisibility(task, req.user!.id, req.workspaceRole);
 
     const existingSub = await prisma.subtask.findFirst({
       where: { id: req.params.sid, taskId: task.id },
@@ -735,9 +791,9 @@ taskRouter.patch(
             summary: `${req.user!.name} completed all checklist items on ${task.code} — moved to Review`,
           },
         });
-        await emitToProjectAudience(
+        await emitToTaskAudience(
           req.workspaceId!,
-          updatedTask.projectId,
+          updatedTask,
           "task:updated",
           serializeTask(updatedTask)
         );
@@ -771,6 +827,7 @@ taskRouter.post(
       include: { project: true },
     });
     if (!task) throw AppError.notFound("Task not found");
+    assertTaskVisibility(task, req.user!.id, req.workspaceRole);
 
     const comment = await prisma.comment.create({
       data: {
@@ -837,6 +894,7 @@ taskRouter.post(
       where: { id: req.params.tid, workspaceId: req.workspaceId! },
     });
     if (!task) throw AppError.notFound("Task not found");
+    assertTaskVisibility(task, req.user!.id, req.workspaceRole);
 
     const storageKey = await storageProvider.save(file.buffer, file.originalname);
     const att = await prisma.attachment.create({
@@ -869,8 +927,12 @@ taskRouter.get(
   asyncHandler(async (req, res) => {
     const att = await prisma.attachment.findFirst({
       where: { id: req.params.aid, task: { workspaceId: req.workspaceId! } },
+      include: {
+        task: { select: { assigneeId: true, assignedById: true, reviewerId: true } },
+      },
     });
     if (!att) throw AppError.notFound("Attachment not found");
+    assertTaskVisibility(att.task, req.user!.id, req.workspaceRole);
     res.download(storageProvider.getPath(att.storageKey), att.fileName);
   })
 );
@@ -886,6 +948,7 @@ taskRouter.post(
       where: { id: req.params.tid, workspaceId: req.workspaceId! },
     });
     if (!task) throw AppError.notFound("Task not found");
+    assertTaskVisibility(task, req.user!.id, req.workspaceRole);
 
     const rawUrl = String(req.body.url).trim();
     let defaultTitle = rawUrl;
@@ -928,8 +991,12 @@ taskRouter.delete(
   asyncHandler(async (req, res) => {
     const existing = await prisma.taskLink.findFirst({
       where: { id: req.params.lid, taskId: req.params.tid, task: { workspaceId: req.workspaceId! } },
+      include: {
+        task: { select: { assigneeId: true, assignedById: true, reviewerId: true } },
+      },
     });
     if (!existing) throw AppError.notFound("Link not found");
+    assertTaskVisibility(existing.task, req.user!.id, req.workspaceRole);
     await prisma.taskLink.delete({ where: { id: existing.id } });
     res.json({ ok: true });
   })
@@ -957,6 +1024,8 @@ taskRouter.post(
       assertProjectAccess(req.workspaceId!, task.projectId, req.user!.id, req.workspaceRole),
       assertProjectAccess(req.workspaceId!, blocker.projectId, req.user!.id, req.workspaceRole),
     ]);
+    assertTaskVisibility(task, req.user!.id, req.workspaceRole);
+    assertTaskVisibility(blocker, req.user!.id, req.workspaceRole);
 
     const dep = await prisma.taskDependency.upsert({
       where: { taskId_dependsOnTaskId: { taskId, dependsOnTaskId } },
@@ -974,7 +1043,7 @@ taskRouter.post(
         summary: `${req.user!.name} marked ${task.code} blocked by ${blocker.code}`,
       },
     });
-    await emitToProjectAudience(req.workspaceId!, task.projectId, "task:updated", { id: taskId });
+    await emitToTaskAudience(req.workspaceId!, task, "task:updated", { id: taskId });
 
     res.status(201).json({
       id: dep.id,
@@ -993,7 +1062,16 @@ taskRouter.delete(
   asyncHandler(async (req, res) => {
     const existing = await prisma.taskDependency.findFirst({
       where: { id: req.params.did, taskId: req.params.tid, task: { workspaceId: req.workspaceId! } },
-      include: { task: { select: { projectId: true } } },
+      include: {
+        task: {
+          select: {
+            projectId: true,
+            assigneeId: true,
+            assignedById: true,
+            reviewerId: true,
+          },
+        },
+      },
     });
     if (!existing) throw AppError.notFound("Dependency not found");
     await assertProjectAccess(
@@ -1002,10 +1080,11 @@ taskRouter.delete(
       req.user!.id,
       req.workspaceRole
     );
+    assertTaskVisibility(existing.task, req.user!.id, req.workspaceRole);
     await prisma.taskDependency.delete({ where: { id: existing.id } });
-    await emitToProjectAudience(
+    await emitToTaskAudience(
       req.workspaceId!,
-      existing.task.projectId,
+      existing.task,
       "task:updated",
       { id: req.params.tid }
     );
@@ -1035,12 +1114,19 @@ taskRouter.post(
         id: { in: taskIds },
         workspaceId: req.workspaceId!,
         projectId: { in: accessibleProjectIds },
+        ...getTaskVisibilityWhere(req.user!.id, req.workspaceRole),
       },
-      select: { id: true, code: true, projectId: true },
+      select: {
+        id: true,
+        code: true,
+        projectId: true,
+        assigneeId: true,
+        assignedById: true,
+        reviewerId: true,
+      },
     });
     if (!targets.length) throw AppError.notFound("No accessible tasks found");
     const targetIds = targets.map((t) => t.id);
-    const affectedProjectIds = Array.from(new Set(targets.map((t) => t.projectId)));
 
     if (action === "delete") {
       if (!hasPermission(req.workspaceRole!, "tasks:delete_any")) {
@@ -1057,10 +1143,8 @@ taskRouter.post(
           summary: `${req.user!.name} deleted ${deleted.count} task(s)`,
         },
       });
-      for (const pid of affectedProjectIds) {
-        await emitToProjectAudience(req.workspaceId!, pid, "task:deleted", {
-          ids: targets.filter((t) => t.projectId === pid).map((t) => t.id),
-        });
+      for (const t of targets) {
+        await emitToTaskAudience(req.workspaceId!, t, "task:deleted", { id: t.id });
       }
       return res.json({ ok: true, count: deleted.count });
     }
@@ -1088,10 +1172,8 @@ taskRouter.post(
           summary: `${req.user!.name} moved ${updated.count} task(s) to ${nextStatus}`,
         },
       });
-      for (const pid of affectedProjectIds) {
-        await emitToProjectAudience(req.workspaceId!, pid, "task:updated", {
-          ids: targets.filter((t) => t.projectId === pid).map((t) => t.id),
-        });
+      for (const t of targets) {
+        await emitToTaskAudience(req.workspaceId!, t, "task:updated", { id: t.id });
       }
       return res.json({ ok: true, count: updated.count });
     }

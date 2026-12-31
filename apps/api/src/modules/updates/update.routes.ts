@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { createDailyUpdateSchema } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
-import { getAccessibleProjectIds } from "../../core/access.js";
+import { getAccessibleProjectIds, getTaskVisibilityWhere } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { userSummarySelect } from "../../core/serializers.js";
 import { dispatchWebhookEvent } from "../../core/webhooks.js";
@@ -44,6 +44,7 @@ updateRouter.get(
             id: { in: allTaskIds },
             workspaceId: req.workspaceId!,
             projectId: { in: accessibleProjectIds },
+            ...getTaskVisibilityWhere(req.user!.id, req.workspaceRole),
           },
           select: { id: true, code: true, title: true, status: true },
         })

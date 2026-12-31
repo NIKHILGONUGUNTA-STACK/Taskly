@@ -10,10 +10,11 @@ import {
 } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
 import { allowedOrigins } from "../../config/env.js";
-import { getAccessibleProjectIds } from "../../core/access.js";
+import { getAccessibleProjectIds, getTaskVisibilityWhere } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
 import { slugify } from "../../core/jwt.js";
+import { workspaceInviteEmail } from "../../core/email-templates.js";
 import { sendEmail } from "../../core/mailer.js";
 import { isTaskOverdue, userSummarySelect } from "../../core/serializers.js";
 import {
@@ -471,6 +472,7 @@ workspaceRouter.get(
           workspaceId: req.workspaceId!,
           projectId: { in: accessibleProjectIds },
           assigneeId: { not: null },
+          ...getTaskVisibilityWhere(req.user!.id, req.workspaceRole),
         },
         select: { assigneeId: true, status: true, dueDate: true },
       }),
@@ -625,12 +627,15 @@ workspaceRouter.post(
 
     const joinUrl = `${CLIENT_BASE}/join/${encodeURIComponent(code)}`;
     if (resolvedEmail) {
-      await sendEmail({
-        to: resolvedEmail,
-        subject: `You're invited to join ${invite.workspace.name} on Taskly`,
-        text: `${req.user!.name} invited you to join ${invite.workspace.name} on Taskly as ${role}. Use the link below before it expires.`,
-        actionUrl: joinUrl,
-      });
+      await sendEmail(
+        workspaceInviteEmail({
+          to: resolvedEmail,
+          inviterName: req.user!.name,
+          workspaceName: invite.workspace.name,
+          role,
+          joinUrl,
+        })
+      );
     }
 
     if (recipientUser) {

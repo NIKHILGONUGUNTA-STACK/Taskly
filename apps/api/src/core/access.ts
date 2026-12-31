@@ -6,6 +6,42 @@ export function isWorkspaceAdmin(role?: string | null): boolean {
   return role === "OWNER" || role === "ADMIN";
 }
 
+/** Owners, Admins, and Team Leads can view all workspace tasks; Members/Viewers only see their own. */
+export function canViewAllTasks(role?: string | null): boolean {
+  return role === "OWNER" || role === "ADMIN" || role === "TEAM_LEAD";
+}
+
+export function getTaskVisibilityWhere(userId: string, role?: string | null) {
+  if (canViewAllTasks(role)) return {};
+  return {
+    OR: [
+      { assigneeId: userId },
+      { assignedById: userId },
+      { reviewerId: userId },
+    ],
+  };
+}
+
+export function assertTaskVisibility(
+  task: {
+    assigneeId: string | null;
+    assignedById: string | null;
+    reviewerId?: string | null;
+  },
+  userId: string,
+  role?: string | null
+) {
+  if (canViewAllTasks(role)) return;
+  if (
+    task.assigneeId === userId ||
+    task.assignedById === userId ||
+    task.reviewerId === userId
+  ) {
+    return;
+  }
+  throw AppError.forbidden("You can only view or modify tasks assigned to you");
+}
+
 export function getProjectAccessWhere(
   workspaceId: string,
   userId: string,
@@ -138,6 +174,37 @@ export async function emitToProjectAudience(
   for (const a of admins) audience.add(a.userId);
   if (project.leadId) audience.add(project.leadId);
   for (const m of project.members) audience.add(m.userId);
+  for (const uid of audience) {
+    emitToUser(uid, event, payload);
+  }
+}
+
+/**
+ * Emit a realtime task event ONLY to workspace Owners/Admins/Team Leads
+ * plus the task's assignee, creator, and reviewer (never broadcasts to other members).
+ */
+export async function emitToTaskAudience(
+  workspaceId: string,
+  task: {
+    assigneeId?: string | null;
+    assignedById?: string | null;
+    reviewerId?: string | null;
+  },
+  event: string,
+  payload: unknown
+) {
+  const leads = await prisma.workspaceMember.findMany({
+    where: {
+      workspaceId,
+      role: { in: ["OWNER", "ADMIN", "TEAM_LEAD"] },
+    },
+    select: { userId: true },
+  });
+  const audience = new Set<string>();
+  for (const l of leads) audience.add(l.userId);
+  if (task.assigneeId) audience.add(task.assigneeId);
+  if (task.assignedById) audience.add(task.assignedById);
+  if (task.reviewerId) audience.add(task.reviewerId);
   for (const uid of audience) {
     emitToUser(uid, event, payload);
   }

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { TASK_PRIORITIES, TASK_STATUSES } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
-import { getAccessibleProjectIds } from "../../core/access.js";
+import { getAccessibleProjectIds, getTaskVisibilityWhere } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import {
   isTaskOverdue,
@@ -33,7 +33,11 @@ analyticsRouter.get(
     const [tasks, projects, membersCount, meetings, updatesToday, recentUpdates, unreadInbox] =
       await Promise.all([
         prisma.task.findMany({
-          where: { workspaceId: wid, projectId: { in: accessibleProjectIds } },
+          where: {
+            workspaceId: wid,
+            projectId: { in: accessibleProjectIds },
+            ...getTaskVisibilityWhere(req.user!.id, req.workspaceRole),
+          },
           include: taskInclude,
           orderBy: { updatedAt: "desc" },
         }),
@@ -44,7 +48,10 @@ analyticsRouter.get(
             team: { select: { id: true, name: true, color: true } },
             folder: { select: { id: true, name: true, color: true } },
             sections: { orderBy: { position: "asc" } },
-            tasks: { select: { status: true, dueDate: true } },
+            tasks: {
+              where: getTaskVisibilityWhere(req.user!.id, req.workspaceRole),
+              select: { status: true, dueDate: true },
+            },
             channels: { select: { id: true }, take: 1 },
           },
           orderBy: { updatedAt: "desc" },
@@ -260,7 +267,11 @@ analyticsRouter.get(
     );
     const [tasks, members, projects, updates] = await Promise.all([
       prisma.task.findMany({
-        where: { workspaceId: wid, projectId: { in: accessibleProjectIds } },
+        where: {
+          workspaceId: wid,
+          projectId: { in: accessibleProjectIds },
+          ...getTaskVisibilityWhere(req.user!.id, req.workspaceRole),
+        },
       }),
       prisma.workspaceMember.findMany({
         where: { workspaceId: wid },
@@ -270,7 +281,10 @@ analyticsRouter.get(
         where: { workspaceId: wid, id: { in: accessibleProjectIds } },
         include: {
           lead: { select: { name: true } },
-          tasks: { select: { status: true, dueDate: true } },
+          tasks: {
+            where: getTaskVisibilityWhere(req.user!.id, req.workspaceRole),
+            select: { status: true, dueDate: true },
+          },
         },
       }),
       prisma.dailyUpdate.findMany({ where: { workspaceId: wid } }),

@@ -15,10 +15,13 @@ import { toast } from "sonner";
 import type { ChannelDTO, ChannelKind, MessageDTO, ProjectDTO } from "@taskly/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { useE2EE } from "@/hooks/useE2EE";
+import { useChannelE2EE } from "@/hooks/useChannelE2EE";
 import { getSocket } from "@/lib/socket";
 import { cn } from "@/lib/utils";
 import { UserAvatar } from "@/components/shared";
 import { ChatComposer } from "@/components/chat/ChatComposer";
+import { E2EESetupDialog, type E2EEDialogMode } from "@/components/chat/E2EESetupDialog";
 import { MessageText } from "@/components/chat/MessageText";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -89,6 +92,9 @@ export function SpaceChannelsView({ project }: { project: ProjectDTO }) {
   const [newDesc, setNewDesc] = useState("");
   const [newKind, setNewKind] = useState<ChannelKind>("TEXT");
   const [newPrivate, setNewPrivate] = useState(false);
+  const [decryptedMap, setDecryptedMap] = useState<Record<string, string>>({});
+  const [e2eeDialog, setE2EEDialog] = useState<E2EEDialogMode>(null);
+  const e2ee = useE2EE();
   const endRef = useRef<HTMLDivElement | null>(null);
 
   const { data: allChannels = [], isLoading: channelsLoading } = useQuery({
@@ -115,6 +121,12 @@ export function SpaceChannelsView({ project }: { project: ProjectDTO }) {
   const activeChannel =
     projectChannels.find((c) => c.id === selectedId) ?? projectChannels[0] ?? null;
 
+  const channelE2EE = useChannelE2EE(
+    activeChannel?.id,
+    Boolean(activeChannel),
+    e2ee
+  );
+
   const { data: messages = [], isLoading: messagesLoading } = useQuery({
     queryKey: ["messages", wid, activeChannel?.id],
     queryFn: () =>
@@ -123,6 +135,32 @@ export function SpaceChannelsView({ project }: { project: ProjectDTO }) {
       ),
     enabled: Boolean(wid && activeChannel?.id),
   });
+
+  useEffect(() => {
+    let active = true;
+    if (!activeChannel?.id || e2ee.status !== "ready") {
+      setDecryptedMap({});
+      return;
+    }
+    const encRows = messages.filter((m) => m.isEncrypted && m.encryptionIv);
+    if (!encRows.length) return;
+    (async () => {
+      const updates: Record<string, string> = {};
+      await Promise.all(
+        encRows.map(async (m) => {
+          try {
+            updates[m.id] = await channelE2EE.decrypt(m);
+          } catch {
+            updates[m.id] = "Encrypted message (awaiting channel key)";
+          }
+        })
+      );
+      if (active) setDecryptedMap((prev) => ({ ...prev, ...updates }));
+    })();
+    return () => {
+      active = false;
+    };
+  }, [messages, activeChannel?.id, e2ee.status, channelE2EE.epochKeysSize, channelE2EE.decrypt]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "auto" });
@@ -151,10 +189,19 @@ export function SpaceChannelsView({ project }: { project: ProjectDTO }) {
   }, [wid, activeChannel?.id, qc]);
 
   const sendMutation = useMutation({
-    mutationFn: (body: string) =>
-      api.post<MessageDTO>(`/workspaces/${wid}/channels/${activeChannel!.id}/messages`, {
-        body,
-      }),
+    mutationFn: async (body: string) => {
+      if (e2ee.status === "locked") {
+        throw new Error("Unlock your encryption key to send messages.");
+      }
+      if (e2ee.status !== "ready") {
+        throw new Error("Initializing end-to-end encryption — try again in a second.");
+      }
+      const enc = await channelE2EE.encrypt(body);
+      return api.post<MessageDTO>(
+        `/workspaces/${wid}/channels/${activeChannel!.id}/messages`,
+        enc
+      );
+    },
     onSuccess: () => {
       setDraft("");
       qc.invalidateQueries({ queryKey: ["messages", wid, activeChannel?.id] });
@@ -285,14 +332,31 @@ export function SpaceChannelsView({ project }: { project: ProjectDTO }) {
                   </span>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => navigate(`/app/chat?channel=${activeChannel.id}`)}
-                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[7px] border border-[#e5e7eb] bg-white px-2.5 text-[11.5px] font-medium text-[#374151] transition hover:bg-[#f5f6f8] dark:border-[#27272c] dark:bg-[#17171b] dark:text-[#e4e4e7]"
-              >
-                Open in Channels
-                <HIcon icon={ArrowUpRight01Icon} size={12} />
-              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {e2ee.status === "locked" ? (
+                  <button
+                    type="button"
+                    onClick={() => setE2EEDialog(e2ee.hasBackup ? "unlock" : "reset")}
+                    className="inline-flex h-6 items-center gap-1 rounded-full bg-amber-50 px-2.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300"
+                  >
+                    <HIcon icon={LockIcon} size={11} />
+                    Unlock keys
+                  </button>
+                ) : channelE2EE.ready ? (
+                  <span className="hidden items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 sm:inline-flex dark:bg-emerald-950/40 dark:text-emerald-300">
+                    <HIcon icon={LockIcon} size={10.5} />
+                    Encrypted
+                  </span>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => navigate(`/app/chat?channel=${activeChannel.id}`)}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-[7px] border border-[#e5e7eb] bg-white px-2.5 text-[11.5px] font-medium text-[#374151] transition hover:bg-[#f5f6f8] dark:border-[#27272c] dark:bg-[#17171b] dark:text-[#e4e4e7]"
+                >
+                  Open in Channels
+                  <HIcon icon={ArrowUpRight01Icon} size={12} />
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto py-3">
@@ -339,9 +403,17 @@ export function SpaceChannelsView({ project }: { project: ProjectDTO }) {
                           </div>
                           <div className="mt-0.5 break-words text-[13px] leading-[1.45] text-[#27272a] dark:text-[#e4e4e7]">
                             {m.isEncrypted ? (
-                              <span className="italic text-[#8b8f98]">
-                                Encrypted message
-                              </span>
+                              decryptedMap[m.id] ? (
+                                <MessageText body={decryptedMap[m.id]} />
+                              ) : (
+                                <span className="italic text-[#8b8f98]">
+                                  {e2ee.status === "locked"
+                                    ? "Unlock encryption to view this message"
+                                    : e2ee.status === "loading" || e2ee.status === "missing"
+                                    ? "Initializing encryption..."
+                                    : "Decrypting..."}
+                                </span>
+                              )
                             ) : (
                               <MessageText body={m.body} />
                             )}
@@ -477,6 +549,16 @@ export function SpaceChannelsView({ project }: { project: ProjectDTO }) {
           </form>
         </DialogContent>
       </Dialog>
+
+      <E2EESetupDialog
+        mode={e2eeDialog}
+        hasBackup={e2ee.hasBackup}
+        onClose={() => setE2EEDialog(null)}
+        onEnable={() => e2ee.enableKeys(false)}
+        onSaveBackup={(p) => e2ee.saveBackup(p)}
+        onUnlock={(p) => e2ee.unlockWithPassphrase(p)}
+        onReset={() => e2ee.resetKeys()}
+      />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import type { CalendarEventDTO } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
-import { getAccessibleProjectIds } from "../../core/access.js";
+import { getAccessibleProjectIds, getTaskVisibilityWhere } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { authenticate, requireWorkspaceMember } from "../../middleware/index.js";
 
@@ -23,6 +23,7 @@ calendarRouter.get(
           workspaceId: req.workspaceId!,
           projectId: { in: accessibleProjectIds },
           dueDate: { not: null },
+          ...getTaskVisibilityWhere(req.user!.id, req.workspaceRole),
         },
         include: { project: { select: { name: true, color: true, key: true } } },
       }),

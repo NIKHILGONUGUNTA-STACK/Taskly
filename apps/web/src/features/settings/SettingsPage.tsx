@@ -139,6 +139,8 @@ export function SettingsPage() {
 
   const tabParam = params.get("tab") === "workspace" ? "workspace" : "profile";
   const canUpdateWorkspace = can("workspace:update");
+  const canManageEmail = can("integrations:manage");
+  const wid = activeWorkspace?.workspaceId;
 
   // Profile state
   const [name, setName] = useState(user?.name ?? "");
@@ -197,6 +199,50 @@ export function SettingsPage() {
     queryKey: ["sessions"],
     queryFn: () => api.get<SessionDTO[]>("/auth/sessions"),
     enabled: tabParam === "profile",
+  });
+
+  const { data: emailStatus } = useQuery({
+    queryKey: ["email-status", wid],
+    queryFn: () =>
+      api.get<{
+        configured: boolean;
+        mode: "smtp" | "console";
+        host: string | null;
+        port: number | null;
+        secure: boolean;
+        from: string;
+        hasAuth: boolean;
+      }>(`/workspaces/${wid}/email/status`),
+    enabled: Boolean(wid && tabParam === "workspace" && canManageEmail),
+  });
+
+  const verifyEmailMutation = useMutation({
+    mutationFn: () =>
+      api.post<{ ok: boolean; mode: "smtp" | "console"; error?: string }>(
+        `/workspaces/${wid}/email/verify`,
+        {}
+      ),
+    onSuccess: (res) => {
+      if (res.ok) toast.success("SMTP connection verified");
+      else toast.error(res.error || "SMTP not configured");
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const testEmailMutation = useMutation({
+    mutationFn: () =>
+      api.post<{ ok: boolean; to: string; mode: "console" | "provider" }>(
+        `/workspaces/${wid}/email/test`,
+        {}
+      ),
+    onSuccess: (res) => {
+      if (res.mode === "console") {
+        toast.info(`Console mode: test email logged for ${res.to}`);
+      } else {
+        toast.success(`Test email sent to ${res.to}`);
+      }
+    },
+    onError: (err: Error) => toast.error(err.message),
   });
 
   const saveProfileMutation = useMutation({
@@ -608,16 +654,14 @@ export function SettingsPage() {
                 )}
               >
                 {e2ee.status === "ready"
-                  ? "Active on this device"
+                  ? "Active by default"
                   : e2ee.status === "locked"
                   ? "Locked on this device"
-                  : e2ee.status === "loading"
-                  ? "Checking..."
-                  : "Not enabled"}
+                  : "Initializing..."}
               </span>
             </div>
             <p className="mt-1.5 text-[12.5px] text-[#71717a] dark:text-[#a1a1aa]">
-              Protects 1:1 direct messages with browser-side ECDH P-256 &amp; AES-256-GCM encryption. Private keys never leave your device in plaintext.
+              Always on by default across all channels and direct messages with browser-side ECDH P-256 &amp; AES-256-GCM encryption. Private keys never leave your device in plaintext.
             </p>
 
             {e2ee.serverKey && (
@@ -1052,6 +1096,94 @@ export function SettingsPage() {
               })}
             </div>
           </div>
+
+          {/* Email delivery (SMTP) — Owners & Admins */}
+          {canManageEmail && (
+            <div className="rounded-[14px] border border-[#e5e7eb] bg-white p-5 dark:border-[#232327] dark:bg-[#141418]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <HIcon
+                    icon={Mail01Icon}
+                    size={15}
+                    className="text-[#52525b] dark:text-[#a1a1aa]"
+                  />
+                  <h2 className="text-[14px] font-semibold text-[#0f172a] dark:text-white">
+                    Email delivery (SMTP)
+                  </h2>
+                </div>
+                <span
+                  className={cn(
+                    "rounded-full px-2.5 py-0.5 text-[11px] font-medium",
+                    emailStatus?.configured
+                      ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      : "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+                  )}
+                >
+                  {emailStatus?.configured ? "SMTP active" : "Console mode"}
+                </span>
+              </div>
+
+              {emailStatus?.configured ? (
+                <p className="mt-1.5 text-[12px] text-[#71717a] dark:text-[#a1a1aa]">
+                  Sending via{" "}
+                  <span className="font-mono text-[#0f172a] dark:text-zinc-200">
+                    {emailStatus.host}:{emailStatus.port}
+                  </span>{" "}
+                  ({emailStatus.secure ? "TLS" : "STARTTLS"}) as{" "}
+                  <span className="font-mono text-[#0f172a] dark:text-zinc-200">
+                    {emailStatus.from}
+                  </span>
+                  .
+                </p>
+              ) : (
+                <p className="mt-1.5 text-[12px] leading-relaxed text-[#71717a] dark:text-[#a1a1aa]">
+                  Emails (invites, meeting reminders, verification, password resets) are logged to
+                  the API console until you set{" "}
+                  <code className="rounded bg-[#f2f3f5] px-1 py-0.5 font-mono text-[11px] text-[#0f172a] dark:bg-[#232329] dark:text-zinc-200">
+                    SMTP_HOST
+                  </code>
+                  ,{" "}
+                  <code className="rounded bg-[#f2f3f5] px-1 py-0.5 font-mono text-[11px] text-[#0f172a] dark:bg-[#232329] dark:text-zinc-200">
+                    SMTP_PORT
+                  </code>
+                  ,{" "}
+                  <code className="rounded bg-[#f2f3f5] px-1 py-0.5 font-mono text-[11px] text-[#0f172a] dark:bg-[#232329] dark:text-zinc-200">
+                    SMTP_USER
+                  </code>
+                  ,{" "}
+                  <code className="rounded bg-[#f2f3f5] px-1 py-0.5 font-mono text-[11px] text-[#0f172a] dark:bg-[#232329] dark:text-zinc-200">
+                    SMTP_PASS
+                  </code>
+                  , and{" "}
+                  <code className="rounded bg-[#f2f3f5] px-1 py-0.5 font-mono text-[11px] text-[#0f172a] dark:bg-[#232329] dark:text-zinc-200">
+                    SMTP_FROM
+                  </code>{" "}
+                  in <code className="font-mono text-[11px]">apps/api/.env</code>.
+                </p>
+              )}
+
+              <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-[#eceef1] pt-3.5 dark:border-[#232327]">
+                <button
+                  type="button"
+                  disabled={verifyEmailMutation.isPending || !emailStatus?.configured}
+                  onClick={() => verifyEmailMutation.mutate()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-[#e5e7eb] bg-white px-3 text-[12px] font-medium text-[#374151] transition hover:bg-[#f2f3f5] disabled:cursor-not-allowed disabled:opacity-45 dark:border-[#27272c] dark:bg-[#1a1a1f] dark:text-[#d4d4d8]"
+                >
+                  <HIcon icon={CheckmarkCircle02Icon} size={13} />
+                  {verifyEmailMutation.isPending ? "Verifying..." : "Verify connection"}
+                </button>
+                <button
+                  type="button"
+                  disabled={testEmailMutation.isPending}
+                  onClick={() => testEmailMutation.mutate()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-[#0b6ef6] px-3.5 text-[12px] font-medium text-white transition hover:bg-[#095bd1] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <HIcon icon={Mail01Icon} size={13} />
+                  {testEmailMutation.isPending ? "Sending..." : "Send test email"}
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Integrations shortcut */}
           <button

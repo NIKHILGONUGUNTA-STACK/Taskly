@@ -24,6 +24,21 @@ const envSchema = z.object({
     .string()
     .optional()
     .default("http://localhost:4000/api/v1/auth/google/callback"),
+  // Outbound SMTP mail service (optional; falls back to console logging when SMTP_HOST is empty)
+  SMTP_HOST: z.string().optional().default(""),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  SMTP_SECURE: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  SMTP_USER: z.string().optional().default(""),
+  SMTP_PASS: z.string().optional().default(""),
+  SMTP_FROM: z.string().optional().default(""),
+  SMTP_REPLY_TO: z.string().optional().default(""),
+  SMTP_IGNORE_TLS_ERRORS: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
 });
 
 const parsed = envSchema.safeParse(process.env);

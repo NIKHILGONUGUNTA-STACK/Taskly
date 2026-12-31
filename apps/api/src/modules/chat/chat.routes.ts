@@ -12,11 +12,19 @@ import {
   updateChannelSchema,
   updateMessageSchema,
 } from "@taskly/shared";
+import { allowedOrigins } from "../../config/env.js";
 import { prisma } from "../../config/prisma.js";
-import { assertChannelAccess, assertProjectAccess } from "../../core/access.js";
+import {
+  assertChannelAccess,
+  assertProjectAccess,
+  emitToTaskAudience,
+} from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
+import { messageEmail } from "../../core/email-templates.js";
 import { AppError } from "../../core/errors.js";
 import { slugify } from "../../core/jwt.js";
+import { sendEmail } from "../../core/mailer.js";
+import { shouldSendMessageEmail } from "../../core/reminder-scheduler.js";
 import { userSummarySelect } from "../../core/serializers.js";
 import { dispatchWebhookEvent } from "../../core/webhooks.js";
 import {
@@ -30,6 +38,7 @@ import {
   emitToUser,
   emitToWorkspace,
   evictUserFromChannel,
+  isUserOnline,
 } from "../../realtime/socket.js";
 
 export function resolveHistoryVisibleFrom(
@@ -115,6 +124,8 @@ function serializeChannel(
     kind: string;
     sortOrder: number;
     isPrivate: boolean;
+    isEncrypted?: boolean;
+    keyEpoch?: number;
     projectId: string | null;
     teamId: string | null;
   },
@@ -138,6 +149,8 @@ function serializeChannel(
     kind: c.kind,
     sortOrder: c.sortOrder,
     isPrivate: c.isPrivate,
+    isEncrypted: true,
+    keyEpoch: c.keyEpoch ?? 1,
     projectId: c.projectId,
     teamId: c.teamId,
     messageCount: extra?.messageCount ?? 0,
@@ -430,6 +443,8 @@ chatRouter.post(
         kind: type === "DM" ? "TEXT" : kind ?? "TEXT",
         sortOrder: sortOrder ?? 0,
         isPrivate: type === "DM" ? false : Boolean(isPrivate),
+        isEncrypted: true,
+        keyEpoch: 1,
         projectId: projectId ?? null,
         teamId: teamId ?? null,
         members: { create: membersToCreate.map((userId) => ({ userId })) },
@@ -613,6 +628,14 @@ chatRouter.post(
       include: { user: { select: userSummarySelect } },
     });
 
+    // Cryptographic history boundary: rotate channel key epoch if newcomer shouldn't read older history
+    if (cutoff) {
+      await prisma.channel.update({
+        where: { id: channel.id },
+        data: { keyEpoch: { increment: 1 } },
+      });
+    }
+
     if (userId !== req.user!.id) {
       const item = await prisma.inboxItem.create({
         data: {
@@ -662,6 +685,11 @@ chatRouter.delete(
     }
     await prisma.channelMember.deleteMany({
       where: { channelId: channel.id, userId: targetUid },
+    });
+    // Forward secrecy: bump keyEpoch so remaining members rotate off the old key on next message
+    await prisma.channel.update({
+      where: { id: channel.id },
+      data: { keyEpoch: { increment: 1 } },
     });
     void evictUserFromChannel(channel.id, targetUid);
     res.json({ ok: true });
@@ -907,14 +935,35 @@ chatRouter.post(
             include: { actor: { select: userSummarySelect } },
           });
           emitToUser(uid, "inbox:new", dmInbox);
+          if (!isUserOnline(uid) && shouldSendMessageEmail(req.user!.id, uid)) {
+            const recipient = await prisma.user.findUnique({
+              where: { id: uid },
+              select: { name: true, email: true },
+            });
+            if (recipient?.email) {
+              const webBase = allowedOrigins[0] || "http://localhost:5173";
+              void sendEmail(
+                messageEmail({
+                  to: recipient.email,
+                  recipientName: recipient.name,
+                  senderName: msg.author.name,
+                  senderColor: msg.author.avatarColor,
+                  contextLabel: "Direct message",
+                  preview: msg.body,
+                  isEncrypted: msg.isEncrypted,
+                  openUrl: `${webBase}/app/chat?channel=${encodeURIComponent(channel.id)}`,
+                })
+              ).catch(() => {});
+            }
+          }
         }
       }
     } else {
       emitToWorkspace(req.workspaceId!, "chat:activity", activityPayload);
     }
 
-    // Parse @mentions inside non-DM channels and create Inbox items for mentioned members
-    if (channel.type !== "DM" && msg.body.includes("@")) {
+    // Parse @mentions inside non-DM channels (only possible on legacy plaintext messages; E2EE bodies are opaque)
+    if (channel.type !== "DM" && !msg.isEncrypted && msg.body.includes("@")) {
       const lowerBody = msg.body.toLowerCase();
       const wsMembers = await prisma.workspaceMember.findMany({
         where: { workspaceId: req.workspaceId! },
@@ -960,6 +1009,21 @@ chatRouter.post(
           include: { actor: { select: userSummarySelect } },
         });
         emitToUser(m.user.id, "inbox:new", mentionItem);
+        if (!isUserOnline(m.user.id) && shouldSendMessageEmail(req.user!.id, m.user.id)) {
+          const webBase = allowedOrigins[0] || "http://localhost:5173";
+          void sendEmail(
+            messageEmail({
+              to: m.user.email,
+              recipientName: m.user.name,
+              senderName: msg.author.name,
+              senderColor: msg.author.avatarColor,
+              contextLabel: `#${channel.name}`,
+              preview: msg.body,
+              isMention: true,
+              openUrl: `${webBase}/app/chat?channel=${encodeURIComponent(channel.id)}`,
+            })
+          ).catch(() => {});
+        }
       }
     }
 
@@ -1179,7 +1243,7 @@ chatRouter.post(
     });
 
     emitToChannel(msg.channelId, "chat:message:updated", serializeMessage(updatedMsg));
-    emitToWorkspace(req.workspaceId!, "task:created", task);
+    void emitToTaskAudience(req.workspaceId!, task, "task:created", task);
     res.status(201).json(task);
   })
 );

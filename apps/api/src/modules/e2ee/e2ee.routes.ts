@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../config/prisma.js";
+import { assertChannelAccess } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
 import { authenticate } from "../../middleware/index.js";
@@ -303,5 +304,309 @@ e2eeRouter.get(
       hasBackup: Boolean(key.encryptedPrivateKey),
       backupUpdatedAt: key.backupUpdatedAt?.toISOString() ?? null,
     });
+  })
+);
+
+// Helper: resolve all workspace users authorized to access a channel (for key envelope wrapping)
+async function getAuthorizedChannelMembers(channel: {
+  id: string;
+  workspaceId: string;
+  type: string;
+  isPrivate: boolean;
+}) {
+  if (channel.type === "DM" || channel.isPrivate) {
+    const [cmRows, adminRows] = await Promise.all([
+      prisma.channelMember.findMany({
+        where: { channelId: channel.id },
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+              e2eeKey: { select: { keyVersion: true, publicKeyJwk: true } },
+            },
+          },
+        },
+      }),
+      channel.isPrivate && channel.type !== "DM"
+        ? prisma.workspaceMember.findMany({
+            where: {
+              workspaceId: channel.workspaceId,
+              role: { in: ["OWNER", "ADMIN"] },
+            },
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  name: true,
+                  e2eeKey: { select: { keyVersion: true, publicKeyJwk: true } },
+                },
+              },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+    const map = new Map<
+      string,
+      {
+        userId: string;
+        name: string;
+        keyVersion: number | null;
+        publicKeyJwk: unknown;
+      }
+    >();
+    for (const r of [...cmRows, ...adminRows]) {
+      map.set(r.user.id, {
+        userId: r.user.id,
+        name: r.user.name,
+        keyVersion: r.user.e2eeKey?.keyVersion ?? null,
+        publicKeyJwk: r.user.e2eeKey?.publicKeyJwk ?? null,
+      });
+    }
+    return Array.from(map.values());
+  }
+
+  const wsRows = await prisma.workspaceMember.findMany({
+    where: { workspaceId: channel.workspaceId },
+    include: {
+      user: {
+        select: {
+          id: true,
+          name: true,
+          e2eeKey: { select: { keyVersion: true, publicKeyJwk: true } },
+        },
+      },
+    },
+  });
+  return wsRows.map((r) => ({
+    userId: r.user.id,
+    name: r.user.name,
+    keyVersion: r.user.e2eeKey?.keyVersion ?? null,
+    publicKeyJwk: r.user.e2eeKey?.publicKeyJwk ?? null,
+  }));
+}
+
+// Fetch group channel E2EE state: my wrapped epoch envelopes + member public keys
+e2eeRouter.get(
+  "/channels/:cid/state",
+  asyncHandler(async (req, res) => {
+    const channel = await prisma.channel.findUnique({
+      where: { id: req.params.cid },
+      select: {
+        id: true,
+        workspaceId: true,
+        type: true,
+        isPrivate: true,
+        isEncrypted: true,
+        keyEpoch: true,
+      },
+    });
+    if (!channel) throw AppError.notFound("Channel not found");
+
+    const membership = await prisma.workspaceMember.findUnique({
+      where: {
+        workspaceId_userId: {
+          workspaceId: channel.workspaceId,
+          userId: req.user!.id,
+        },
+      },
+      select: { role: true },
+    });
+    if (!membership) throw AppError.forbidden("Not a member of this workspace");
+
+    await assertChannelAccess(
+      channel.workspaceId,
+      channel.id,
+      req.user!.id,
+      membership.role
+    );
+
+    const cm = await prisma.channelMember.findUnique({
+      where: { channelId_userId: { channelId: channel.id, userId: req.user!.id } },
+      select: { historyVisibleFrom: true },
+    });
+
+    const [myEnvelopeRows, currentEnvelopeUsers, members] = await Promise.all([
+      prisma.channelKeyEnvelope.findMany({
+        where: {
+          channelId: channel.id,
+          recipientId: req.user!.id,
+          ...(cm?.historyVisibleFrom
+            ? { createdAt: { gte: cm.historyVisibleFrom } }
+            : {}),
+        },
+        include: {
+          sender: {
+            select: { e2eeKey: { select: { publicKeyJwk: true } } },
+          },
+        },
+        orderBy: { keyEpoch: "asc" },
+      }),
+      prisma.channelKeyEnvelope.findMany({
+        where: { channelId: channel.id, keyEpoch: channel.keyEpoch },
+        select: { recipientId: true },
+      }),
+      getAuthorizedChannelMembers(channel),
+    ]);
+
+    const hasCurrentSet = new Set(currentEnvelopeUsers.map((e) => e.recipientId));
+
+    res.json({
+      channelId: channel.id,
+      isEncrypted: true,
+      keyEpoch: channel.keyEpoch,
+      myEnvelopes: myEnvelopeRows
+        .filter((e) => Boolean(e.sender.e2eeKey?.publicKeyJwk))
+        .map((e) => ({
+          id: e.id,
+          channelId: e.channelId,
+          keyEpoch: e.keyEpoch,
+          recipientId: e.recipientId,
+          senderId: e.senderId,
+          senderKeyVersion: e.senderKeyVersion,
+          algorithm: e.algorithm,
+          wrappedKey: e.wrappedKey,
+          wrapIv: e.wrapIv,
+          senderPublicKeyJwk: e.sender.e2eeKey!.publicKeyJwk,
+          createdAt: e.createdAt.toISOString(),
+        })),
+      members: members.map((m) => ({
+        userId: m.userId,
+        name: m.name,
+        keyVersion: m.keyVersion,
+        publicKeyJwk: m.publicKeyJwk,
+        hasCurrentEnvelope: hasCurrentSet.has(m.userId),
+      })),
+    });
+  })
+);
+
+// Store wrapped channel content key envelopes (optionally rotating to a new epoch)
+e2eeRouter.post(
+  "/channels/:cid/envelopes",
+  rateLimit("e2ee-channel-env", 60, 15 * 60 * 1000),
+  asyncHandler(async (req, res) => {
+    const channel = await prisma.channel.findUnique({
+      where: { id: req.params.cid },
+      select: {
+        id: true,
+        workspaceId: true,
+        type: true,
+        isPrivate: true,
+        keyEpoch: true,
+      },
+    });
+    if (!channel) throw AppError.notFound("Channel not found");
+
+    const membership = await prisma.workspaceMember.findUnique({
+      where: {
+        workspaceId_userId: {
+          workspaceId: channel.workspaceId,
+          userId: req.user!.id,
+        },
+      },
+      select: { role: true },
+    });
+    if (!membership) throw AppError.forbidden("Not a member of this workspace");
+
+    await assertChannelAccess(
+      channel.workspaceId,
+      channel.id,
+      req.user!.id,
+      membership.role
+    );
+
+    const rawEnvelopes = Array.isArray(req.body?.envelopes)
+      ? req.body.envelopes
+      : [];
+    if (rawEnvelopes.length === 0) {
+      throw AppError.badRequest("At least one wrapped key envelope is required");
+    }
+    if (rawEnvelopes.length > 500) {
+      throw AppError.badRequest("Too many envelopes in a single request");
+    }
+
+    const rotate = Boolean(req.body?.rotate);
+    const requestedEpoch = Number(req.body?.keyEpoch ?? channel.keyEpoch);
+    if (!Number.isInteger(requestedEpoch) || requestedEpoch < 1) {
+      throw AppError.badRequest("Invalid keyEpoch");
+    }
+
+    const authorized = await getAuthorizedChannelMembers(channel);
+    const authorizedIds = new Set(authorized.map((m) => m.userId));
+
+    const targetEpoch = rotate
+      ? (
+          await prisma.channel.update({
+            where: { id: channel.id },
+            data: { isEncrypted: true, keyEpoch: { increment: 1 } },
+            select: { keyEpoch: true },
+          })
+        ).keyEpoch
+      : requestedEpoch === channel.keyEpoch
+      ? channel.keyEpoch
+      : channel.keyEpoch;
+
+    // Never allow writing envelopes for an older epoch once rotated
+    if (!rotate && requestedEpoch !== channel.keyEpoch) {
+      throw AppError.conflict("Channel encryption epoch changed. Refresh and retry.");
+    }
+
+    let saved = 0;
+    for (const item of rawEnvelopes) {
+      const recipientId =
+        typeof item?.recipientId === "string" ? item.recipientId : "";
+      const wrappedKey =
+        typeof item?.wrappedKey === "string" ? item.wrappedKey.trim() : "";
+      const wrapIv = typeof item?.wrapIv === "string" ? item.wrapIv.trim() : "";
+      const senderKeyVersion = Number(item?.senderKeyVersion ?? 1);
+      const algorithm =
+        typeof item?.algorithm === "string"
+          ? item.algorithm.trim().slice(0, 80)
+          : "ECDH-P256/HKDF/AES-256-GCM";
+
+      if (
+        !recipientId ||
+        !authorizedIds.has(recipientId) ||
+        !wrappedKey ||
+        !wrapIv ||
+        wrappedKey.length > 1024 ||
+        wrapIv.length > 128
+      ) {
+        continue;
+      }
+
+      await prisma.channelKeyEnvelope.upsert({
+        where: {
+          channelId_keyEpoch_recipientId: {
+            channelId: channel.id,
+            keyEpoch: targetEpoch,
+            recipientId,
+          },
+        },
+        update: rotate
+          ? {
+              senderId: req.user!.id,
+              senderKeyVersion: Number.isInteger(senderKeyVersion) ? senderKeyVersion : 1,
+              algorithm,
+              wrappedKey,
+              wrapIv,
+            }
+          : {},
+        create: {
+          channelId: channel.id,
+          keyEpoch: targetEpoch,
+          recipientId,
+          senderId: req.user!.id,
+          senderKeyVersion: Number.isInteger(senderKeyVersion) ? senderKeyVersion : 1,
+          algorithm,
+          wrappedKey,
+          wrapIv,
+        },
+      });
+      saved += 1;
+    }
+
+    res.status(201).json({ ok: true, keyEpoch: targetEpoch, saved });
   })
 );
