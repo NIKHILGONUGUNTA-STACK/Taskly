@@ -40,11 +40,13 @@ const authLimiter = rateLimit({
   },
 });
 
+const cookieSameSite = (): "lax" | "none" => (env.COOKIE_SECURE ? "none" : "lax");
+
 function setRefreshCookie(res: Response, rawToken: string) {
   res.cookie(REFRESH_COOKIE, rawToken, {
     httpOnly: true,
     secure: env.COOKIE_SECURE,
-    sameSite: "lax",
+    sameSite: cookieSameSite(),
     path: "/api/v1/auth",
     maxAge: env.JWT_REFRESH_EXPIRES_DAYS * 24 * 60 * 60 * 1000,
   });
@@ -54,7 +56,7 @@ function clearRefreshCookie(res: Response) {
   res.clearCookie(REFRESH_COOKIE, {
     httpOnly: true,
     secure: env.COOKIE_SECURE,
-    sameSite: "lax",
+    sameSite: cookieSameSite(),
     path: "/api/v1/auth",
   });
 }
