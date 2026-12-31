@@ -1,6 +1,10 @@
 import { Router } from "express";
 import { prisma } from "../../config/prisma.js";
-import { getAccessibleChannelIds, getAccessibleProjectIds } from "../../core/access.js";
+import {
+  getAccessibleChannelIds,
+  getAccessibleProjectIds,
+  getTaskVisibilityWhere,
+} from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { userSummarySelect } from "../../core/serializers.js";
 import { authenticate, requireWorkspaceMember } from "../../middleware/index.js";
@@ -27,9 +31,14 @@ searchRouter.get(
         where: {
           workspaceId: wid,
           projectId: { in: accessibleProjectIds },
-          OR: [
-            { title: { contains: q, mode: "insensitive" } },
-            { code: { contains: q, mode: "insensitive" } },
+          AND: [
+            getTaskVisibilityWhere(req.user!.id, req.workspaceRole),
+            {
+              OR: [
+                { title: { contains: q, mode: "insensitive" } },
+                { code: { contains: q, mode: "insensitive" } },
+              ],
+            },
           ],
         },
         include: { project: { select: { name: true } } },

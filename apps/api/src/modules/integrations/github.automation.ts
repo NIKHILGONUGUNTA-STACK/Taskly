@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import type { TaskPriority, TaskStatus } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
-import { emitToProjectAudience } from "../../core/access.js";
+import { emitToTaskAudience } from "../../core/access.js";
 import { serializeTask, taskInclude, userSummarySelect } from "../../core/serializers.js";
 import { emitToChannel, emitToUser, emitToWorkspace } from "../../realtime/socket.js";
 
@@ -292,7 +292,7 @@ export async function handleGithubEvent(
         });
 
         const dto = serializeTask(task);
-        await emitToProjectAudience(workspaceId, proj.id, "task:created", dto);
+        await emitToTaskAudience(workspaceId, task, "task:created", dto);
 
         if (proj.githubPostToChannel) {
           await postGithubMessageToSpaceChannel(
@@ -356,7 +356,7 @@ export async function handleGithubEvent(
             metadata: { repo: repoName, issueNumber: issue.number, url: issue.html_url },
           },
         });
-        await emitToProjectAudience(workspaceId, updated.projectId, "task:updated", serializeTask(updated));
+        await emitToTaskAudience(workspaceId, updated, "task:updated", serializeTask(updated));
         if (link.task.project.githubPostToChannel) {
           await postGithubMessageToSpaceChannel(
             workspaceId,
@@ -513,9 +513,9 @@ export async function handleGithubEvent(
         }
       }
 
-      await emitToProjectAudience(
+      await emitToTaskAudience(
         workspaceId,
-        task.projectId,
+        updated,
         "task:updated",
         serializeTask(updated)
       );
@@ -600,9 +600,9 @@ export async function handleGithubEvent(
             metadata: { repo: repoName, sha: shortSha, url: c.url },
           },
         });
-        await emitToProjectAudience(
+        await emitToTaskAudience(
           workspaceId,
-          task.projectId,
+          updated,
           "task:updated",
           serializeTask(updated)
         );

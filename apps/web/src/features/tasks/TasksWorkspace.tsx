@@ -647,11 +647,12 @@ export function TasksWorkspace() {
   });
 
   const isTeam = activeWorkspace?.type === "TEAM";
+  const canViewAllWorkspaceTasks = can("tasks:assign_any");
   const isMyTasksView = !activeProject && scope !== "today";
 
   const activeFilterCount =
     (priorityFilter !== "ALL" ? 1 : 0) +
-    (isTeam && !isMyTasksView && assigneeFilter !== "ALL" ? 1 : 0) +
+    (isTeam && canViewAllWorkspaceTasks && !isMyTasksView && assigneeFilter !== "ALL" ? 1 : 0) +
     (overdueOnly ? 1 : 0);
 
   const filteredTasks = useMemo(() => {
@@ -1170,7 +1171,7 @@ export function TasksWorkspace() {
                     ))}
                   </div>
                 </div>
-                {isTeam && !isMyTasksView && members.length > 0 && (
+                {isTeam && canViewAllWorkspaceTasks && !isMyTasksView && members.length > 0 && (
                   <div className="space-y-1 border-t border-[#eceef1] pt-2 dark:border-[#232327]">
                     <p className="px-1 text-[10.5px] font-medium text-[#8b8f98]">Assignee</p>
                     <select

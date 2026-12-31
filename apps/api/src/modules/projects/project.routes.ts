@@ -12,7 +12,7 @@ import {
   updateProjectSchema,
 } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
-import { assertProjectAccess } from "../../core/access.js";
+import { assertProjectAccess, getTaskVisibilityWhere } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
 import { parseOptionalDate, slugify } from "../../core/jwt.js";
@@ -142,7 +142,10 @@ projectRouter.get(
         team: { select: { id: true, name: true, color: true } },
         folder: { select: { id: true, name: true, color: true } },
         sections: { orderBy: { position: "asc" } },
-        tasks: { select: { status: true, dueDate: true } },
+        tasks: {
+          where: getTaskVisibilityWhere(req.user!.id, req.workspaceRole),
+          select: { status: true, dueDate: true },
+        },
         channels: { select: { id: true }, take: 1 },
         _count: { select: { members: true } },
       },
@@ -688,7 +691,12 @@ projectRouter.get(
     );
     const list = await prisma.milestone.findMany({
       where: { projectId: project.id },
-      include: { tasks: { select: { status: true } } },
+      include: {
+        tasks: {
+          where: getTaskVisibilityWhere(req.user!.id, req.workspaceRole),
+          select: { status: true },
+        },
+      },
       orderBy: [{ status: "desc" }, { dueDate: "asc" }, { createdAt: "desc" }],
     });
     res.json(
@@ -772,7 +780,12 @@ projectRouter.patch(
             ? parseOptionalDate(req.body.dueDate)
             : undefined,
       },
-      include: { tasks: { select: { status: true } } },
+      include: {
+        tasks: {
+          where: getTaskVisibilityWhere(req.user!.id, req.workspaceRole),
+          select: { status: true },
+        },
+      },
     });
     const taskCount = m.tasks.length;
     const completedCount = m.tasks.filter((t) => t.status === "DONE").length;

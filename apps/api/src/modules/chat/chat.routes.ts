@@ -14,7 +14,11 @@ import {
 } from "@taskly/shared";
 import { allowedOrigins } from "../../config/env.js";
 import { prisma } from "../../config/prisma.js";
-import { assertChannelAccess, assertProjectAccess } from "../../core/access.js";
+import {
+  assertChannelAccess,
+  assertProjectAccess,
+  emitToTaskAudience,
+} from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { messageEmail } from "../../core/email-templates.js";
 import { AppError } from "../../core/errors.js";
@@ -1239,7 +1243,7 @@ chatRouter.post(
     });
 
     emitToChannel(msg.channelId, "chat:message:updated", serializeMessage(updatedMsg));
-    emitToWorkspace(req.workspaceId!, "task:created", task);
+    void emitToTaskAudience(req.workspaceId!, task, "task:created", task);
     res.status(201).json(task);
   })
 );

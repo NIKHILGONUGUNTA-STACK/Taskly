@@ -21,7 +21,8 @@ import {
   requireWorkspaceMember,
   validateBody,
 } from "../../middleware/index.js";
-import { emitToUser, emitToWorkspace, notifyMeetingEnded } from "../../realtime/socket.js";
+import { emitToTaskAudience } from "../../core/access.js";
+import { emitToUser, notifyMeetingEnded } from "../../realtime/socket.js";
 
 const meetingInclude = {
   project: { select: { id: true, name: true, key: true, color: true } },
@@ -550,7 +551,7 @@ meetingRouter.post(
       emitToUser(assigneeId, "inbox:new", inbox);
     }
 
-    emitToWorkspace(req.workspaceId!, "task:created", task);
+    void emitToTaskAudience(req.workspaceId!, task, "task:created", task);
     res.status(201).json({ task, actionItemId: item.id });
   })
 );

@@ -10,7 +10,7 @@ import {
 } from "@taskly/shared";
 import { prisma } from "../../config/prisma.js";
 import { allowedOrigins } from "../../config/env.js";
-import { getAccessibleProjectIds } from "../../core/access.js";
+import { getAccessibleProjectIds, getTaskVisibilityWhere } from "../../core/access.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
 import { slugify } from "../../core/jwt.js";
@@ -472,6 +472,7 @@ workspaceRouter.get(
           workspaceId: req.workspaceId!,
           projectId: { in: accessibleProjectIds },
           assigneeId: { not: null },
+          ...getTaskVisibilityWhere(req.user!.id, req.workspaceRole),
         },
         select: { assigneeId: true, status: true, dueDate: true },
       }),
