@@ -46,6 +46,7 @@ import {
 import { api, getAccessToken } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { useE2EE } from "@/hooks/useE2EE";
+import { useChannelE2EE } from "@/hooks/useChannelE2EE";
 import { decryptMessage, encryptMessage } from "@/lib/e2ee";
 import { getSocket } from "@/lib/socket";
 import { cn, timeAgo } from "@/lib/utils";
@@ -276,6 +277,11 @@ export function ChatPage() {
   });
   const dmE2EEActive =
     activeChannel?.type === "DM" && e2ee.status === "ready" && Boolean(dmPeerKey);
+  const channelE2EE = useChannelE2EE(
+    activeChannelId,
+    Boolean(activeChannel && activeChannel.type !== "DM"),
+    e2ee
+  );
 
   useEffect(() => {
     if (!channelIdParam && !dmPeerParam && tabParam !== "requests" && activeChannelId) {
@@ -504,7 +510,7 @@ export function ChatPage() {
 
   useEffect(() => {
     let active = true;
-    if (activeChannel?.type !== "DM" || !activeChannelId || e2ee.status !== "ready" || !dmPeerKey) {
+    if (!activeChannelId || e2ee.status !== "ready") {
       setDecryptedDmMap({});
       return;
     }
@@ -512,25 +518,47 @@ export function ChatPage() {
     if (encRows.length === 0) return;
 
     (async () => {
-      const aes = await e2ee.deriveAesForPeer(dmPeerKey, activeChannelId);
-      if (!aes || !active) return;
       const updates: Record<string, string> = {};
-      await Promise.all(
-        encRows.map(async (m) => {
-          try {
-            updates[m.id] = await decryptMessage(aes, m.body, m.encryptionIv!, activeChannelId);
-          } catch {
-            updates[m.id] = "Encrypted message (could not decrypt with current key)";
-          }
-        })
-      );
+      if (activeChannel?.type === "DM") {
+        if (!dmPeerKey) return;
+        const aes = await e2ee.deriveAesForPeer(dmPeerKey, activeChannelId);
+        if (!aes || !active) return;
+        await Promise.all(
+          encRows.map(async (m) => {
+            try {
+              updates[m.id] = await decryptMessage(aes, m.body, m.encryptionIv!, activeChannelId);
+            } catch {
+              updates[m.id] = "Encrypted message (could not decrypt with current key)";
+            }
+          })
+        );
+      } else {
+        await Promise.all(
+          encRows.map(async (m) => {
+            try {
+              updates[m.id] = await channelE2EE.decrypt(m);
+            } catch {
+              updates[m.id] = "Encrypted message (awaiting channel key)";
+            }
+          })
+        );
+      }
       if (active) setDecryptedDmMap((prev) => ({ ...prev, ...updates }));
     })();
 
     return () => {
       active = false;
     };
-  }, [messages, activeChannel?.type, activeChannelId, dmPeerKey, e2ee.status, e2ee.deriveAesForPeer]);
+  }, [
+    messages,
+    activeChannel?.type,
+    activeChannelId,
+    dmPeerKey,
+    e2ee.status,
+    e2ee.deriveAesForPeer,
+    channelE2EE.epochKeysSize,
+    channelE2EE.decrypt,
+  ]);
 
   // Real-time Socket.IO room subscription & events
   useEffect(() => {
@@ -648,23 +676,38 @@ export function ChatPage() {
       parentId?: string;
       forumTitle?: string;
     }) => {
-      if (dmE2EEActive && dmPeerKey && activeChannelId && e2ee.localKey) {
-        const aes = await e2ee.deriveAesForPeer(dmPeerKey, activeChannelId);
-        if (aes) {
-          const enc = await encryptMessage(aes, body, activeChannelId);
-          return api.post<MessageDTO>(
-            `/workspaces/${wid}/channels/${activeChannelId}/messages`,
-            {
-              ...enc,
-              parentId: parentId ?? null,
-              senderKeyVersion: e2ee.localKey.keyVersion,
-              recipientKeyVersion: dmPeerKey.keyVersion,
-            }
+      if (!activeChannelId) throw new Error("No active channel");
+      if (e2ee.status === "locked") {
+        throw new Error("Unlock your encryption key to send messages.");
+      }
+      if (e2ee.status !== "ready" || !e2ee.localKey) {
+        throw new Error("Initializing end-to-end encryption — try again in a second.");
+      }
+
+      if (activeChannel?.type === "DM") {
+        if (!dmPeerKey) {
+          throw new Error(
+            `Waiting for ${dmPeer?.name || "this teammate"} to sign in once to initialize their encryption key.`
           );
         }
+        const aes = await e2ee.deriveAesForPeer(dmPeerKey, activeChannelId);
+        if (!aes) throw new Error("Could not derive encryption key.");
+        const enc = await encryptMessage(aes, body, activeChannelId);
+        return api.post<MessageDTO>(
+          `/workspaces/${wid}/channels/${activeChannelId}/messages`,
+          {
+            ...enc,
+            parentId: parentId ?? null,
+            senderKeyVersion: e2ee.localKey.keyVersion,
+            recipientKeyVersion: dmPeerKey.keyVersion,
+          }
+        );
       }
+
+      // Always-on default E2EE for every group/project/public/private channel
+      const enc = await channelE2EE.encrypt(body);
       return api.post<MessageDTO>(`/workspaces/${wid}/channels/${activeChannelId}/messages`, {
-        body,
+        ...enc,
         parentId: parentId ?? null,
         forumTitle: forumTitle?.trim() || null,
       });
@@ -737,16 +780,25 @@ export function ChatPage() {
   const editMsgMutation = useMutation({
     mutationFn: async ({ id, body }: { id: string; body: string }) => {
       const target = messages.find((m) => m.id === id);
-      if (target?.isEncrypted && dmE2EEActive && dmPeerKey && activeChannelId && e2ee.localKey) {
-        const aes = await e2ee.deriveAesForPeer(dmPeerKey, activeChannelId);
-        if (aes) {
-          const enc = await encryptMessage(aes, body, activeChannelId);
-          return api.patch<MessageDTO>(`/workspaces/${wid}/messages/${id}`, {
-            ...enc,
-            senderKeyVersion: e2ee.localKey.keyVersion,
-            recipientKeyVersion: dmPeerKey.keyVersion,
-          });
+      if (e2ee.status === "locked") {
+        throw new Error("Unlock your encryption key to edit messages.");
+      }
+      if (activeChannel?.type === "DM") {
+        if (!dmE2EEActive || !dmPeerKey || !activeChannelId || !e2ee.localKey) {
+          throw new Error("Encryption is not ready for this conversation.");
         }
+        const aes = await e2ee.deriveAesForPeer(dmPeerKey, activeChannelId);
+        if (!aes) throw new Error("Could not derive encryption key.");
+        const enc = await encryptMessage(aes, body, activeChannelId);
+        return api.patch<MessageDTO>(`/workspaces/${wid}/messages/${id}`, {
+          ...enc,
+          senderKeyVersion: e2ee.localKey.keyVersion,
+          recipientKeyVersion: dmPeerKey.keyVersion,
+        });
+      }
+      if (target?.isEncrypted || channelE2EE.ready) {
+        const enc = await channelE2EE.encrypt(body);
+        return api.patch<MessageDTO>(`/workspaces/${wid}/messages/${id}`, enc);
       }
       return api.patch<MessageDTO>(`/workspaces/${wid}/messages/${id}`, { body });
     },
@@ -918,9 +970,9 @@ export function ChatPage() {
     const displayBody = m.isEncrypted
       ? decryptedDmMap[m.id] ??
         (e2ee.status === "locked"
-          ? "Locked encrypted message"
-          : e2ee.status === "missing"
-          ? "Enable encryption to view this message"
+          ? "Unlock encryption to view this message"
+          : e2ee.status === "missing" || e2ee.status === "loading"
+          ? "Initializing encryption..."
           : "Decrypting...")
       : m.body;
     const reactionEntries = Object.entries(m.reactions || {}).filter(
@@ -1765,38 +1817,42 @@ export function ChatPage() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            {activeChannel.type === "DM" && dmPeer && (
+            {e2ee.status === "locked" ? (
+              <button
+                type="button"
+                onClick={() => setE2EEDialog(e2ee.hasBackup ? "unlock" : "reset")}
+                className="inline-flex h-6 items-center gap-1 rounded-full bg-amber-50 px-2.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300"
+              >
+                <HIcon icon={LockIcon} size={11} />
+                Unlock keys
+              </button>
+            ) : activeChannel.type === "DM" && dmPeer ? (
               dmE2EEActive ? (
                 <span
-                  title={`Safety number: ${dmPeerKey?.fingerprint}`}
+                  title={`End-to-end encrypted · Safety number: ${dmPeerKey?.fingerprint}`}
                   className="inline-flex h-6 items-center gap-1 rounded-full bg-emerald-50 px-2.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
                 >
                   <HIcon icon={LockIcon} size={11} />
                   Encrypted
                 </span>
-              ) : e2ee.status === "missing" ? (
-                <button
-                  type="button"
-                  onClick={() => setE2EEDialog("enable")}
-                  className="inline-flex h-6 items-center gap-1 rounded-full border border-[#e5e7eb] px-2.5 text-[11px] font-medium text-[#52525b] hover:bg-[#f2f3f5] dark:border-[#27272c] dark:text-[#d4d4d8]"
-                >
-                  <HIcon icon={LockIcon} size={11} />
-                  Enable E2EE
-                </button>
-              ) : e2ee.status === "locked" ? (
-                <button
-                  type="button"
-                  onClick={() => setE2EEDialog(e2ee.hasBackup ? "unlock" : "reset")}
-                  className="inline-flex h-6 items-center gap-1 rounded-full bg-amber-50 px-2.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-300"
-                >
-                  <HIcon icon={LockIcon} size={11} />
-                  Unlock keys
-                </button>
               ) : (
                 <span className="hidden text-[11px] text-[#8b8f98] sm:inline">
-                  Waiting for peer key
+                  {e2ee.status === "ready" ? "Waiting for peer key" : "Encrypting..."}
                 </span>
               )
+            ) : channelE2EE.ready ? (
+              <span
+                title={`End-to-end encrypted by default (key epoch ${channelE2EE.currentEpoch})`}
+                className="inline-flex h-6 items-center gap-1 rounded-full bg-emerald-50 px-2.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+              >
+                <HIcon icon={LockIcon} size={11} />
+                Encrypted
+              </span>
+            ) : (
+              <span className="hidden items-center gap-1 text-[11px] text-[#8b8f98] sm:inline-flex">
+                <HIcon icon={LockIcon} size={11} />
+                Encrypting...
+              </span>
             )}
             <button
               type="button"

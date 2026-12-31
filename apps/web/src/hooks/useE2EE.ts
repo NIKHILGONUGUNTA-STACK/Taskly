@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { E2EEBackupBundleDTO, E2EEPublicKeyDTO } from "@taskly/shared";
 import { api } from "@/lib/api";
@@ -23,6 +23,7 @@ export function useE2EE() {
 
   const [localKey, setLocalKey] = useState<LocalIdentityKey | null>(null);
   const [localLoaded, setLocalLoaded] = useState(false);
+  const autoProvisionAttemptedRef = useRef<string | null>(null);
 
   const {
     data: serverKey = null,
@@ -95,6 +96,19 @@ export function useE2EE() {
     },
     [userId, qc]
   );
+
+  // Always-on default E2EE: automatically provision an ECDH P-256 identity key on first sign-in
+  // (never silently overwrites an existing server key when status === "locked").
+  useEffect(() => {
+    if (!userId || status !== "missing") return;
+    if (autoProvisionAttemptedRef.current === userId) return;
+    if (typeof window === "undefined" || !window.crypto?.subtle) return;
+    autoProvisionAttemptedRef.current = userId;
+    void enableKeys(false).catch(() => {
+      // Allow retry on next mount/refetch if offline
+      autoProvisionAttemptedRef.current = null;
+    });
+  }, [userId, status, enableKeys]);
 
   const saveBackup = useCallback(
     async (passphrase: string) => {

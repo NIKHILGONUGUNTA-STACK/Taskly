@@ -150,6 +150,8 @@ model User {
   directMessagesSent  DirectMessage[]       @relation("DirectMsgSender")
   directMessagesRecv  DirectMessage[]       @relation("DirectMsgRecipient")
   e2eeKey             UserKey?
+  receivedChannelKeys ChannelKeyEnvelope[]  @relation("ChannelKeyRecipient")
+  sentChannelKeys     ChannelKeyEnvelope[]  @relation("ChannelKeySender")
 }
 
 model UserKey {
@@ -647,18 +649,41 @@ model Channel {
   kind        ChannelKind @default(TEXT)
   sortOrder   Int         @default(0)
   isPrivate   Boolean     @default(false)
+  isEncrypted Boolean     @default(true)
+  keyEpoch    Int         @default(1)
   createdAt   DateTime    @default(now())
 
-  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  category  ChannelCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  project   Project?         @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  team      Team?            @relation(fields: [teamId], references: [id], onDelete: SetNull)
-  members   ChannelMember[]
-  messages  Message[]
-  meetings  Meeting[]
+  workspace    Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  category     ChannelCategory?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  project      Project?             @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  team         Team?                @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  members      ChannelMember[]
+  messages     Message[]
+  meetings     Meeting[]
+  keyEnvelopes ChannelKeyEnvelope[]
 
   @@index([workspaceId])
   @@index([workspaceId, categoryId, sortOrder])
+}
+
+model ChannelKeyEnvelope {
+  id               String   @id @default(cuid())
+  channelId        String
+  keyEpoch         Int
+  recipientId      String
+  senderId         String
+  senderKeyVersion Int      @default(1)
+  algorithm        String   @default("ECDH-P256/HKDF/AES-256-GCM")
+  wrappedKey       String
+  wrapIv           String
+  createdAt        DateTime @default(now())
+
+  channel   Channel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  recipient User    @relation("ChannelKeyRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  sender    User    @relation("ChannelKeySender", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, keyEpoch, recipientId])
+  @@index([channelId, recipientId])
 }
 
 model ChannelMember {

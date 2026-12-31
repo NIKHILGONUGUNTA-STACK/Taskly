@@ -654,16 +654,14 @@ export function SettingsPage() {
                 )}
               >
                 {e2ee.status === "ready"
-                  ? "Active on this device"
+                  ? "Active by default"
                   : e2ee.status === "locked"
                   ? "Locked on this device"
-                  : e2ee.status === "loading"
-                  ? "Checking..."
-                  : "Not enabled"}
+                  : "Initializing..."}
               </span>
             </div>
             <p className="mt-1.5 text-[12.5px] text-[#71717a] dark:text-[#a1a1aa]">
-              Protects 1:1 direct messages with browser-side ECDH P-256 &amp; AES-256-GCM encryption. Private keys never leave your device in plaintext.
+              Always on by default across all channels and direct messages with browser-side ECDH P-256 &amp; AES-256-GCM encryption. Private keys never leave your device in plaintext.
             </p>
 
             {e2ee.serverKey && (

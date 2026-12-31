@@ -293,6 +293,8 @@ export interface ChannelDTO {
   kind: ChannelKind;
   sortOrder: number;
   isPrivate: boolean;
+  isEncrypted?: boolean;
+  keyEpoch?: number;
   projectId: string | null;
   teamId: string | null;
   messageCount: number;
@@ -331,6 +333,36 @@ export interface E2EEBackupBundleDTO {
   backupIv: string;
   backupIterations: number;
   backupAlgorithm: string;
+}
+
+export interface ChannelKeyEnvelopeDTO {
+  id: string;
+  channelId: string;
+  keyEpoch: number;
+  recipientId: string;
+  senderId: string;
+  senderKeyVersion: number;
+  algorithm: string;
+  wrappedKey: string;
+  wrapIv: string;
+  senderPublicKeyJwk: PublicP256Jwk;
+  createdAt: string;
+}
+
+export interface ChannelMemberKeyDTO {
+  userId: string;
+  name: string;
+  keyVersion: number | null;
+  publicKeyJwk: PublicP256Jwk | null;
+  hasCurrentEnvelope: boolean;
+}
+
+export interface E2EEChannelStateDTO {
+  channelId: string;
+  isEncrypted: boolean;
+  keyEpoch: number;
+  myEnvelopes: ChannelKeyEnvelopeDTO[];
+  members: ChannelMemberKeyDTO[];
 }
 
 export interface MessageDTO {

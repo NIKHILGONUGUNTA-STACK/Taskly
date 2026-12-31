@@ -120,6 +120,8 @@ function serializeChannel(
     kind: string;
     sortOrder: number;
     isPrivate: boolean;
+    isEncrypted?: boolean;
+    keyEpoch?: number;
     projectId: string | null;
     teamId: string | null;
   },
@@ -143,6 +145,8 @@ function serializeChannel(
     kind: c.kind,
     sortOrder: c.sortOrder,
     isPrivate: c.isPrivate,
+    isEncrypted: true,
+    keyEpoch: c.keyEpoch ?? 1,
     projectId: c.projectId,
     teamId: c.teamId,
     messageCount: extra?.messageCount ?? 0,
@@ -435,6 +439,8 @@ chatRouter.post(
         kind: type === "DM" ? "TEXT" : kind ?? "TEXT",
         sortOrder: sortOrder ?? 0,
         isPrivate: type === "DM" ? false : Boolean(isPrivate),
+        isEncrypted: true,
+        keyEpoch: 1,
         projectId: projectId ?? null,
         teamId: teamId ?? null,
         members: { create: membersToCreate.map((userId) => ({ userId })) },
@@ -618,6 +624,14 @@ chatRouter.post(
       include: { user: { select: userSummarySelect } },
     });
 
+    // Cryptographic history boundary: rotate channel key epoch if newcomer shouldn't read older history
+    if (cutoff) {
+      await prisma.channel.update({
+        where: { id: channel.id },
+        data: { keyEpoch: { increment: 1 } },
+      });
+    }
+
     if (userId !== req.user!.id) {
       const item = await prisma.inboxItem.create({
         data: {
@@ -667,6 +681,11 @@ chatRouter.delete(
     }
     await prisma.channelMember.deleteMany({
       where: { channelId: channel.id, userId: targetUid },
+    });
+    // Forward secrecy: bump keyEpoch so remaining members rotate off the old key on next message
+    await prisma.channel.update({
+      where: { id: channel.id },
+      data: { keyEpoch: { increment: 1 } },
     });
     void evictUserFromChannel(channel.id, targetUid);
     res.json({ ok: true });
@@ -939,8 +958,8 @@ chatRouter.post(
       emitToWorkspace(req.workspaceId!, "chat:activity", activityPayload);
     }
 
-    // Parse @mentions inside non-DM channels and create Inbox items for mentioned members
-    if (channel.type !== "DM" && msg.body.includes("@")) {
+    // Parse @mentions inside non-DM channels (only possible on legacy plaintext messages; E2EE bodies are opaque)
+    if (channel.type !== "DM" && !msg.isEncrypted && msg.body.includes("@")) {
       const lowerBody = msg.body.toLowerCase();
       const wsMembers = await prisma.workspaceMember.findMany({
         where: { workspaceId: req.workspaceId! },

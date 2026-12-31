@@ -333,3 +333,173 @@ export async function decryptMessage(
   );
   return new TextDecoder().decode(plainBuf);
 }
+
+// ============================================================
+// Group Channel E2EE (Random AES-256-GCM Content Key + ECDH Key Envelopes)
+// ============================================================
+
+export const E2EE_CHANNEL_ALGO = "CH-AES-256-GCM/ECDH-P256";
+const CHANNEL_WRAP_INFO_BYTES = new TextEncoder().encode("taskly-channel-envelope-v1");
+
+export async function generateChannelKey(): Promise<CryptoKey> {
+  return crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, [
+    "encrypt",
+    "decrypt",
+  ]);
+}
+
+async function deriveChannelWrapKey(
+  myPrivateKey: CryptoKey,
+  peerPublicKeyJwk: JsonWebKey,
+  channelId: string,
+  keyEpoch: number
+): Promise<CryptoKey> {
+  const peerPub = await crypto.subtle.importKey(
+    "jwk",
+    {
+      kty: "EC",
+      crv: "P-256",
+      x: peerPublicKeyJwk.x,
+      y: peerPublicKeyJwk.y,
+      ext: true,
+    },
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    []
+  );
+  const sharedBits = await crypto.subtle.deriveBits(
+    { name: "ECDH", public: peerPub },
+    myPrivateKey,
+    256
+  );
+  const hkdfKey = await crypto.subtle.importKey("raw", sharedBits, "HKDF", false, [
+    "deriveKey",
+  ]);
+  const saltDigest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${channelId}:epoch:${keyEpoch}`)
+  );
+  return crypto.subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: saltDigest,
+      info: CHANNEL_WRAP_INFO_BYTES,
+    },
+    hkdfKey,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+export async function wrapChannelKeyForMember(
+  channelKey: CryptoKey,
+  myPrivateKey: CryptoKey,
+  recipientPubJwk: JsonWebKey,
+  channelId: string,
+  keyEpoch: number
+): Promise<{ wrappedKey: string; wrapIv: string }> {
+  const rawCk = new Uint8Array(await crypto.subtle.exportKey("raw", channelKey));
+  const kek = await deriveChannelWrapKey(
+    myPrivateKey,
+    recipientPubJwk,
+    channelId,
+    keyEpoch
+  );
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const aad = new TextEncoder().encode(`taskly-ch-wrap-v1:${channelId}:${keyEpoch}`);
+  const wrapped = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv as BufferSource, additionalData: aad },
+    kek,
+    rawCk
+  );
+  rawCk.fill(0);
+  return {
+    wrappedKey: bytesToBase64(new Uint8Array(wrapped)),
+    wrapIv: bytesToBase64(iv),
+  };
+}
+
+export async function unwrapChannelKeyFromSender(
+  wrappedKeyB64: string,
+  wrapIvB64: string,
+  myPrivateKey: CryptoKey,
+  senderPubJwk: JsonWebKey,
+  channelId: string,
+  keyEpoch: number
+): Promise<CryptoKey> {
+  const kek = await deriveChannelWrapKey(
+    myPrivateKey,
+    senderPubJwk,
+    channelId,
+    keyEpoch
+  );
+  const iv = base64ToBytes(wrapIvB64);
+  const wrapped = base64ToBytes(wrappedKeyB64);
+  const aad = new TextEncoder().encode(`taskly-ch-wrap-v1:${channelId}:${keyEpoch}`);
+  const rawBuf = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: iv as BufferSource, additionalData: aad },
+    kek,
+    wrapped as BufferSource
+  );
+  const rawBytes = new Uint8Array(rawBuf);
+  const ck = await crypto.subtle.importKey(
+    "raw",
+    rawBytes as BufferSource,
+    { name: "AES-GCM", length: 256 },
+    true,
+    ["encrypt", "decrypt"]
+  );
+  rawBytes.fill(0);
+  return ck;
+}
+
+export async function encryptChannelMessage(
+  channelKey: CryptoKey,
+  plaintext: string,
+  channelId: string,
+  keyEpoch: number
+): Promise<{
+  body: string;
+  isEncrypted: true;
+  encryptionAlgo: string;
+  encryptionIv: string;
+  senderKeyVersion: number;
+}> {
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(iv);
+  const aad = new TextEncoder().encode(`taskly-ch-e2ee-v1:${channelId}:${keyEpoch}`);
+  const plainBytes = new TextEncoder().encode(plaintext);
+  const cipherBuf = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv as BufferSource, additionalData: aad },
+    channelKey,
+    plainBytes
+  );
+  return {
+    body: bytesToBase64(new Uint8Array(cipherBuf)),
+    isEncrypted: true,
+    encryptionAlgo: E2EE_CHANNEL_ALGO,
+    encryptionIv: bytesToBase64(iv),
+    senderKeyVersion: keyEpoch,
+  };
+}
+
+export async function decryptChannelMessage(
+  channelKey: CryptoKey,
+  ciphertextB64: string,
+  ivB64: string,
+  channelId: string,
+  keyEpoch: number
+): Promise<string> {
+  const iv = base64ToBytes(ivB64);
+  const cipher = base64ToBytes(ciphertextB64);
+  const aad = new TextEncoder().encode(`taskly-ch-e2ee-v1:${channelId}:${keyEpoch}`);
+  const plainBuf = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: iv as BufferSource, additionalData: aad },
+    channelKey,
+    cipher as BufferSource
+  );
+  return new TextDecoder().decode(plainBuf);
+}
