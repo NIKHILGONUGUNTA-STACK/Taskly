@@ -12,6 +12,11 @@ import { prisma } from "../../config/prisma.js";
 import { asyncHandler } from "../../core/async-handler.js";
 import { AppError } from "../../core/errors.js";
 import { generateApiKey } from "../../core/jwt.js";
+import {
+  getMailerStatus,
+  sendEmail,
+  verifyMailerConnection,
+} from "../../core/mailer.js";
 import { dispatchWebhookEvent } from "../../core/webhooks.js";
 import {
   authenticate,
@@ -409,5 +414,49 @@ integrationRouter.delete(
       where: { id: req.params.id, workspaceId: req.workspaceId! },
     });
     res.json({ ok: true });
+  })
+);
+
+// ---- Outbound Email (SMTP) Status, Verify & Self-Test ----
+integrationRouter.get(
+  "/:wid/email/status",
+  requireWorkspaceMember,
+  requirePermission("integrations:manage"),
+  asyncHandler(async (_req, res) => {
+    res.json(getMailerStatus());
+  })
+);
+
+integrationRouter.post(
+  "/:wid/email/verify",
+  requireWorkspaceMember,
+  requirePermission("integrations:manage"),
+  asyncHandler(async (_req, res) => {
+    const result = await verifyMailerConnection();
+    res.json(result);
+  })
+);
+
+integrationRouter.post(
+  "/:wid/email/test",
+  requireWorkspaceMember,
+  requirePermission("integrations:manage"),
+  asyncHandler(async (req, res) => {
+    const result = await sendEmail({
+      to: req.user!.email,
+      subject: "Taskly SMTP test email",
+      text: `Hi ${req.user!.name},\nYour Taskly outbound email service is working properly.\nSent at: ${new Date().toUTCString().replace("GMT", "UTC")}`,
+      actionUrl: env.CLIENT_ORIGIN.split(",")[0]?.trim() || "http://localhost:5173",
+      actionLabel: "Open Taskly",
+    });
+    if (!result.delivered) {
+      throw AppError.badRequest(result.error || "Failed to send test email");
+    }
+    res.json({
+      ok: true,
+      to: req.user!.email,
+      mode: result.mode,
+      messageId: result.messageId ?? null,
+    });
   })
 );

@@ -178,10 +178,11 @@ meetingRouter.post(
             `When: ${timeLabel}`,
             meeting.agenda ? `Agenda: ${meeting.agenda}` : "",
             reminderNote,
-            `Join video call: ${meeting.meetingLink || joinUrl}`,
           ]
             .filter(Boolean)
             .join("\n"),
+          actionUrl: meeting.meetingLink || joinUrl,
+          actionLabel: "Join meeting",
         }).catch(() => {});
       }
     }
@@ -322,7 +323,9 @@ meetingRouter.post(
       void sendEmail({
         to: wsMember.user.email,
         subject: `Invite: ${meeting.title}`,
-        text: `Hi ${wsMember.user.name},\n${req.user!.name} invited you to "${meeting.title}".\nJoin: ${joinUrl}`,
+        text: `Hi ${wsMember.user.name},\n${req.user!.name} invited you to "${meeting.title}".`,
+        actionUrl: joinUrl,
+        actionLabel: "Join meeting",
       }).catch(() => {});
     }
 
@@ -358,10 +361,11 @@ meetingRouter.post(
           `Hi ${p.user.name},`,
           `Reminder for "${meeting.title}" scheduled at ${when}.`,
           meeting.agenda ? `Agenda: ${meeting.agenda}` : "",
-          `Join video call: ${meeting.meetingLink || joinUrl}`,
         ]
           .filter(Boolean)
           .join("\n"),
+        actionUrl: meeting.meetingLink || joinUrl,
+        actionLabel: "Join meeting",
       }).catch(() => {});
 
       if (p.user.id !== req.user!.id) {
