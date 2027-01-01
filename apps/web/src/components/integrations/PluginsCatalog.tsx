@@ -57,7 +57,7 @@ const PLUGINS: PluginEntry[] = [
     name: "Jira",
     category: "CODE",
     categoryLabel: "Code",
-    desc: "Sync epics, tickets, and workflow transitions with Taskly Work Spaces.",
+    desc: "Sync epics, tickets, and workflow transitions with Docket Work Spaces.",
     icon: GitBranchIcon,
   },
   {

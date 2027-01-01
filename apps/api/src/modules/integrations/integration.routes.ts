@@ -331,7 +331,7 @@ integrationRouter.post(
     });
     if (!hook) throw AppError.notFound("Webhook not found");
     await dispatchWebhookEvent(req.workspaceId!, "webhook.ping", {
-      message: "Taskly webhook connectivity test",
+      message: "Docket webhook connectivity test",
       triggeredBy: req.user!.name,
     });
     res.json({ ok: true });
@@ -444,10 +444,10 @@ integrationRouter.post(
   asyncHandler(async (req, res) => {
     const result = await sendEmail({
       to: req.user!.email,
-      subject: "Taskly SMTP test email",
-      text: `Hi ${req.user!.name},\nYour Taskly outbound email service is working properly.\nSent at: ${new Date().toUTCString().replace("GMT", "UTC")}`,
+      subject: "Docket SMTP test email",
+      text: `Hi ${req.user!.name},\nYour Docket outbound email service is working properly.\nSent at: ${new Date().toUTCString().replace("GMT", "UTC")}`,
       actionUrl: env.CLIENT_ORIGIN.split(",")[0]?.trim() || "http://localhost:5173",
-      actionLabel: "Open Taskly",
+      actionLabel: "Open Docket",
     });
     if (!result.delivered) {
       throw AppError.badRequest(result.error || "Failed to send test email");

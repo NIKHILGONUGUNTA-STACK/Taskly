@@ -116,7 +116,7 @@ export function JoinInvitePage() {
         <div className="mb-5 flex items-center gap-2.5">
           <div className="h-7 w-7 rounded-[8px] bg-[#0a0a0a] dark:bg-white" />
           <span className="text-[15px] font-semibold tracking-[-0.015em] text-[#0f172a] dark:text-white">
-            Taskly
+            Docket
           </span>
         </div>
 

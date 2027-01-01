@@ -555,7 +555,7 @@ workspaceRouter.post(
         select: { id: true, email: true, name: true, invitePrivacy: true },
       });
       if (!target) {
-        throw AppError.notFound(`No Taskly user found with @${recipientUsername}`);
+        throw AppError.notFound(`No Docket user found with @${recipientUsername}`);
       }
       if (target.invitePrivacy === "PAUSED") {
         throw AppError.forbidden(`@${recipientUsername} has paused workspace invites`);

@@ -968,7 +968,7 @@ export function MeetingRoom({
 
   const shareRoom = async () => {
     const url = `${window.location.origin}/app/meetings?room=${encodeURIComponent(roomCode)}`;
-    const text = `${meeting.title}\nJoin on Taskly: ${url}`;
+    const text = `${meeting.title}\nJoin on Docket: ${url}`;
     if (navigator.share) {
       try {
         await navigator.share({ title: meeting.title, text, url });

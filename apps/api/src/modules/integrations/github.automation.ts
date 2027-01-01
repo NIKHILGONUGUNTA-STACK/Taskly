@@ -404,7 +404,7 @@ export async function handleGithubEvent(
       return {
         event: `pull_request.${action}`,
         actionsTaken: 0,
-        summary: `No Taskly code referenced in PR #${pr.number}`,
+        summary: `No Docket code referenced in PR #${pr.number}`,
       };
     }
 

@@ -116,7 +116,7 @@ async function provisionPersonalWorkspace(user: { id: string; name: string }) {
       leadId: user.id,
       name: "Getting Started",
       key: "HOME",
-      description: "Your first Taskly project. Add tasks, switch views, or create a team workspace.",
+      description: "Your first Docket project. Add tasks, switch views, or create a team workspace.",
       color: "#1D63ED",
       status: "ACTIVE",
       sections: {
@@ -139,7 +139,7 @@ async function provisionPersonalWorkspace(user: { id: string; name: string }) {
       messages: {
         create: {
           authorId: user.id,
-          body: "Welcome to Taskly! Create a Team Workspace from the sidebar switcher anytime to invite teammates.",
+          body: "Welcome to Docket! Create a Team Workspace from the sidebar switcher anytime to invite teammates.",
           isSystem: true,
         },
       },

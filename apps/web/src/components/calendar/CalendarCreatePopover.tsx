@@ -499,7 +499,7 @@ export function CalendarCreatePopover({
                   <HIcon icon={Video01Icon} size={15} className="text-[#0b6ef6]" />
                   <div>
                     <p className="text-[12.5px] font-medium text-[#0f172a] dark:text-white">
-                      Add Taskly Video Call
+                      Add Docket Video Call
                     </p>
                     <p className="text-[11px] text-[#8b8f98]">
                       Generates an instant meeting room link

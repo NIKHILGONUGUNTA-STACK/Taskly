@@ -856,7 +856,7 @@ export function SettingsPage() {
                     Active sessions
                   </h2>
                   <p className="text-[12px] text-[#71717a] dark:text-[#a1a1aa]">
-                    Devices currently signed in with your Taskly refresh token.
+                    Devices currently signed in with your Docket refresh token.
                   </p>
                 </div>
               </div>

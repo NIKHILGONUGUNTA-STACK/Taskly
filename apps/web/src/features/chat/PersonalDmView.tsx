@@ -468,7 +468,7 @@ export function PersonalDmView({
             </div>
             <p className="text-[12px] text-[#71717a] dark:text-[#8e8e96]">
               Teammates in your workspace appear directly under Direct Messages. Use{" "}
-              <code className="font-mono">@username</code> or email to connect with other Taskly users.
+              <code className="font-mono">@username</code> or email to connect with other Docket users.
             </p>
             <div className="space-y-2.5 pt-1">
               <div className="space-y-1">
@@ -660,7 +660,7 @@ export function PersonalDmView({
                 Say hello to {peer?.name}
               </p>
               <p className="mt-1 text-[12px] text-[#8b8f98]">
-                Private direct conversation across your Taskly account.
+                Private direct conversation across your Docket account.
               </p>
             </div>
           ) : (

@@ -165,7 +165,7 @@ function BrandMark({ onClick }: { onClick?: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      aria-label="Taskly Home"
+      aria-label="Docket Home"
       className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[#0a0a0a] transition hover:opacity-90 dark:bg-white"
     />
   );
@@ -947,7 +947,7 @@ export function AppShell() {
         (panelOpen || mobileOpen) && "border-r border-[#e6e7eb] dark:border-[#232327]"
       )}
     >
-      <RailTooltip label="Taskly Home">
+      <RailTooltip label="Docket Home">
         <div>
           <BrandMark onClick={() => navigate("/app")} />
         </div>
@@ -1056,7 +1056,7 @@ export function AppShell() {
               >
                 <div className="min-w-0 leading-tight">
                   <p className="truncate text-[13.5px] font-semibold tracking-[-0.015em] text-[#0a0a0a] dark:text-white">
-                    Taskly
+                    Docket
                   </p>
                   <p className="truncate text-[10.5px] text-[#8b8f98]">
                     {isPersonal ? "Personal Plan" : activeWorkspace.name}
@@ -1333,7 +1333,7 @@ export function AppShell() {
           >
             <div className="min-w-0 leading-tight">
               <p className="truncate text-[14px] font-semibold tracking-[-0.015em] text-[#0a0a0a] dark:text-white">
-                Taskly
+                Docket
               </p>
               <p className="truncate text-[10.5px] text-[#8b8f98]">
                 {isPersonal ? "Personal Plan" : "Team Plan"}

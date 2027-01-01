@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import type { TaskPriority, TaskStatus, UserSummary, WorkspaceRole } from "@taskly/shared";
 import { ROLE_LABELS } from "@taskly/shared";
 
-// Crisp SVG logo matching original public/assets/images/logo.png
+// Crisp SVG logo for Docket
 export function TasklyLogo({
   compact = false,
   className,
@@ -42,7 +42,7 @@ export function TasklyLogo({
       </svg>
       {!compact && (
         <span className="text-xl font-extrabold tracking-tight text-foreground">
-          Taskly
+          Docket
         </span>
       )}
     </div>

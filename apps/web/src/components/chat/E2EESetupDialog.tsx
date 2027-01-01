@@ -76,10 +76,10 @@ export function E2EESetupDialog({
     if (!passphrase) return;
     const blob = new Blob(
       [
-        `Taskly End-to-End Encryption Recovery Key\n`,
+        `Docket End-to-End Encryption Recovery Key\n`,
         `Created: ${new Date().toISOString()}\n\n`,
         `Recovery key:\n${passphrase}\n\n`,
-        `Keep this file private and offline. Taskly never stores this key and cannot reset it.\n`,
+        `Keep this file private and offline. Docket never stores this key and cannot reset it.\n`,
       ],
       { type: "text/plain;charset=utf-8" }
     );
@@ -161,7 +161,7 @@ export function E2EESetupDialog({
             {mode === "enable"
               ? "Generates an ECDH P-256 keypair inside your browser. Optionally add a recovery passphrase so you can unlock history on another device."
               : mode === "backup"
-              ? "Your private key is wrapped in the browser with PBKDF2-SHA256 (600,000 iterations) + AES-256-GCM before upload. Taskly never sees your passphrase."
+              ? "Your private key is wrapped in the browser with PBKDF2-SHA256 (600,000 iterations) + AES-256-GCM before upload. Docket never sees your passphrase."
               : mode === "unlock"
               ? "Enter your recovery passphrase to decrypt and restore your identity key on this browser."
               : "Replaces your account's public key with a brand-new key. Messages encrypted with your old key will no longer be readable."}

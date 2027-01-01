@@ -28,7 +28,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-canvas text-sm text-muted-foreground">
-        Restoring your Taskly session...
+        Restoring your Docket session...
       </div>
     );
   }
