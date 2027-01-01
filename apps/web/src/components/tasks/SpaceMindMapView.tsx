@@ -42,6 +42,18 @@ function HIcon({
   return <HugeiconsIcon icon={icon} size={size} strokeWidth={1.65} className={className} />;
 }
 
+const EMPTY_MILESTONES: MilestoneDTO[] = [];
+
+function sameEdges(a: EdgePath[], b: EdgePath[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].key !== b[i].key || a[i].d !== b[i].d || a[i].color !== b[i].color) {
+      return false;
+    }
+  }
+  return true;
+}
+
 const PRIORITY_DOT: Record<TaskDTO["priority"], string> = {
   URGENT: "#ef4444",
   HIGH: "#f97316",
@@ -84,7 +96,7 @@ export function SpaceMindMapView({
   const taskRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [edges, setEdges] = useState<EdgePath[]>([]);
 
-  const { data: milestones = [] } = useQuery({
+  const { data: milestones = EMPTY_MILESTONES } = useQuery({
     queryKey: ["milestones", wid, project.id],
     queryFn: () =>
       api.get<MilestoneDTO[]>(`/workspaces/${wid}/projects/${project.id}/milestones`),
@@ -141,7 +153,7 @@ export function SpaceMindMapView({
     const canvas = canvasRef.current;
     const root = rootRef.current;
     if (!canvas || !root) {
-      setEdges([]);
+      setEdges((prev) => (prev.length === 0 ? prev : []));
       return;
     }
     const cRect = canvas.getBoundingClientRect();
@@ -182,7 +194,7 @@ export function SpaceMindMapView({
         }
       }
     }
-    setEdges(next);
+    setEdges((prev) => (sameEdges(prev, next) ? prev : next));
   }, [groups, collapsed, zoom]);
 
   useLayoutEffect(() => {
@@ -354,14 +366,14 @@ export function SpaceMindMapView({
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[12px] font-bold text-white"
                   style={{ backgroundColor: project.color }}
                 >
-                  {project.key.slice(0, 2)}
+                  {(project.key || project.name || "PR").slice(0, 2)}
                 </span>
                 <div className="min-w-0">
                   <p className="truncate text-[13.5px] font-semibold text-[#0f172a] dark:text-white">
                     {project.name}
                   </p>
                   <p className="text-[11px] tabular-nums text-[#8b8f98]">
-                    {tasks.length} {tasks.length === 1 ? "task" : "tasks"} · {project.progress}%
+                    {tasks.length} {tasks.length === 1 ? "task" : "tasks"} · {project.progress ?? 0}%
                   </p>
                 </div>
               </div>
@@ -369,7 +381,7 @@ export function SpaceMindMapView({
                 <div
                   className="h-full rounded-full"
                   style={{
-                    width: `${project.progress}%`,
+                    width: `${project.progress ?? 0}%`,
                     backgroundColor: project.color,
                   }}
                 />
