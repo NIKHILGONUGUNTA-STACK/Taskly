@@ -13,6 +13,7 @@ import {
 } from "@hugeicons/core-free-icons";
 import { toast } from "sonner";
 import type { WorkspaceRole } from "@taskly/shared";
+import { DocketMark } from "@/components/shared";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 
@@ -113,8 +114,8 @@ export function JoinInvitePage() {
     <div className="flex min-h-screen items-center justify-center bg-[#f9f9f8] px-4 py-10 dark:bg-[#0d0d0f]">
       <div className="w-full max-w-[440px] rounded-[16px] border border-[#e6e7eb] bg-white p-6 dark:border-[#232327] dark:bg-[#111114]">
         {/* Brand mark */}
-        <div className="mb-5 flex items-center gap-2.5">
-          <div className="h-7 w-7 rounded-[8px] bg-[#0a0a0a] dark:bg-white" />
+        <div className="mb-5 flex items-center gap-2">
+          <DocketMark className="h-7 w-7" />
           <span className="text-[15px] font-semibold tracking-[-0.015em] text-[#0f172a] dark:text-white">
             Docket
           </span>

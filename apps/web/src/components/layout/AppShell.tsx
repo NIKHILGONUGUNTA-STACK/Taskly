@@ -93,7 +93,7 @@ import {
   Switch,
 } from "@/components/ui/primitives";
 import { DatePicker } from "@/components/ui/date-picker";
-import { UserAvatar } from "@/components/shared";
+import { DocketMark, UserAvatar } from "@/components/shared";
 import { QuickTaskModal } from "@/components/tasks/QuickTaskModal";
 import { TaskDetailDrawer } from "@/components/tasks/TaskDetailDrawer";
 import { NotificationsDrawer } from "@/components/layout/NotificationsDrawer";
@@ -159,15 +159,17 @@ function RailTooltip({
   );
 }
 
-/** Temporary black rounded square brand mark placeholder */
+/** Docket brand mark button (auto-adapts to light & dark modes) */
 function BrandMark({ onClick }: { onClick?: () => void }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label="Docket Home"
-      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-[#0a0a0a] transition hover:opacity-90 dark:bg-white"
-    />
+      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] text-[#0a0a0a] transition hover:bg-[#efeeec] dark:text-white dark:hover:bg-[#1b1b20]"
+    >
+      <DocketMark className="h-[26px] w-[26px] text-current dark:text-current" />
+    </button>
   );
 }
 

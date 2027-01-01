@@ -37,7 +37,7 @@ export function LandingPage() {
       <header className="hero-header">
         <div className="navbar">
           <div className="logo">
-            <TasklyLogo className="[&_span]:text-[#0f172a]" />
+            <TasklyLogo className="text-[#0f172a] dark:text-[#0f172a]" />
           </div>
           <nav className="nav-links">
             <ul>
@@ -315,7 +315,7 @@ export function LandingPage() {
       <footer className="site-footer" id="contact">
         <div className="footer-container">
           <div className="footer-branding">
-            <TasklyLogo className="mb-2.5 [&_span]:text-[#0f172a]" />
+            <TasklyLogo className="mb-2.5 text-[#0f172a] dark:text-[#0f172a]" />
             <p className="footer-description">
               Docket helps you organize, prioritize, and conquer your day — one task at a time.
             </p>

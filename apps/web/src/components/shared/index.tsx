@@ -4,6 +4,32 @@ import { Badge } from "@/components/ui/badge";
 import type { TaskPriority, TaskStatus, UserSummary, WorkspaceRole } from "@taskly/shared";
 import { ROLE_LABELS } from "@taskly/shared";
 
+// Crisp inline SVG brand mark for Docket (auto-adapts to light & dark mode via currentColor)
+export function DocketMark({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+      className={cn("h-7 w-7 shrink-0 text-[#0a0a0a] dark:text-white", className)}
+    >
+      <path
+        d="M36.16,6.04L38.48,6.02L41.27,6.87L74.02,24.9L78.53,27.67L81.45,30.11L84.45,33.82L86.42,38.0L87.22,42.09L87.23,59.96L86.98,62.22L86.3,64.73L85.13,67.42L82.41,71.2L79.39,73.99L75.65,76.39L40.93,93.24L38.04,94.0L35.24,93.51L21.73,85.95L60.17,67.51L62.71,66.06L63.69,65.23L65.59,62.69L66.27,60.07L66.28,42.55L66.14,41.2L65.48,39.24L64.43,37.68L62.63,35.95L30.63,18.2L30.54,12.15L31.07,10.06L31.99,8.48L32.9,7.57L34.37,6.65Z"
+        fill="currentColor"
+      />
+      <path
+        d="M18.97,16.86L21.4,16.95L22.97,17.43L48.25,31.43L49.01,32.38L49.07,33.3L48.6,34.2L47.18,35.51L43.4,37.99L12.87,53.27L12.8,22.87L13.39,20.74L14.12,19.53L15.02,18.61L17.41,17.23Z"
+        fill="currentColor"
+      />
+      <path
+        d="M45.26,43.5L46.54,43.5L48.13,44.3L49.16,45.55L49.52,46.44L49.65,57.11L49.27,58.66L48.26,60.27L47.11,61.28L45.64,62.09L12.84,77.98L12.78,63.27L13.39,60.69L14.74,58.4L16.35,56.93L18.54,55.71L41.01,44.59Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
 // Crisp SVG logo for Docket
 export function TasklyLogo({
   compact = false,
@@ -13,35 +39,15 @@ export function TasklyLogo({
   className?: string;
 }) {
   return (
-    <div className={cn("inline-flex items-center gap-2.5 select-none", className)}>
-      <svg
-        width="32"
-        height="32"
-        viewBox="0 0 40 40"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        className="shrink-0"
-      >
-        <rect
-          x="3"
-          y="5"
-          width="30"
-          height="30"
-          rx="8"
-          stroke="#1D63ED"
-          strokeWidth="3.8"
-          fill="#EEF4FF"
-        />
-        <path
-          d="M11 20.5L16.5 26L34.5 8.5"
-          stroke="#1D63ED"
-          strokeWidth="4.2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+    <div
+      className={cn(
+        "inline-flex items-center gap-2 select-none text-[#0a0a0a] dark:text-white",
+        className
+      )}
+    >
+      <DocketMark className="h-8 w-8 text-current dark:text-current" />
       {!compact && (
-        <span className="text-xl font-extrabold tracking-tight text-foreground">
+        <span className="text-xl font-extrabold tracking-tight text-current">
           Docket
         </span>
       )}
