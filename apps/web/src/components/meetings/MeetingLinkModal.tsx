@@ -112,7 +112,7 @@ export function MeetingLinkModal({
   };
 
   const handleShare = async () => {
-    const text = `Join my Taskly meeting (${meeting.roomCode}): ${fullUrl}`;
+    const text = `Join my Docket meeting (${meeting.roomCode}): ${fullUrl}`;
     if (navigator.share) {
       try {
         await navigator.share({ title: meeting.title, text, url: fullUrl });

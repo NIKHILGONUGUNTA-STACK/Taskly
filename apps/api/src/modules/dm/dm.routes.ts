@@ -91,8 +91,8 @@ dmRouter.post(
     if (!target) {
       throw AppError.notFound(
         isEmail
-          ? `No Taskly account found for ${normalized}`
-          : `No Taskly account found with @${normalized}`
+          ? `No Docket account found for ${normalized}`
+          : `No Docket account found with @${normalized}`
       );
     }
     if (target.id === senderId) {

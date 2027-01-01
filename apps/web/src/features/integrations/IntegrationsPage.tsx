@@ -246,7 +246,7 @@ export function IntegrationsPage() {
                     type="url"
                     value={whUrl}
                     onChange={(e) => setWhUrl(e.target.value)}
-                    placeholder="https://example.com/webhooks/taskly"
+                    placeholder="https://example.com/webhooks/docket"
                     className="h-9 rounded-[9px] font-mono text-[12.5px]"
                   />
                 </div>

@@ -36,8 +36,8 @@ function resolveSecure(): boolean {
 
 function resolveFrom(): string {
   if (env.SMTP_FROM.trim()) return env.SMTP_FROM.trim();
-  if (env.SMTP_USER.trim()) return `Taskly <${env.SMTP_USER.trim()}>`;
-  return "Taskly <no-reply@taskly.local>";
+  if (env.SMTP_USER.trim()) return `Docket <${env.SMTP_USER.trim()}>`;
+  return "Docket <no-reply@docket.local>";
 }
 
 export function isSmtpConfigured(): boolean {
@@ -115,7 +115,7 @@ function renderEmailHtml(msg: EmailMessage): string {
 
   const hasAction = isSafeHttpUrl(msg.actionUrl);
   const safeUrl = hasAction ? escapeHtml(msg.actionUrl!) : "";
-  const safeLabel = escapeHtml(msg.actionLabel || "Open in Taskly");
+  const safeLabel = escapeHtml(msg.actionLabel || "Open in Docket");
 
   const ctaBlock = hasAction
     ? `<div style="margin:20px 0 16px;">
@@ -136,7 +136,7 @@ function renderEmailHtml(msg: EmailMessage): string {
   <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:14px;overflow:hidden;">
     <tr>
       <td style="padding:18px 24px;border-bottom:1px solid #eceef1;">
-        <span style="display:inline-block;font-size:14px;font-weight:700;letter-spacing:-0.02em;color:#0f172a;">Taskly</span>
+        <span style="display:inline-block;font-size:14px;font-weight:700;letter-spacing:-0.02em;color:#0f172a;">Docket</span>
       </td>
     </tr>
     <tr>
@@ -148,7 +148,7 @@ function renderEmailHtml(msg: EmailMessage): string {
     </tr>
     <tr>
       <td style="padding:14px 24px;border-top:1px solid #eceef1;background:#fafafa;font-size:11.5px;color:#8b8f98;">
-        Sent by Taskly. If you didn’t expect this email, you can safely ignore it.
+        Sent by Docket. If you didn’t expect this email, you can safely ignore it.
       </td>
     </tr>
   </table>
@@ -195,7 +195,7 @@ export async function sendEmail(msg: EmailMessage): Promise<SendEmailResult> {
   }
 
   const textBody = msg.actionUrl
-    ? `${msg.text}\n\n${msg.actionLabel || "Open in Taskly"}: ${msg.actionUrl}`
+    ? `${msg.text}\n\n${msg.actionLabel || "Open in Docket"}: ${msg.actionUrl}`
     : msg.text;
 
   try {

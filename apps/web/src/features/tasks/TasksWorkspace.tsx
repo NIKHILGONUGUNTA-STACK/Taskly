@@ -852,7 +852,7 @@ export function TasksWorkspace() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${activeProject?.key || activeWorkspace?.slug || "taskly"}-tasks.csv`;
+    a.download = `${activeProject?.key || activeWorkspace?.slug || "docket"}-tasks.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }

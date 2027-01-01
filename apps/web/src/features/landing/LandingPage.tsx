@@ -10,12 +10,13 @@ import {
   HiOutlinePencilSquare,
   HiOutlineSun,
 } from "react-icons/hi2";
+import { TasklyLogo } from "@/components/shared";
 import "./landing.css";
 
 const TESTIMONIALS = [
   {
     name: "Alex J.",
-    text: "Taskly saved our team hours every week. From daily standups to deadline tracking, it's all smooth now. The UI is super intuitive.",
+    text: "Docket saved our team hours every week. From daily standups to deadline tracking, it's all smooth now. The UI is super intuitive.",
   },
   { name: "Rina D.", text: "Perfect for keeping track of everything." },
   { name: "Mohit K.", text: "Clean UI, easy to use, just perfect." },
@@ -36,7 +37,7 @@ export function LandingPage() {
       <header className="hero-header">
         <div className="navbar">
           <div className="logo">
-            <img src="/assets/images/logo.png" alt="Taskly Logo" />
+            <TasklyLogo className="text-[#0f172a] dark:text-[#0f172a]" />
           </div>
           <nav className="nav-links">
             <ul>
@@ -70,7 +71,7 @@ export function LandingPage() {
       <section className="hero">
         <div className="container hero-content">
           <div className="hero-text">
-            <h1>Stay Organized with Taskly</h1>
+            <h1>Stay Organized with Docket</h1>
             <p>
               Plan your day, track your tasks, and boost your productivity with our intuitive task
               manager.
@@ -82,7 +83,7 @@ export function LandingPage() {
             </div>
           </div>
           <div className="hero-image">
-            <img src="/assets/images/hero-banner.png" alt="Taskly Illustration" />
+            <img src="/assets/images/hero-banner.png" alt="Docket Illustration" />
           </div>
         </div>
       </section>
@@ -168,12 +169,12 @@ export function LandingPage() {
       <section className="taskly-glance alt">
         <div className="content-container">
           <div className="media">
-            <img src="/assets/images/Nerd-pana.png" alt="How Taskly Works" />
+            <img src="/assets/images/Nerd-pana.png" alt="How Docket Works" />
           </div>
           <div className="text-content">
-            <h2 className="section-heading">Taskly at a Glance</h2>
+            <h2 className="section-heading">Docket at a Glance</h2>
             <p className="section-description">
-              See how Taskly helps you start productive mornings, focus through the day, and reflect
+              See how Docket helps you start productive mornings, focus through the day, and reflect
               every evening — all from one powerful interface.
             </p>
             <ul className="workflow-list">
@@ -203,7 +204,7 @@ export function LandingPage() {
 
       <section className="mockup-showcase">
         <div className="container">
-          <h2 className="mockup-heading">Take a Closer Look at Taskly</h2>
+          <h2 className="mockup-heading">Take a Closer Look at Docket</h2>
           <div className="mockup-tabs">
             <button
               type="button"
@@ -242,7 +243,7 @@ export function LandingPage() {
             Pricing? <span className="free-text">Nah!</span>
           </h2>
           <p className="pricing-subtext">
-            Taskly gives you the tools to stay on top of everything — no premium tiers, no
+            Docket gives you the tools to stay on top of everything — no premium tiers, no
             surprises.
           </p>
 
@@ -292,7 +293,7 @@ export function LandingPage() {
       <section className="testimonials" id="testimonials">
         <h2 className="section-title">What our users say</h2>
         <p className="testimonial-subtext">
-          Real stories from people using Taskly every day to stay productive and organized.
+          Real stories from people using Docket every day to stay productive and organized.
         </p>
 
         <div className="testimonial-carousel">
@@ -314,9 +315,9 @@ export function LandingPage() {
       <footer className="site-footer" id="contact">
         <div className="footer-container">
           <div className="footer-branding">
-            <img src="/assets/images/logo.png" alt="Taskly logo" className="footer-logo" />
+            <TasklyLogo className="mb-2.5 text-[#0f172a] dark:text-[#0f172a]" />
             <p className="footer-description">
-              Taskly helps you organize, prioritize, and conquer your day — one task at a time.
+              Docket helps you organize, prioritize, and conquer your day — one task at a time.
             </p>
           </div>
           <div className="footer-links">
@@ -363,7 +364,7 @@ export function LandingPage() {
         </div>
 
         <div className="footer-bottom">
-          <p>&copy; {new Date().getFullYear()} Taskly. All rights reserved.</p>
+          <p>&copy; {new Date().getFullYear()} Docket. All rights reserved.</p>
         </div>
       </footer>
     </div>

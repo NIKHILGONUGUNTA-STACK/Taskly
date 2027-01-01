@@ -18,12 +18,13 @@ const envSchema = z.object({
   UPLOAD_DIR: z.string().default("./uploads"),
   MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(50).default(10),
   WEBHOOK_SIGNING_VERSION: z.string().default("v1"),
-  GOOGLE_CLIENT_ID: z.string().optional().default(""),
-  GOOGLE_CLIENT_SECRET: z.string().optional().default(""),
+  GOOGLE_CLIENT_ID: z.string().optional().default("").transform((v) => v.trim()),
+  GOOGLE_CLIENT_SECRET: z.string().optional().default("").transform((v) => v.trim()),
   GOOGLE_CALLBACK_URL: z
     .string()
     .optional()
-    .default("http://localhost:4000/api/v1/auth/google/callback"),
+    .default("http://localhost:4000/api/v1/auth/google/callback")
+    .transform((v) => v.trim()),
   // Outbound SMTP mail service (optional; falls back to console logging when SMTP_HOST is empty)
   SMTP_HOST: z.string().optional().default(""),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
@@ -48,4 +49,6 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
-export const allowedOrigins = env.CLIENT_ORIGIN.split(",").map((s) => s.trim());
+export const allowedOrigins = env.CLIENT_ORIGIN.split(",")
+  .map((s) => s.trim().replace(/\/+$/, ""))
+  .filter(Boolean);

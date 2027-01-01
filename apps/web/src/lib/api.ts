@@ -1,6 +1,6 @@
 import { type UserSummary, type WorkspaceMembership } from "@taskly/shared";
 
-const API_BASE = import.meta.env.VITE_API_URL || "/api/v1";
+export const API_BASE = (import.meta.env.VITE_API_URL || "/api/v1").trim().replace(/\/+$/, "");
 
 let accessToken: string | null = null;
 let refreshPromise: Promise<string | null> | null = null;

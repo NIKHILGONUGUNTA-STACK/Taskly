@@ -101,5 +101,5 @@ process.once("SIGTERM", () => stopReminderScheduler());
 process.once("SIGINT", () => stopReminderScheduler());
 
 server.listen(env.PORT, () => {
-  console.log(`Taskly v2 API listening on http://localhost:${env.PORT}`);
+  console.log(`Docket v2 API listening on http://localhost:${env.PORT}`);
 });

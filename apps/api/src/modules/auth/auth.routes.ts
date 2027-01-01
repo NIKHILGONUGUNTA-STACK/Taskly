@@ -116,7 +116,7 @@ async function provisionPersonalWorkspace(user: { id: string; name: string }) {
       leadId: user.id,
       name: "Getting Started",
       key: "HOME",
-      description: "Your first Taskly project. Add tasks, switch views, or create a team workspace.",
+      description: "Your first Docket project. Add tasks, switch views, or create a team workspace.",
       color: "#1D63ED",
       status: "ACTIVE",
       sections: {
@@ -139,7 +139,7 @@ async function provisionPersonalWorkspace(user: { id: string; name: string }) {
       messages: {
         create: {
           authorId: user.id,
-          body: "Welcome to Taskly! Create a Team Workspace from the sidebar switcher anytime to invite teammates.",
+          body: "Welcome to Docket! Create a Team Workspace from the sidebar switcher anytime to invite teammates.",
           isSystem: true,
         },
       },
@@ -230,10 +230,23 @@ authRouter.get("/providers", (_req, res) => {
   });
 });
 
+function resolveAllowedReturnOrigin(req: Request): string {
+  const referer = req.get("referer");
+  if (!referer) return CLIENT_BASE;
+  try {
+    const origin = new URL(referer).origin;
+    if (allowedOrigins.includes(origin)) return origin;
+  } catch {
+    // ignore malformed referer
+  }
+  return CLIENT_BASE;
+}
+
 // ---- Google OAuth 2.0 (Authorization Code + PKCE + CSRF state) ----
-authRouter.get("/google", (_req, res) => {
+authRouter.get("/google", (req, res) => {
+  const returnOrigin = resolveAllowedReturnOrigin(req);
   if (!isGoogleConfigured()) {
-    return res.redirect(`${CLIENT_BASE}/login?oauth_error=google_not_configured`);
+    return res.redirect(`${returnOrigin}/login?oauth_error=google_not_configured`);
   }
 
   const state = crypto.randomBytes(32).toString("base64url");
@@ -245,7 +258,7 @@ authRouter.get("/google", (_req, res) => {
 
   res.cookie(
     GOOGLE_STATE_COOKIE,
-    JSON.stringify({ state, codeVerifier }),
+    JSON.stringify({ state, codeVerifier, returnOrigin }),
     {
       httpOnly: true,
       secure: env.COOKIE_SECURE,
@@ -295,15 +308,20 @@ authRouter.get(
       return res.redirect(`${CLIENT_BASE}/login?oauth_error=invalid_state`);
     }
 
-    let stored: { state?: string; codeVerifier?: string } = {};
+    let stored: { state?: string; codeVerifier?: string; returnOrigin?: string } = {};
     try {
       stored = JSON.parse(rawStateCookie);
     } catch {
       return res.redirect(`${CLIENT_BASE}/login?oauth_error=invalid_state`);
     }
 
+    const redirectBase =
+      stored.returnOrigin && allowedOrigins.includes(stored.returnOrigin)
+        ? stored.returnOrigin
+        : CLIENT_BASE;
+
     if (!stored.state || !stored.codeVerifier || !safeTimingEqual(state, stored.state)) {
-      return res.redirect(`${CLIENT_BASE}/login?oauth_error=invalid_state`);
+      return res.redirect(`${redirectBase}/login?oauth_error=invalid_state`);
     }
 
     // Exchange authorization code for tokens (server-side, PKCE verified)
@@ -322,12 +340,12 @@ authRouter.get(
 
     if (!tokenResp.ok) {
       console.error("Google token exchange failed:", tokenResp.status);
-      return res.redirect(`${CLIENT_BASE}/login?oauth_error=token_exchange_failed`);
+      return res.redirect(`${redirectBase}/login?oauth_error=token_exchange_failed`);
     }
 
     const tokenJson = (await tokenResp.json()) as { access_token?: string };
     if (!tokenJson.access_token) {
-      return res.redirect(`${CLIENT_BASE}/login?oauth_error=token_exchange_failed`);
+      return res.redirect(`${redirectBase}/login?oauth_error=token_exchange_failed`);
     }
 
     // Retrieve verified OpenID profile directly from Google
@@ -335,7 +353,7 @@ authRouter.get(
       headers: { Authorization: `Bearer ${tokenJson.access_token}` },
     });
     if (!profileResp.ok) {
-      return res.redirect(`${CLIENT_BASE}/login?oauth_error=profile_fetch_failed`);
+      return res.redirect(`${redirectBase}/login?oauth_error=profile_fetch_failed`);
     }
 
     const profile = (await profileResp.json()) as {
@@ -347,7 +365,7 @@ authRouter.get(
     };
 
     if (!profile.sub || !profile.email || profile.email_verified !== true) {
-      return res.redirect(`${CLIENT_BASE}/login?oauth_error=unverified_email`);
+      return res.redirect(`${redirectBase}/login?oauth_error=unverified_email`);
     }
 
     const email = profile.email.toLowerCase();
@@ -404,7 +422,7 @@ authRouter.get(
     // Issue Taskly HttpOnly rotating refresh cookie — zero tokens in URL!
     const { raw } = await issueRefreshToken(userRow.id, req);
     setRefreshCookie(res, raw);
-    return res.redirect(`${CLIENT_BASE}/app`);
+    return res.redirect(`${redirectBase}/app`);
   })
 );
 

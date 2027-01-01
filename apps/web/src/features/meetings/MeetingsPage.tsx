@@ -199,7 +199,7 @@ export function MeetingsPage() {
 
   const shareMeeting = async (m: MeetingDTO) => {
     const url = `${window.location.origin}/app/meetings?room=${encodeURIComponent(m.roomCode)}`;
-    const text = `${m.title} (${format(new Date(m.startTime), "EEE, MMM d · h:mm a")})\nJoin on Taskly: ${url}`;
+    const text = `${m.title} (${format(new Date(m.startTime), "EEE, MMM d · h:mm a")})\nJoin on Docket: ${url}`;
     if (navigator.share) {
       try {
         await navigator.share({ title: m.title, text, url });

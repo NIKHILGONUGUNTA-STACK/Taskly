@@ -36,9 +36,9 @@ function renderCardShell({
   metaRows = [],
   calloutHtml = "",
   actionUrl,
-  actionLabel = "Open in Taskly",
+  actionLabel = "Open in Docket",
   buttonColor = "#0b6ef6",
-  footerNote = "Sent automatically by Taskly. You can manage notifications inside your workspace.",
+  footerNote = "Sent automatically by Docket. You can manage notifications inside your workspace.",
 }: {
   accentColor: string;
   badgeLabel: string;
@@ -96,7 +96,7 @@ function renderCardShell({
       <td style="padding:16px 24px;border-bottom:1px solid #eceef1;">
         <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
           <tr>
-            <td style="font-size:14px;font-weight:700;letter-spacing:-0.02em;color:#0f172a;">Taskly</td>
+            <td style="font-size:14px;font-weight:700;letter-spacing:-0.02em;color:#0f172a;">Docket</td>
             <td align="right">
               <span style="display:inline-block;background:${badgeBg};color:${badgeText};font-size:11px;font-weight:600;padding:3px 10px;border-radius:9999px;">${safeBadge}</span>
             </td>
@@ -178,7 +178,7 @@ export function meetingInviteEmail(opts: {
       badgeText: "#1d4ed8",
       greeting: `Hi ${opts.recipientName},`,
       title: opts.title,
-      leadHtml: `<p style="margin:0 0 6px;font-size:13.5px;line-height:1.5;color:#3f3f46;"><strong>${escapeHtml(opts.organizerName)}</strong> invited you to a meeting on Taskly.</p>`,
+      leadHtml: `<p style="margin:0 0 6px;font-size:13.5px;line-height:1.5;color:#3f3f46;"><strong>${escapeHtml(opts.organizerName)}</strong> invited you to a meeting on Docket.</p>`,
       metaRows: [
         { label: "When", value: opts.when },
         { label: "Organizer", value: opts.organizerName },
@@ -364,7 +364,7 @@ export function messageEmail(opts: {
     ? opts.senderColor!
     : "#0b6ef6";
   const bodyPreview = opts.isEncrypted
-    ? "Encrypted direct message — open Taskly to read securely."
+    ? "Encrypted direct message — open Docket to read securely."
     : opts.preview.slice(0, 260);
   const badge = opts.isMention ? "Mention" : "New message";
   const subject = opts.isMention
@@ -389,7 +389,7 @@ export function messageEmail(opts: {
     subject,
     text,
     actionUrl: opts.openUrl,
-    actionLabel: "Reply in Taskly",
+    actionLabel: "Reply in Docket",
     html: renderCardShell({
       accentColor: "#0b6ef6",
       badgeLabel: badge,
@@ -401,7 +401,7 @@ export function messageEmail(opts: {
         : `Message from ${opts.senderName}`,
       calloutHtml: senderCard,
       actionUrl: opts.openUrl,
-      actionLabel: "Reply in Taskly",
+      actionLabel: "Reply in Docket",
     }),
   };
 }
@@ -413,8 +413,8 @@ export function workspaceInviteEmail(opts: {
   role: string;
   joinUrl: string;
 }): EmailMessage {
-  const subject = `You’re invited to join ${opts.workspaceName} on Taskly`;
-  const text = `${opts.inviterName} invited you to join ${opts.workspaceName} on Taskly as ${opts.role}. Open the link below before it expires.`;
+  const subject = `You’re invited to join ${opts.workspaceName} on Docket`;
+  const text = `${opts.inviterName} invited you to join ${opts.workspaceName} on Docket as ${opts.role}. Open the link below before it expires.`;
 
   return {
     to: opts.to,
@@ -428,7 +428,7 @@ export function workspaceInviteEmail(opts: {
       badgeBg: "#f4f4f5",
       badgeText: "#18181b",
       title: `Join ${opts.workspaceName}`,
-      leadHtml: `<p style="margin:0 0 6px;font-size:13.5px;line-height:1.5;color:#3f3f46;"><strong>${escapeHtml(opts.inviterName)}</strong> invited you to collaborate on Taskly.</p>`,
+      leadHtml: `<p style="margin:0 0 6px;font-size:13.5px;line-height:1.5;color:#3f3f46;"><strong>${escapeHtml(opts.inviterName)}</strong> invited you to collaborate on Docket.</p>`,
       metaRows: [
         { label: "Workspace", value: opts.workspaceName },
         { label: "Role", value: opts.role },
@@ -449,11 +449,11 @@ export function authEmail(opts: {
 }): EmailMessage {
   const isVerify = opts.kind === "verify";
   const subject = isVerify
-    ? "Verify your Taskly email address"
-    : "Reset your Taskly password";
+    ? "Verify your Docket email address"
+    : "Reset your Docket password";
   const text = isVerify
-    ? `Hi ${opts.recipientName}, confirm your email address within 24 hours to verify your Taskly account.`
-    : `Hi ${opts.recipientName}, use the link below within 1 hour to reset your Taskly password.`;
+    ? `Hi ${opts.recipientName}, confirm your email address within 24 hours to verify your Docket account.`
+    : `Hi ${opts.recipientName}, use the link below within 1 hour to reset your Docket password.`;
 
   return {
     to: opts.to,

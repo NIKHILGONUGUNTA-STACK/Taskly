@@ -198,7 +198,7 @@ export function ScheduleMeetingModal({
 
   const handleShare = async () => {
     if (!created || !meetingUrl) return;
-    const text = `${created.title}\nJoin on Taskly: ${meetingUrl}`;
+    const text = `${created.title}\nJoin on Docket: ${meetingUrl}`;
     if (navigator.share) {
       try {
         await navigator.share({ title: created.title, text, url: meetingUrl });
@@ -268,7 +268,7 @@ export function ScheduleMeetingModal({
             <DialogHeader>
               <DialogTitle>Schedule meeting</DialogTitle>
               <DialogDescription>
-                A shareable Taskly video link is created automatically.
+                A shareable Docket video link is created automatically.
               </DialogDescription>
             </DialogHeader>
 

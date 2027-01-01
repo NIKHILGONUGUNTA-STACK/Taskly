@@ -11,7 +11,7 @@ import {
   HiOutlineEye,
   HiOutlineEyeSlash,
 } from "react-icons/hi2";
-import { api } from "@/lib/api";
+import { API_BASE, api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
   Dialog,
@@ -115,8 +115,6 @@ function TermsCheckbox({
     </label>
   );
 }
-
-const API_BASE = import.meta.env.VITE_API_URL || "/api/v1";
 
 const OAUTH_ERRORS: Record<string, string> = {
   google_not_configured: "Google sign-in is not configured on this server.",
@@ -399,7 +397,7 @@ export function RegisterPage() {
     setBusy(true);
     try {
       await register(name.trim(), email.trim(), password);
-      toast.success("Account created! Welcome to Taskly.");
+      toast.success("Account created! Welcome to Docket.");
       const pendingInvite = sessionStorage.getItem("taskly_pending_invite");
       if (pendingInvite) navigate(`/join/${encodeURIComponent(pendingInvite)}`);
       else navigate("/app");
@@ -606,7 +604,7 @@ export function ResetPasswordPage() {
                 Reset Password
               </h1>
               <p className="mt-1 text-[13px] text-[#94a3b8]">
-                Choose a strong new password for your Taskly account.
+                Choose a strong new password for your Docket account.
               </p>
             </div>
 
@@ -731,7 +729,7 @@ export function VerifyEmailPage() {
             <p className="text-[13px] text-[#64748b]">{message}</p>
             <div className="pt-2">
               <Link to="/app" className="taskly-auth-submit">
-                Continue to Taskly
+                Continue to Docket
               </Link>
             </div>
           </div>
