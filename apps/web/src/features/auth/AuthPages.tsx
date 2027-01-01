@@ -11,7 +11,7 @@ import {
   HiOutlineEye,
   HiOutlineEyeSlash,
 } from "react-icons/hi2";
-import { api } from "@/lib/api";
+import { API_BASE, api } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import {
   Dialog,
@@ -115,8 +115,6 @@ function TermsCheckbox({
     </label>
   );
 }
-
-const API_BASE = import.meta.env.VITE_API_URL || "/api/v1";
 
 const OAUTH_ERRORS: Record<string, string> = {
   google_not_configured: "Google sign-in is not configured on this server.",

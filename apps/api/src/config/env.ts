@@ -48,4 +48,6 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
-export const allowedOrigins = env.CLIENT_ORIGIN.split(",").map((s) => s.trim());
+export const allowedOrigins = env.CLIENT_ORIGIN.split(",")
+  .map((s) => s.trim().replace(/\/+$/, ""))
+  .filter(Boolean);

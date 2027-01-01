@@ -10,7 +10,8 @@ export function connectSocket(): Socket | null {
 
   if (socket && socket.connected) return socket;
 
-  const wsUrl = import.meta.env.VITE_WS_URL || undefined;
+  const wsUrl =
+    (import.meta.env.VITE_WS_URL || "").trim().replace(/\/+$/, "") || undefined;
   socket = io(wsUrl ?? window.location.origin, {
     auth: { token },
     transports: ["websocket", "polling"],
